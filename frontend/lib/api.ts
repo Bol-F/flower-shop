@@ -826,18 +826,23 @@ export async function markSupportMessageRead(id: number): Promise<AdminSupportMe
 
 /* ── catalog, cart & orders ───────────────────────────────────── */
 
+async function fetchAllPages<T>(path: string, query: URLSearchParams): Promise<T[]> {
+  const items: T[] = [];
+  for (let page = 1; ; page++) {
+    if (page > 1) query.set("page", String(page));
+    const response = await request<T[] | PaginatedResponse<T>>(`${path}?${query}`);
+    if (Array.isArray(response)) return items.concat(response);
+    items.push(...response.results);
+    if (!response.next) return items;
+  }
+}
+
 export async function fetchCategories(): Promise<ApiCategory[]> {
-  const data = await request<ApiCategory[] | PaginatedResponse<ApiCategory>>(
-    "/api/categories/?page_size=100",
-  );
-  return Array.isArray(data) ? data : data.results;
+  return fetchAllPages("/api/categories/", new URLSearchParams({ page_size: "100" }));
 }
 
 export async function fetchCities(): Promise<ApiCity[]> {
-  const data = await request<ApiCity[] | PaginatedResponse<ApiCity>>(
-    "/api/marketplace/cities/?page_size=100",
-  );
-  return Array.isArray(data) ? data : data.results;
+  return fetchAllPages("/api/marketplace/cities/", new URLSearchParams({ page_size: "100" }));
 }
 
 export async function fetchProducts(
@@ -858,10 +863,7 @@ export async function fetchProducts(
   if (params.vendor) query.set("vendor", params.vendor);
   if (params.ordering) query.set("ordering", params.ordering);
 
-  const data = await request<ApiProductListItem[] | PaginatedResponse<ApiProductListItem>>(
-    `/api/products/?${query.toString()}`,
-  );
-  return Array.isArray(data) ? data : data.results;
+  return fetchAllPages("/api/products/", query);
 }
 
 export async function fetchProduct(slug: string): Promise<ApiProductDetail> {
@@ -872,10 +874,7 @@ export async function fetchDeliveryZones(city?: string | null): Promise<ApiDeliv
   const query = new URLSearchParams();
   query.set("page_size", "100");
   if (city) query.set("city", city);
-  const data = await request<ApiDeliveryZone[] | PaginatedResponse<ApiDeliveryZone>>(
-    `/api/orders/delivery-zones/?${query.toString()}`,
-  );
-  return Array.isArray(data) ? data : data.results;
+  return fetchAllPages("/api/orders/delivery-zones/", query);
 }
 
 export async function fetchCouriers(): Promise<ApiCourier[]> {
