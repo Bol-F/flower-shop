@@ -45,6 +45,21 @@ payment/cancellation and loyalty tests. CI now runs the entire backend suite
 on both database engines. The upgraded isolated environment passes `pip check`
 and pip-audit reports no known vulnerabilities in its installed dependencies.
 
+### December 2, 2026 follow-up
+
+| Area | Change |
+| --- | --- |
+| Delivery | Orders without a zone use the city's default fee and free delivery threshold. Checkout waits for delivery pricing before accepting a submission. |
+| Order privacy | Order responses return internal notification logs only to staff with `orders.view_notificationlog` and access to the order. |
+| Staff reporting | Top customer order counts and revenue use paid, non-cancelled orders. |
+| Catalog | The storefront reads every product page for the selected city. |
+
+Local verification passed 581 PostgreSQL tests, 576 SQLite tests, and 128
+frontend tests. Three backend tests passed on retry on both database engines
+using a workspace temp directory after a Windows permission error. Ruff,
+ESLint, Prettier, the frontend production build, and the migration check also
+passed.
+
 ## Deployment and remaining limits
 
 Existing JWTs require a fresh sign-in after password binding is deployed.

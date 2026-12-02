@@ -13,17 +13,19 @@ adjustments.
 | Frontend | Next.js 16, React 19, TypeScript, Tailwind CSS, Leaflet |
 | Backend | Python 3.12, Django 5.2 LTS, Django REST Framework |
 | Authentication | SimpleJWT plus Google, GitHub, and Microsoft OAuth/OIDC |
-| Database | PostgreSQL in development/production and OAuth CI; SQLite in default isolated tests |
+| Database | PostgreSQL for development and production. CI runs the backend suite on PostgreSQL and SQLite. |
 | Payments | Payme hosted checkout + Merchant API, Click hosted checkout + Shop API, development-only test provider, cash |
 | Async-ready services | Redis, Celery, Django Channels, Daphne |
 | Tests | pytest, pytest-django, Vitest, Testing Library, ESLint |
 
 ## What is implemented
 
-- Catalog, search, filters, product details, cart synchronization, and stock
-  checks under database locks during checkout.
+- Catalog browsing, search, and filters across all API pages for the selected
+  city. Product details and cart synchronization stay backed by the Django API.
 - Delivery zones, map coordinates, recipient details, gift notes, promos,
-  courier assignment, order history, and fulfillment timelines.
+  courier assignment, order history, and fulfillment timelines. Checkout uses
+  the city's default delivery fee when no zone is selected and applies the
+  city's free delivery threshold in either case.
 - Email/password JWT login and backend-owned OAuth authorization-code flows for
   Google, GitHub, and Microsoft. OAuth uses browser-session-bound state, PKCE
   S256, OIDC nonce, signed-token verification, short-lived one-time exchange
@@ -46,8 +48,9 @@ adjustments.
   notifications after committed provider transitions, and staff-readable audit
   history. Manual payment mutations are restricted to authenticated staff and
   cash orders.
-- Customer support, reviews, notification logs, loyalty points, and Django
-  admin operations.
+- Customer support, reviews, loyalty points, and Django admin operations.
+  Staff need `orders.view_notificationlog` to read internal notification logs.
+  The staff dashboard ranks customers by revenue from paid, non-cancelled orders.
 - Optional read-only Gemini flower advice with explicit opt-in Tavily web
   search, server-side keys, authenticated requests, and per-user rate limits.
   Disabled by default; see the deployment guide before enabling it.
@@ -69,6 +72,9 @@ Important modules:
   persisted.
 - `backend/apps/orders/payments.py` owns provider selection, idempotent payment
   creation, legal state transitions, audit events, and inventory release.
+- `backend/apps/orders/services.py` creates orders in one database transaction.
+  It locks the cart and product rows, verifies stock, and calculates the final
+  price from the current catalog, delivery rules, and promotion.
 - `backend/apps/orders/payment_webhooks.py` implements the Payme Merchant API
   and Click Shop API callback protocols.
 - `backend/apps/orders/payment_providers/` creates hosted provider checkout
@@ -361,13 +367,14 @@ npm test
 npm run build
 ```
 
-CI also runs the OAuth suite on PostgreSQL: SQLite does not enforce PostgreSQL
-row-lock/join restrictions. To repeat this against a disposable local PostgreSQL
-instance, set `TEST_POSTGRES_DB`, `TEST_POSTGRES_USER`, `TEST_POSTGRES_PASSWORD`,
-`TEST_POSTGRES_HOST`, and `TEST_POSTGRES_PORT`, then run from `backend`:
+CI runs the full backend suite on SQLite and PostgreSQL. Use PostgreSQL to
+exercise concurrency tests for checkout, token refresh, and payment transitions.
+For a disposable local PostgreSQL instance, set `TEST_POSTGRES_DB`,
+`TEST_POSTGRES_USER`, `TEST_POSTGRES_PASSWORD`, `TEST_POSTGRES_HOST`, and
+`TEST_POSTGRES_PORT`, then run from `backend`:
 
 ```powershell
-python -m pytest --ds=config.settings.test_postgres apps/users/test_oauth.py
+python -m pytest --ds=config.settings.test_postgres
 ```
 
 This configuration ignores deployment `DATABASE_URL` and `DB_*` values. Use only

@@ -569,4 +569,12 @@ Smoke test after deployment:
 6. Finish hosted checkout and confirm the provider callback, not the return
    URL, changed the payment to `paid`.
 7. Log in as staff/admin.
-8. Confirm the order, payment status, notification logs, and stock changes.
+8. Confirm the order, payment status, and stock changes. Check internal
+   notification logs with a staff account that has `orders.view_notificationlog`.
+
+Use a disposable staging environment to verify city pricing, order permissions,
+and dashboard totals. Place an order in a city with no zones and confirm the
+checkout and saved order use the configured city fee. Repeat at the free
+delivery threshold. Check that the customer's order response contains an empty
+`notification_logs` array and that unpaid or refunded orders do not add revenue
+to the top customers report.

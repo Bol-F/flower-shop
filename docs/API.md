@@ -134,12 +134,17 @@ flow. New accounts require a provider-verified email.
 | `GET` | `/api/categories/` | Category list |
 | `GET` | `/api/products/` | `search`, `category`, `city`, `vendor`, price, and ordering filters |
 | `GET` | `/api/products/{slug}/` | Product detail and stock metadata |
-| `GET` | `/api/marketplace/cities/` | Active cities |
+| `GET` | `/api/marketplace/cities/` | Active cities with `slug`, `default_delivery_fee`, and `free_delivery_threshold` |
 | `GET` | `/api/marketplace/vendors/` | Active vendors |
 | `GET` | `/api/marketplace/couriers/` | Staff-only couriers |
 | `POST` | `/api/marketplace/promo-codes/validate/` | Validate `{code, subtotal}` |
 | `GET/POST` | `/api/marketplace/wishlist/` | List/add wishlist items |
 | `DELETE` | `/api/marketplace/wishlist/{product_id}/` | Remove wishlist item |
+
+Catalog list responses use `count`, `next`, `previous`, and `results`. Use
+`page` to request another page and keep the original filter and sort parameters.
+The default `page_size` is 12 and the maximum is 100. A null `next` marks the
+last page.
 
 ## Cart, checkout, and orders
 
@@ -163,8 +168,11 @@ or a real provider created the hosted checkout. Order creation, stock
 reservation, and initial payment creation are one database transaction: if the
 provider cannot initialize checkout, none of them are committed.
 
-When `delivery_zone_id` is omitted, checkout uses the selected city's default
-delivery fee. The city's free delivery threshold applies with or without a zone.
+When `delivery_zone_id` is omitted or null, checkout uses the selected city's
+default delivery fee. A selected zone supplies its own fee. The city's free
+delivery threshold applies to the product subtotal before promo discounts in
+both cases. Fees and thresholds use the same base price unit as product prices.
+
 Order responses include notification logs only for staff with
 `orders.view_notificationlog` and access to the order. Other callers receive
 an empty `notification_logs` array.
@@ -311,6 +319,10 @@ payment returns `-4` without changing state.
 | `PATCH` | `/api/orders/{id}/status/` | Fulfillment status update |
 | `PATCH` | `/api/orders/{id}/courier/` | Assign `{courier_id}` |
 | `PATCH` | `/api/orders/{id}/payment-status/` | Audited cash-order adjustment only |
+
+The dashboard's `top_customers` entry counts orders with `payment_status`
+equal to `paid` and a status other than `cancelled`. It sums their `total_price`
+per customer and ranks customers by that sum.
 
 Manual provider-backed payment changes are rejected. Cash adjustment example:
 

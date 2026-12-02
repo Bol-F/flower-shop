@@ -24,6 +24,16 @@ When Django is unavailable, the catalog shows bundled **demo** products with
 an offline warning. Account, cart sync, checkout, and real payment flows still
 require the API.
 
+The live storefront loads every product page for the selected city so search,
+filters, sorting, and the product count cover the full catalog. **Show more**
+reveals eight products at a time from the filtered results.
+
+Checkout loads the city's delivery rules and available zones from Django
+before enabling the order button. If the city has no zones, the form shows
+**Standard delivery** and uses the city's default fee. The city's free delivery
+threshold applies to both standard and zone delivery. If pricing fails to load,
+go back and reopen checkout to retry.
+
 ## Quality checks
 
 ```powershell
