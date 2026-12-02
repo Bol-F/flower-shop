@@ -49,8 +49,8 @@ from .serializers import (
 )
 
 
-def order_queryset():
-    return Order.objects.select_related(
+def order_queryset(user=None):
+    queryset = Order.objects.select_related(
         'user',
         'city',
         'vendor',
@@ -60,9 +60,15 @@ def order_queryset():
         'promo_code',
     ).prefetch_related(
         Prefetch('items', queryset=OrderItem.objects.select_related('product')),
-        'notification_logs',
         'payments',
     )
+    if staff_has_model_permissions(user, 'orders.view_notificationlog'):
+        queryset = queryset.prefetch_related('notification_logs')
+    return queryset
+
+
+def serialize_order(request, instance, *, many=False):
+    return OrderSerializer(instance, many=many, context={'request': request}).data
 
 
 class DeliveryZoneListView(generics.ListAPIView):
@@ -83,7 +89,7 @@ class OrderListView(generics.ListAPIView):
 
     def get_queryset(self):
         user = self.request.user
-        queryset = order_queryset()
+        queryset = order_queryset(user)
         if staff_has_model_permissions(user, 'orders.view_order'):
             return queryset
         return queryset.filter(user=user)
@@ -105,7 +111,7 @@ class CreateOrderView(APIView):
             user=request.user,
             **serializer.validated_data,
         )
-        return Response(OrderSerializer(order).data, status=status.HTTP_201_CREATED)
+        return Response(serialize_order(request, order), status=status.HTTP_201_CREATED)
 
 
 class OrderDetailView(generics.RetrieveAPIView):
@@ -131,7 +137,7 @@ class CancelOrderView(APIView):
             if not request.user.is_staff
             else 'Cancelled by staff.',
         )
-        return Response(OrderSerializer(order_queryset().get(pk=order.pk)).data)
+        return Response(serialize_order(request, order_queryset().get(pk=order.pk)))
 
 
 class UpdateOrderStatusView(generics.UpdateAPIView):
@@ -149,7 +155,7 @@ class UpdateOrderStatusView(generics.UpdateAPIView):
             return Response({'status': 'A status is required.'}, status=status.HTTP_400_BAD_REQUEST)
         change_order_status(order, serializer.validated_data['status'])
         order = order_queryset().get(pk=order.pk)
-        return Response(OrderSerializer(order).data)
+        return Response(serialize_order(request, order))
 
 
 class UpdatePaymentStatusView(APIView):
@@ -171,7 +177,7 @@ class UpdatePaymentStatusView(APIView):
         award_loyalty_points_if_eligible(order)
         notifications.notify_payment_status_changed(order)
         order = order_queryset().get(pk=order.pk)
-        return Response(OrderSerializer(order).data)
+        return Response(serialize_order(request, order))
 
 
 class PayTestOrderView(APIView):
@@ -184,7 +190,7 @@ class PayTestOrderView(APIView):
         order = pay_test_order(order)
         notifications.notify_payment_status_changed(order)
         order = order_queryset().get(pk=order.pk)
-        return Response(OrderSerializer(order).data)
+        return Response(serialize_order(request, order))
 
 
 class PaymentMethodsView(APIView):
@@ -302,7 +308,7 @@ class AssignCourierView(APIView):
             courier = get_object_or_404(Courier, pk=courier_id, is_active=True)
         assign_order_courier(order, courier)
         order = order_queryset().get(pk=order.pk)
-        return Response(OrderSerializer(order).data)
+        return Response(serialize_order(request, order))
 
 
 class RepeatOrderView(APIView):
@@ -327,7 +333,7 @@ class AdminDashboardView(APIView):
         today_orders = active_orders.filter(created_at__date=today)
         paid_today_orders = paid_orders.filter(paid_at__date=today)
         paid_month_orders = paid_orders.filter(paid_at__date__gte=month_start)
-        delivery_queue = order_queryset().filter(
+        delivery_queue = order_queryset(request.user).filter(
             status__in=[
                 Order.Status.PENDING,
                 Order.Status.CONFIRMED,
@@ -379,7 +385,7 @@ class AdminDashboardView(APIView):
             active_orders.values('city__name').annotate(count=Count('id')).order_by('-count')[:10]
         )
         top_customers = (
-            active_orders.values('user__email', 'user__username')
+            paid_orders.values('user__email', 'user__username')
             .annotate(
                 orders=Count('id'),
                 revenue=Coalesce(
@@ -387,7 +393,7 @@ class AdminDashboardView(APIView):
                     Value(Decimal('0.00'), output_field=DecimalField()),
                 ),
             )
-            .order_by('-revenue')[:10]
+            .order_by('-revenue', 'user__email')[:10]
         )
 
         data = {
@@ -453,7 +459,7 @@ class AdminDashboardView(APIView):
                 }
                 for item in top_customers
             ],
-            'delivery_queue': OrderSerializer(delivery_queue, many=True).data,
+            'delivery_queue': serialize_order(request, delivery_queue, many=True),
         }
         return Response(data)
 

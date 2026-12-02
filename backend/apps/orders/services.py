@@ -123,7 +123,7 @@ def create_order_from_cart(
         None,
     )
     promo, discount_amount = validate_promo_code(promo_code, subtotal)
-    delivery_fee = calculate_delivery_fee(subtotal, delivery_zone)
+    delivery_fee = calculate_delivery_fee(subtotal, delivery_zone, city=city)
     delivery_requires_confirmation = (
         delivery_zone.requires_manual_confirmation if delivery_zone else False
     )

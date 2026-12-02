@@ -18,8 +18,8 @@ OUTER_CITY_DELIVERY_FEE = uzs_to_price_units(OUTER_CITY_DELIVERY_FEE_UZS)
 FREE_DELIVERY_MIN_AMOUNT = uzs_to_price_units(FREE_DELIVERY_MIN_AMOUNT_UZS)
 
 
-def calculate_delivery_fee(subtotal: Decimal, delivery_zone=None) -> Decimal:
-    city = getattr(delivery_zone, 'city', None)
+def calculate_delivery_fee(subtotal: Decimal, delivery_zone=None, *, city=None) -> Decimal:
+    city = getattr(delivery_zone, 'city', None) or city
     free_threshold = getattr(city, 'free_delivery_threshold', FREE_DELIVERY_MIN_AMOUNT)
     default_fee = getattr(city, 'default_delivery_fee', FIXED_CITY_DELIVERY_FEE)
     zone_fee = getattr(delivery_zone, 'fee', None)

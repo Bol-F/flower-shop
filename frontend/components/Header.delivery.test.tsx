@@ -41,7 +41,18 @@ beforeEach(() => {
     showToast: vi.fn(),
     clearCart: vi.fn(),
   } as unknown as ReturnType<typeof useStore>);
-  vi.mocked(fetchCities).mockResolvedValue([]);
+  vi.mocked(fetchCities).mockResolvedValue([
+    {
+      id: 1,
+      name: "Tashkent",
+      slug: "tashkent-delivery",
+      country: "Uzbekistan",
+      currency: "UZS",
+      is_active: true,
+      default_delivery_fee: "8.50",
+      free_delivery_threshold: "100.00",
+    },
+  ]);
   vi.mocked(fetchDeliveryZones).mockResolvedValue([]);
   vi.mocked(fetchPaymentConfiguration).mockResolvedValue({
     uzs_per_price_unit: "12650",
@@ -105,4 +116,34 @@ it("opens checkout on tomorrow after the last Tashkent window has ended", async 
   expect((screen.getByRole("combobox", { name: "Delivery time" }) as HTMLSelectElement).value).toBe(
     "12:00-15:00",
   );
+});
+
+it("shows and submits standard city delivery when the city has no zones", async () => {
+  vi.setSystemTime(new Date("2026-11-16T10:00:00+05:00"));
+  const form = await openCheckout();
+
+  expect(screen.getByRole("option", { name: "Standard delivery" })).toBeTruthy();
+  expect(screen.getByText("8.5")).toBeTruthy();
+  expect(screen.getAllByText("18.5")).toHaveLength(2);
+  expect(fetchDeliveryZones).toHaveBeenCalledWith("tashkent-delivery");
+
+  await act(async () => fireEvent.submit(form));
+  expect(createOrder).toHaveBeenCalledWith(
+    expect.objectContaining({ city_slug: "tashkent-delivery", delivery_zone_id: null }),
+  );
+});
+
+it("blocks checkout when delivery pricing cannot be loaded", async () => {
+  vi.mocked(fetchDeliveryZones).mockRejectedValue(new Error("Unavailable"));
+  render(<Header />);
+  fireEvent.click(screen.getByRole("button", { name: "Cart (1 items)" }));
+  fireEvent.click(screen.getByRole("button", { name: "Checkout" }));
+
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Could not load delivery pricing",
+  );
+  const submit = screen.getByRole("button", { name: "Place cash order" });
+  expect((submit as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.submit(submit.closest("form")!);
+  expect(createOrder).not.toHaveBeenCalled();
 });
