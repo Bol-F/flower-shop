@@ -3,12 +3,7 @@
 /* eslint-disable @next/next/no-img-element */
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import {
-  calculateDeliveryFee,
-  fallbackDeliveryZones,
-  type DeliveryZoneOption,
-  type DeliveryTimeSlot,
-} from "@/lib/delivery";
+import { calculateDeliveryFee, type DeliveryTimeSlot } from "@/lib/delivery";
 import {
   availableDeliverySlots,
   defaultDeliverySelection,
@@ -29,6 +24,7 @@ import {
   validatePromoCode,
   type ApiOrder,
   type ApiCity,
+  type ApiDeliveryZone,
   type ApiPaymentMethod,
   type ApiPaymentAttempt,
   type ApiPaymentOption,
@@ -52,6 +48,8 @@ import {
 } from "./icons";
 
 type DeliveryDayMode = "today" | "tomorrow" | "custom";
+type DeliveryPricing =
+  { city: string; config: ApiCity; zones: ApiDeliveryZone[] } | { city: string; error: string };
 
 function relativeDeliveryDate(mode: Exclude<DeliveryDayMode, "custom">, now = new Date()): string {
   return deliveryDateFromNow(mode === "tomorrow" ? 1 : 0, now);
@@ -122,8 +120,8 @@ function CartDropdown({ onClose }: { onClose: () => void }) {
   const [promoCode, setPromoCode] = useState("");
   const [promoDiscount, setPromoDiscount] = useState(0);
   const [promoLoading, setPromoLoading] = useState(false);
-  const [deliveryZones, setDeliveryZones] = useState<DeliveryZoneOption[]>(fallbackDeliveryZones);
-  const [selectedDeliveryZoneId, setSelectedDeliveryZoneId] = useState(fallbackDeliveryZones[0].id);
+  const [deliveryPricing, setDeliveryPricing] = useState<DeliveryPricing | null>(null);
+  const [selectedDeliveryZoneId, setSelectedDeliveryZoneId] = useState<number | null>(null);
   const [initialDelivery] = useState(defaultDeliverySelection);
   const [deliveryNow, setDeliveryNow] = useState(() => new Date());
   const [deliveryDayMode, setDeliveryDayMode] = useState<DeliveryDayMode>(initialDelivery.day);
@@ -149,10 +147,22 @@ function CartDropdown({ onClose }: { onClose: () => void }) {
     paymentOptions.find((method) => method.id === selectedPaymentOptionId && method.enabled) ??
     paymentOptions.find((method) => method.enabled);
   const paymentMethod: ApiPaymentMethod = selectedPaymentOption?.payment_method ?? "cash";
+  const currentPricing = deliveryPricing?.city === city ? deliveryPricing : null;
+  const deliveryError = currentPricing && "error" in currentPricing ? currentPricing.error : "";
+  const deliveryConfig = currentPricing && "config" in currentPricing ? currentPricing : null;
+  const deliveryZones = deliveryConfig?.zones ?? [];
   const selectedDeliveryZone =
     deliveryZones.find((zone) => zone.id === selectedDeliveryZoneId) ?? deliveryZones[0] ?? null;
-  const deliveryFee = calculateDeliveryFee(total, selectedDeliveryZone);
-  const finalTotal = Math.max(total + deliveryFee - promoDiscount, 0);
+  const deliveryFee = deliveryConfig
+    ? calculateDeliveryFee(total, {
+        fee: Number(selectedDeliveryZone?.fee ?? deliveryConfig.config.default_delivery_fee),
+        freeDeliveryThreshold: Number(deliveryConfig.config.free_delivery_threshold),
+      })
+    : null;
+  const formattedTotal =
+    deliveryFee === null
+      ? "—"
+      : formatPrice(Math.max(total + deliveryFee - promoDiscount, 0), currency);
   const minDeliveryDate = defaultDeliverySelection(deliveryNow).date;
   const availableTimeSlots = availableDeliverySlots(selectedDeliveryDate, deliveryNow);
   const hasSelectedTimeSlot = availableTimeSlots.includes(deliveryTimeSlot);
@@ -182,34 +192,33 @@ function CartDropdown({ onClose }: { onClose: () => void }) {
   }, []);
 
   useEffect(() => {
+    if (!checkoutOpen) return;
     let active = true;
 
-    async function loadDeliveryZones() {
+    async function loadDeliveryPricing() {
       try {
-        const zones = await fetchDeliveryZones(cityToSlug(city));
-        if (!active || zones.length === 0) return;
-        const mappedZones = zones.map((zone) => ({
-          id: zone.id,
-          name: zone.name,
-          city: zone.city,
-          fee: Number.parseFloat(zone.fee) || 0,
-          freeDeliveryThreshold:
-            zone.free_delivery_threshold === undefined
-              ? undefined
-              : Number(zone.free_delivery_threshold),
-          requiresManualConfirmation: zone.requires_manual_confirmation,
-          description: zone.description,
-        }));
-        setDeliveryZones(mappedZones);
-        setSelectedDeliveryZoneId((current) =>
-          mappedZones.some((zone) => zone.id === current) ? current : mappedZones[0].id,
-        );
+        const cities = await fetchCities();
+        if (!active) return;
+        const config =
+          cities.find((item) => item.name === city) ??
+          cities.find((item) => item.slug === cityToSlug(city));
+        if (!config) {
+          setDeliveryPricing({ city, error: "Choose an available delivery city." });
+          return;
+        }
+        const zones = await fetchDeliveryZones(config.slug);
+        if (active) setDeliveryPricing({ city, config, zones });
       } catch {
-        if (active) setDeliveryZones(fallbackDeliveryZones);
+        if (active) {
+          setDeliveryPricing({
+            city,
+            error: "Could not load delivery pricing. Go back and retry.",
+          });
+        }
       }
     }
 
-    if (checkoutOpen) void loadDeliveryZones();
+    void loadDeliveryPricing();
 
     return () => {
       active = false;
@@ -260,6 +269,7 @@ function CartDropdown({ onClose }: { onClose: () => void }) {
       setDeliveryTimeSlot(preferredDeliverySlot(date, now)!);
     }
     setDeliveryNow(now);
+    setDeliveryPricing(null);
     setPaymentMethodsLoading(true);
     setPaymentMethodsError("");
     setCheckoutOpen(true);
@@ -339,6 +349,10 @@ function CartDropdown({ onClose }: { onClose: () => void }) {
       setError("Sync your cart before checkout so the order matches your selection.");
       return;
     }
+    if (!deliveryConfig) {
+      setError(deliveryError || "Wait for delivery pricing before placing your order.");
+      return;
+    }
     if (!deliveryLocation.address.trim() || !phone.trim()) {
       setError("Delivery address and your phone are required.");
       return;
@@ -377,9 +391,8 @@ function CartDropdown({ onClose }: { onClose: () => void }) {
         delivery_lng: deliveryLocation.lng,
         delivery_date: selectedDeliveryDate,
         delivery_time_slot: deliveryTimeSlot,
-        delivery_zone_id:
-          selectedDeliveryZone && selectedDeliveryZone.id > 0 ? selectedDeliveryZone.id : null,
-        city_slug: cityToSlug(city),
+        delivery_zone_id: selectedDeliveryZone?.id ?? null,
+        city_slug: deliveryConfig.config.slug,
         promo_code: promoCode.trim(),
         recipient_name: resolvedRecipientName,
         recipient_phone: resolvedRecipientPhone,
@@ -736,9 +749,7 @@ function CartDropdown({ onClose }: { onClose: () => void }) {
                     <span className="text-sm font-bold">
                       {cartLines.length} item{cartLines.length === 1 ? "" : "s"}
                     </span>
-                    <span className="font-display text-lg font-extrabold">
-                      {formatPrice(finalTotal, currency)}
-                    </span>
+                    <span className="font-display text-lg font-extrabold">{formattedTotal}</span>
                   </div>
                   <p className="mt-1 text-xs font-semibold text-white/70">
                     {selectedPaymentOption?.provider === "test"
@@ -835,12 +846,18 @@ function CartDropdown({ onClose }: { onClose: () => void }) {
                         </span>
                         <select
                           aria-label="Delivery zone"
-                          value={selectedDeliveryZoneId}
+                          value={selectedDeliveryZone?.id ?? ""}
+                          disabled={deliveryZones.length === 0}
                           onChange={(event) =>
                             setSelectedDeliveryZoneId(Number(event.target.value))
                           }
                           className="w-full rounded-2xl border border-line bg-paper px-3.5 py-2.5 text-sm font-bold outline-none transition focus:border-blossomdeep"
                         >
+                          {deliveryZones.length === 0 && (
+                            <option value="">
+                              {deliveryConfig ? "Standard delivery" : "Delivery zone unavailable"}
+                            </option>
+                          )}
                           {deliveryZones.map((zone) => (
                             <option key={zone.id} value={zone.id}>
                               {zone.name}
@@ -872,7 +889,7 @@ function CartDropdown({ onClose }: { onClose: () => void }) {
                           ))}
                         </select>
                       </label>
-                      {selectedDeliveryZone?.requiresManualConfirmation && (
+                      {selectedDeliveryZone?.requires_manual_confirmation && (
                         <p className="rounded-2xl bg-[#fff3d8] px-3 py-2 text-xs font-bold text-[#9a6410] sm:col-span-2">
                           Staff will confirm delivery availability and final fee for this zone.
                         </p>
@@ -1066,7 +1083,13 @@ function CartDropdown({ onClose }: { onClose: () => void }) {
                         {selectedDeliveryZone ? ` (${selectedDeliveryZone.name})` : ""}
                       </span>
                       <span className="font-bold">
-                        {deliveryFee === 0 ? "Free" : formatPrice(deliveryFee, currency)}
+                        {deliveryFee === null
+                          ? deliveryError
+                            ? "Unavailable"
+                            : "Loading…"
+                          : deliveryFee === 0
+                            ? "Free"
+                            : formatPrice(deliveryFee, currency)}
                       </span>
                     </div>
                     {promoDiscount > 0 && (
@@ -1079,11 +1102,11 @@ function CartDropdown({ onClose }: { onClose: () => void }) {
                     )}
                     <div className="mt-2 flex items-center justify-between gap-3 border-t border-line pt-2">
                       <span className="font-extrabold">Total</span>
-                      <span className="font-display text-lg font-bold">
-                        {formatPrice(finalTotal, currency)}
-                      </span>
+                      <span className="font-display text-lg font-bold">{formattedTotal}</span>
                     </div>
                   </div>
+
+                  {deliveryError && <p role="alert">{deliveryError}</p>}
 
                   <div className="flex gap-3 rounded-2xl border border-[#bfe6cc] bg-mint p-3 text-leaf">
                     <ShieldIcon className="mt-0.5 size-5 shrink-0" />
@@ -1109,6 +1132,7 @@ function CartDropdown({ onClose }: { onClose: () => void }) {
                         submitting ||
                         cartLoading ||
                         cartSyncBlocked ||
+                        !deliveryConfig ||
                         paymentMethodsLoading ||
                         !selectedPaymentOption?.enabled
                       }

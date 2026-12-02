@@ -11,7 +11,7 @@ from django.contrib.auth.models import Group, Permission
 from django.urls import reverse
 from rest_framework.test import APIClient
 
-from apps.orders.models import Order, OrderItem, PaymentAttempt, PaymentEvent
+from apps.orders.models import NotificationLog, Order, OrderItem, PaymentAttempt, PaymentEvent
 from apps.users.models import User
 
 
@@ -249,4 +249,47 @@ def test_best_selling_counts_only_paid_non_cancelled_items(client, customer, sta
     assert response.status_code == 200
     assert response.data['best_selling_products'] == [
         {'product_name': 'Roses', 'quantity_sold': 3, 'revenue': '40.00'}
+    ]
+
+
+@pytest.mark.django_db
+def test_notification_logs_require_their_own_staff_permission(client, staff, order):
+    log = NotificationLog.objects.create(
+        related_order=order,
+        event_type=NotificationLog.Event.ORDER_CREATED,
+        channel=NotificationLog.Channel.TELEGRAM,
+        status=NotificationLog.Status.FAILED,
+        recipient='internal recipient',
+        error_message='internal delivery error',
+    )
+    detail_url = reverse('order-detail', args=[order.pk])
+    list_url = reverse('order-list')
+
+    for reader in (order.user, grant(staff, 'orders.view_order')):
+        client.force_authenticate(reader)
+        assert client.get(detail_url).data['notification_logs'] == []
+        assert client.get(list_url).data['results'][0]['notification_logs'] == []
+
+    client.force_authenticate(grant(staff, 'orders.view_notificationlog'))
+    assert client.get(detail_url).data['notification_logs'][0]['id'] == log.pk
+    assert client.get(list_url).data['results'][0]['notification_logs'][0]['id'] == log.pk
+
+
+@pytest.mark.django_db
+def test_top_customers_rank_by_paid_non_cancelled_orders(client, customer, staff):
+    client.force_authenticate(grant(staff, 'orders.view_order', 'products.view_product'))
+    for payment_status, order_status, price in (
+        (Order.PaymentStatus.PAID, Order.Status.DELIVERED, '25.00'),
+        (Order.PaymentStatus.UNPAID, Order.Status.PENDING, '100.00'),
+        (Order.PaymentStatus.REFUNDED, Order.Status.DELIVERED, '200.00'),
+        (Order.PaymentStatus.PAID, Order.Status.CANCELLED, '300.00'),
+    ):
+        make_order(customer, payment_status=payment_status, status=order_status, total_price=price)
+    make_order(staff, total_price='500.00')
+
+    response = client.get(reverse('order-dashboard'))
+
+    assert response.status_code == 200
+    assert response.data['top_customers'] == [
+        {'email': customer.email, 'username': customer.username, 'orders': 1, 'revenue': '25.00'}
     ]

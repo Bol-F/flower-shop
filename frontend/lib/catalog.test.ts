@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { apiCategoryToCategory, apiProductToProduct } from "./catalog";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { apiCategoryToCategory, apiProductToProduct, loadCatalogProducts } from "./catalog";
 import type { ApiCategory, ApiProductListItem } from "./api";
 
 const roses: ApiCategory = {
@@ -37,6 +37,29 @@ function apiProduct(overrides: Partial<ApiProductListItem> = {}): ApiProductList
 }
 
 describe("catalog API adapter", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("includes products beyond the first API page and retains the city filter", async () => {
+    const fetchPage = vi.fn(async (input: string) => {
+      const url = new URL(input);
+      if (url.pathname === "/api/categories/") return Response.json([roses]);
+      expect(url.searchParams.get("city")).toBe("tashkent");
+      if (url.searchParams.get("page") === "2") {
+        return Response.json({ next: null, results: [apiProduct({ slug: "last-rose" })] });
+      }
+      return Response.json({
+        next: "http://localhost:8000/api/products/?city=tashkent&page=2&page_size=100",
+        results: [apiProduct()],
+      });
+    });
+    vi.stubGlobal("fetch", fetchPage);
+
+    expect((await loadCatalogProducts("tashkent")).map((product) => product.id)).toEqual([
+      "crimson-velvet-rose",
+      "last-rose",
+    ]);
+  });
+
   it("maps backend categories to storefront category chips", () => {
     expect(apiCategoryToCategory(roses)).toMatchObject({
       id: "roses",

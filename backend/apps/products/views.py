@@ -21,7 +21,7 @@ class ProductViewSet(viewsets.ModelViewSet):
     filterset_class = ProductFilter
     search_fields = ['name', 'description', 'category__name']
     ordering_fields = ['price', 'created_at', 'name']
-    ordering = ['-created_at']
+    ordering = ['-created_at', '-pk']
 
     def get_queryset(self):
         if staff_has_model_permissions(self.request.user, 'products.view_product'):
