@@ -163,6 +163,12 @@ or a real provider created the hosted checkout. Order creation, stock
 reservation, and initial payment creation are one database transaction: if the
 provider cannot initialize checkout, none of them are committed.
 
+When `delivery_zone_id` is omitted, checkout uses the selected city's default
+delivery fee. The city's free delivery threshold applies with or without a zone.
+Order responses include notification logs only for staff with
+`orders.view_notificationlog` and access to the order. Other callers receive
+an empty `notification_logs` array.
+
 ## Payments
 
 | Method | Endpoint | Auth | Purpose |

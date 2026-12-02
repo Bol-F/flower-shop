@@ -1,5 +1,7 @@
 from rest_framework import serializers
 
+from apps.common.permissions import staff_has_model_permissions
+
 from .delivery_schedule import available_delivery_slots, default_delivery_selection, delivery_now
 from .models import DeliveryZone, NotificationLog, Order, OrderItem, PaymentAttempt
 
@@ -104,7 +106,7 @@ class OrderSerializer(serializers.ModelSerializer):
     )
     items = OrderItemSerializer(many=True, read_only=True)
     delivery_zone = DeliveryZoneSerializer(read_only=True)
-    notification_logs = NotificationLogSerializer(many=True, read_only=True)
+    notification_logs = serializers.SerializerMethodField()
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     status_timeline = serializers.SerializerMethodField()
     payment_method_display = serializers.CharField(
@@ -196,6 +198,12 @@ class OrderSerializer(serializers.ModelSerializer):
     def get_latest_payment(self, obj):
         payment = obj.payments.first()
         return PaymentAttemptSerializer(payment).data if payment else None
+
+    def get_notification_logs(self, obj):
+        user = getattr(self.context.get('request'), 'user', None)
+        if not staff_has_model_permissions(user, 'orders.view_notificationlog'):
+            return []
+        return NotificationLogSerializer(obj.notification_logs.all(), many=True).data
 
     def get_status_timeline(self, obj):
         timeline = [

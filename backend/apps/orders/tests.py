@@ -46,7 +46,8 @@ def staff_user(db):
     )
     user.user_permissions.add(
         *Permission.objects.filter(
-            content_type__app_label='orders', codename__in=('view_order', 'change_order')
+            content_type__app_label='orders',
+            codename__in=('view_order', 'change_order', 'view_notificationlog'),
         ),
         Permission.objects.get(content_type__app_label='products', codename='view_product'),
     )
@@ -137,12 +138,13 @@ class TestOrderCreation:
         assert response.data['paid_at'] is None
         assert response.data['status_timeline'][0]['id'] == Order.Status.PENDING
         assert response.data['status_timeline'][0]['active'] is True
-        assert any(
-            log['event'] == NotificationLog.Event.ORDER_CREATED
-            and log['channel'] == NotificationLog.Channel.CONSOLE
-            and log['status'] == NotificationLog.Status.SENT
-            for log in response.data['notification_logs']
-        )
+        assert response.data['notification_logs'] == []
+        assert NotificationLog.objects.filter(
+            related_order_id=response.data['id'],
+            event_type=NotificationLog.Event.ORDER_CREATED,
+            channel=NotificationLog.Channel.CONSOLE,
+            status=NotificationLog.Status.SENT,
+        ).exists()
         product = Product.objects.get(name='Tulip Bouquet')
         assert product.stock == 13
 

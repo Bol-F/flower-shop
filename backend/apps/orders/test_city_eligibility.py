@@ -108,3 +108,19 @@ def test_checkout_uses_current_delivery_zone_fee(checkout_context):
     assert order.delivery_fee == Decimal('9.00')
     assert order.total_price == Decimal('29.00')
     assert order.delivery_requires_confirmation
+
+
+@pytest.mark.parametrize('threshold,expected_fee', [('100.00', '8.50'), ('20.00', '0.00')])
+def test_checkout_without_zone_uses_city_pricing(checkout_context, threshold, expected_fee):
+    city, _, user, _, _, payload = checkout_context
+    City.objects.filter(pk=city.pk).update(
+        default_delivery_fee='8.50', free_delivery_threshold=threshold
+    )
+    client = APIClient()
+    client.force_authenticate(user)
+
+    response = client.post(reverse('order-create'), payload, format='json')
+
+    assert response.status_code == 201
+    assert response.data['delivery_fee'] == expected_fee
+    assert response.data['total_price'] == f'{Decimal("20.00") + Decimal(expected_fee):.2f}'
