@@ -217,6 +217,25 @@ class PromoCode(models.Model):
         super().save(*args, **kwargs)
 
 
+class LoyaltyEntry(models.Model):
+    class Kind(models.TextChoices):
+        EARNED = 'earned', _('Earned')
+        REVERSED = 'reversed', _('Reversed')
+
+    order = models.ForeignKey(
+        'orders.Order', on_delete=models.CASCADE, related_name='loyalty_entries'
+    )
+    kind = models.CharField(max_length=10, choices=Kind.choices)
+    points = models.PositiveIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=('order', 'kind'), name='loyalty_one_entry_per_kind'),
+            models.CheckConstraint(condition=Q(points__gt=0), name='loyalty_entry_positive_points'),
+        ]
+
+
 class WishlistItem(models.Model):
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,

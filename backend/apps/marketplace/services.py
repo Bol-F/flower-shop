@@ -11,7 +11,7 @@ from apps.cart.services import add_item_to_cart, get_cart_for_response, get_cart
 from apps.orders.models import Order
 from apps.products.models import Product
 
-from .models import City, PromoCode
+from .models import City, LoyaltyEntry, PromoCode
 
 MONEY_QUANT = Decimal('0.01')
 
@@ -114,19 +114,43 @@ def award_loyalty_points_if_eligible(order: Order) -> Order:
         persisted.status != Order.Status.DELIVERED
         or persisted.payment_status not in [Order.PaymentStatus.PAID, Order.PaymentStatus.UNPAID]
         or persisted.loyalty_points_earned
+        or persisted.total_price <= 0
     ):
         return order
 
     points = max(int(persisted.total_price), 1)
-    # Independent delivered orders must not overwrite the same user's balance.
-    get_user_model().objects.filter(pk=persisted.user_id).update(
-        loyalty_points=F('loyalty_points') + points
-    )
+    LoyaltyEntry.objects.create(order=persisted, kind=LoyaltyEntry.Kind.EARNED, points=points)
+    _adjust_loyalty_balance(persisted.user_id, points)
     persisted.loyalty_points_earned = points
     persisted.save(update_fields=['loyalty_points_earned', 'updated_at'])
     order.loyalty_points_earned = points
     order.updated_at = persisted.updated_at
     return order
+
+
+@transaction.atomic
+def reverse_order_loyalty(order: Order) -> None:
+    persisted = Order.objects.select_for_update().get(pk=order.pk)
+    if not persisted.loyalty_points_earned or (
+        persisted.payment_status != Order.PaymentStatus.REFUNDED
+        and persisted.status != Order.Status.CANCELLED
+    ):
+        return
+    _, created = LoyaltyEntry.objects.get_or_create(
+        order=persisted,
+        kind=LoyaltyEntry.Kind.REVERSED,
+        defaults={'points': persisted.loyalty_points_earned},
+    )
+    if created:
+        _adjust_loyalty_balance(persisted.user_id, -persisted.loyalty_points_earned)
+
+
+def _adjust_loyalty_balance(user_id: int, points: int) -> None:
+    user = get_user_model().objects.select_for_update().get(pk=user_id)
+    net = user.loyalty_points - user.loyalty_points_debt + points
+    user.loyalty_points = max(net, 0)
+    user.loyalty_points_debt = max(-net, 0)
+    user.save(update_fields=('loyalty_points', 'loyalty_points_debt'))
 
 
 @transaction.atomic

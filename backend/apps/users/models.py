@@ -42,6 +42,9 @@ class User(AbstractUser):
         default=Currency.USD,
     )
     loyalty_points = models.PositiveIntegerField(_('loyalty points'), default=0)
+    loyalty_points_debt = models.PositiveIntegerField(
+        _('loyalty points debt'), default=0, editable=False
+    )
 
     USERNAME_FIELD = 'email'
     REQUIRED_FIELDS = ['username']

@@ -57,6 +57,10 @@ adjustments.
 
 ## Architecture
 
+See [architecture](docs/ARCHITECTURE.md), [business rules](docs/BUSINESS_RULES.md),
+and the [production readiness report](docs/PRODUCTION_READINESS.md) for the current
+implementation and verification.
+
 The backend is the source of truth for identities, stock, prices, orders, and
 payments. The frontend renders provider capabilities returned by the backend;
 no provider secret is shipped to browser JavaScript.

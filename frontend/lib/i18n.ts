@@ -16,12 +16,9 @@ export const copy = {
       favorites: "Favorites",
     },
     hero: {
-      eyebrow: "Fresh daily • Handcrafted • Delivered with love",
-      titleTop: ["Beautiful", "Flowers"],
-      titleAccent: ["For Every", "Moment"],
-      text: "From romantic roses to cheerful sunflowers — we deliver fresh bouquets straight to your door.",
-      primary: "Shop Now",
-      secondary: "View Collections",
+      title: "Flowers for the moments that matter",
+      text: "Discover bouquets from local flower studios and arrange delivery in Tashkent.",
+      primary: "Shop flowers",
     },
     cart: {
       title: "Cart",
@@ -30,6 +27,7 @@ export const copy = {
       checkout: "Checkout",
     },
     catalog: {
+      search: "Search bouquets",
       title: "Popular bouquets in Tashkent",
       count: "options from local flower studios",
       sort: "Sort",
@@ -186,9 +184,7 @@ export const copy = {
       favorites: "Избранное",
     },
     hero: {
-      eyebrow: "Свежие каждый день • Ручная работа • Доставка с любовью",
-      titleTop: ["Прекрасные", "цветы"],
-      titleAccent: ["Для каждого", "момента"],
+      title: "Цветы для важных моментов",
       text: "От романтичных роз до солнечных подсолнухов — мы доставим свежие букеты прямо к вашей двери.",
       primary: "За покупками",
       secondary: "Смотреть коллекции",
@@ -200,6 +196,7 @@ export const copy = {
       checkout: "Оформить заказ",
     },
     catalog: {
+      search: "Поиск букетов",
       title: "Популярные букеты в Ташкенте",
       count: "вариантов от локальных цветочных студий",
       sort: "Сортировка",
@@ -363,9 +360,7 @@ export const copy = {
       favorites: "Sevimlilar",
     },
     hero: {
-      eyebrow: "Har kuni yangi • Qo'lda tayyorlanadi • Mehr bilan yetkaziladi",
-      titleTop: ["Go'zal", "gullar"],
-      titleAccent: ["Har bir", "lahza uchun"],
+      title: "Muhim lahzalar uchun gullar",
       text: "Romantik atirgullardan yorqin kungaboqarlargacha — yangi guldastalarni eshigingizgacha yetkazamiz.",
       primary: "Xarid qilish",
       secondary: "To'plamlarni ko'rish",
@@ -377,6 +372,7 @@ export const copy = {
       checkout: "Rasmiylashtirish",
     },
     catalog: {
+      search: "Guldastalarni qidirish",
       title: "Toshkentdagi mashhur guldastalar",
       count: "ta variant mahalliy gul studiyalaridan",
       sort: "Saralash",

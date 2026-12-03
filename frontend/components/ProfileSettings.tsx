@@ -109,6 +109,7 @@ const paymentStatuses: Array<{ id: ApiPaymentStatus; label: string }> = [
   { id: "paid", label: "Paid" },
   { id: "failed", label: "Failed" },
   { id: "refunded", label: "Refunded" },
+  { id: "not_required", label: "No payment required" },
 ];
 
 function formatDeliveryDate(value: string | null) {
@@ -161,7 +162,7 @@ function orderStatusBadgeClass(status: ApiOrderStatus) {
 }
 
 function paymentStatusBadgeClass(status: ApiPaymentStatus) {
-  if (status === "paid") return "bg-mint text-leaf";
+  if (status === "paid" || status === "not_required") return "bg-mint text-leaf";
   if (status === "failed") return "bg-berrysoft text-berry";
   if (status === "refunded") return "bg-lilac text-iris";
   if (status === "pending") return "bg-[#fff3d8] text-[#9a6410]";

@@ -30,6 +30,11 @@ Before the first production deploy:
 - Create a production superuser.
 - Set CORS and CSRF origins to the exact deployed domains.
 - Configure external media storage before relying on uploaded or seeded images.
+- Configure the production `REDIS_URL` with the shared Redis service and set
+  `API_THROTTLE_PROXY_COUNT` to the number of trusted forwarding hops that the
+  ingress actually uses. Verify requests through that ingress in staging.
+- Point the web service health check at `/health/ready/`. It returns `503` if
+  Django cannot reach the database or its configured cache.
 - Configure exactly one real provider (`payme` or `click`) and verify its test
   credentials/callbacks before accepting production traffic. Production
   settings reject the development test provider.
@@ -544,6 +549,17 @@ The integration uses [Gemini generateContent](https://ai.google.dev/api/generate
 and [Tavily Search](https://docs.tavily.com/documentation/api-reference/endpoint/search).
 
 ## 9. Production Verification Commands
+
+Use an HTTPS `NEXT_PUBLIC_SITE_URL` for canonical metadata. Set
+`SITE_INDEXING_ENABLED=true` on the canonical storefront when its real catalog
+can be indexed. Leave it off for demos and test environments.
+
+The checkout and loyalty migrations add optional order identity fields, an
+explicit zero-payment status, and private audit tables. Verify them in staging
+before deploying matched frontend and backend versions. Older code cannot
+interpret the new payment status. If an application rollback is required after
+new orders have been created, retain the audit tables and avoid reversing the
+financial migrations against live records.
 
 Backend:
 

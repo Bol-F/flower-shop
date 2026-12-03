@@ -109,7 +109,10 @@ export default function Catalog() {
   const activeCategoryName = activeCategory ? categoryName(language, activeCategory.id) : null;
 
   return (
-    <section id="catalog" className="mx-auto max-w-7xl scroll-mt-24 px-4 py-12">
+    <section
+      id="catalog"
+      className="mx-auto max-w-[1440px] scroll-mt-24 px-4 py-9 sm:px-8 lg:px-12"
+    >
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h2 className="font-display text-3xl font-semibold sm:text-4xl">
@@ -123,21 +126,32 @@ export default function Catalog() {
           </p>
         </div>
 
-        {/* sort dropdown */}
-        <label className="flex items-center gap-2 text-sm">
-          <span className="text-stone">{t.sort}</span>
-          <select
-            value={sort}
-            onChange={(e) => setSort(e.target.value as SortKey)}
-            className="cursor-pointer rounded-full border border-line bg-card px-4 py-2.5 font-semibold shadow-soft outline-none transition focus:border-blossom"
-          >
-            {sortOptions.map((opt) => (
-              <option key={opt} value={opt}>
-                {t.sortOptions[opt]}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="flex w-full flex-wrap items-center gap-3 sm:w-auto">
+          <label className="min-w-0 flex-1 sm:flex-initial">
+            <span className="sr-only">{t.search}</span>
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={t.search}
+              className="min-h-11 w-full min-w-0 rounded-sm border border-line bg-card px-3 text-sm text-ink placeholder:text-stone sm:w-52"
+            />
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            <span className="text-stone">{t.sort}</span>
+            <select
+              value={sort}
+              onChange={(e) => setSort(e.target.value as SortKey)}
+              className="min-h-11 max-w-[10rem] cursor-pointer rounded-sm border border-line bg-card px-2 text-sm font-semibold transition focus:border-pine sm:max-w-none sm:px-3"
+            >
+              {sortOptions.map((opt) => (
+                <option key={opt} value={opt}>
+                  {t.sortOptions[opt]}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
       </div>
 
       {(usingFallback || catalogError) && (

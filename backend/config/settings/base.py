@@ -16,6 +16,7 @@ env = environ.Env(
     DB_HOST=(str, 'localhost'),
     DB_PORT=(str, '5432'),
     REDIS_URL=(str, 'redis://127.0.0.1:6379/0'),
+    API_THROTTLE_PROXY_COUNT=(int, 0),
     PEXELS_API_KEY=(str, ''),
     FLOWER_ASSISTANT_ENABLED=(bool, False),
     GEMINI_API_KEY=(str, ''),
@@ -129,6 +130,7 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'apps.common.middleware.private_api_responses',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
@@ -234,6 +236,7 @@ MEDIA_ROOT = BASE_DIR / 'media'
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 REST_FRAMEWORK = {
+    'NUM_PROXIES': env('API_THROTTLE_PROXY_COUNT'),
     'DEFAULT_AUTHENTICATION_CLASSES': [
         'rest_framework_simplejwt.authentication.JWTAuthentication',
     ],

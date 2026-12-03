@@ -13,11 +13,18 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework.exceptions import ValidationError
 
 from apps.marketplace.models import Courier
-from apps.marketplace.services import award_loyalty_points_if_eligible
 
 from . import notifications
 from .fulfillment import assign_order_courier, change_order_status
-from .models import DeliveryZone, NotificationLog, Order, OrderItem, PaymentAttempt, PaymentEvent
+from .models import (
+    DeliveryZone,
+    NotificationLog,
+    Order,
+    OrderEvent,
+    OrderItem,
+    PaymentAttempt,
+    PaymentEvent,
+)
 from .payments import update_payment_status
 
 
@@ -83,6 +90,21 @@ class NotificationLogInline(admin.TabularInline):
     can_delete = False
 
     def has_add_permission(self, request, obj=None):
+        return False
+
+
+class OrderEventInline(admin.TabularInline):
+    model = OrderEvent
+    extra = 0
+    readonly_fields = ('kind', 'created_at')
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
         return False
 
 
@@ -284,7 +306,7 @@ class OrderAdmin(admin.ModelAdmin):
         'created_at',
         'updated_at',
     )
-    inlines = (OrderItemInline, PaymentAttemptInline, NotificationLogInline)
+    inlines = (OrderItemInline, PaymentAttemptInline, OrderEventInline, NotificationLogInline)
     actions = (
         'mark_cash_paid',
         'assign_courier',
@@ -534,7 +556,6 @@ class OrderAdmin(admin.ModelAdmin):
             except ValidationError:
                 skipped.append(order.id)
                 continue
-            award_loyalty_points_if_eligible(order)
             notifications.notify_payment_status_changed(order)
             self.log_change(request, order, _('Cash payment marked paid'))
             updated += 1

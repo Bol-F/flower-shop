@@ -34,7 +34,7 @@ def change_order_status(order: Order, next_status: str) -> tuple[Order, bool]:
     A no-op is idempotent. Terminal orders cannot be reopened here; cancellation
     and provider refunds belong to their respective payment workflows.
     """
-    order = Order.objects.select_for_update().select_related('user').get(pk=order.pk)
+    order = Order.objects.select_for_update(of=('self',)).select_related('user').get(pk=order.pk)
     if next_status not in _STAGES[1:]:
         raise ValidationError({'status': 'Choose a supported fulfillment stage.'})
     if order.status == next_status:
@@ -44,7 +44,7 @@ def change_order_status(order: Order, next_status: str) -> tuple[Order, bool]:
         raise ValidationError({'status': 'A fulfilled or cancelled order cannot move backwards.'})
     if (
         order.payment_method != Order.PaymentMethod.CASH
-        and order.payment_status != Order.PaymentStatus.PAID
+        and order.payment_status not in (Order.PaymentStatus.PAID, Order.PaymentStatus.NOT_REQUIRED)
         and next_status in _STAGES[2:]
     ):
         raise ValidationError(

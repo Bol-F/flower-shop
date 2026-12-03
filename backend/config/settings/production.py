@@ -80,6 +80,16 @@ def _hostname_is_allowed(hostname: str, allowed_hosts: list[str]) -> bool:
 
 DEBUG = False
 PAYMENT_TEST_MODE_ENABLED = False
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+        'LOCATION': env('REDIS_URL'),
+        'KEY_PREFIX': 'flower_shop',
+        'OPTIONS': {'socket_connect_timeout': 2, 'socket_timeout': 2},
+    },
+}
+if REST_FRAMEWORK['NUM_PROXIES'] < 0:
+    raise ImproperlyConfigured('API_THROTTLE_PROXY_COUNT must be nonnegative.')
 
 # Tolerate stray spaces in comma-separated dashboard values
 ALLOWED_HOSTS = [h.strip() for h in env('ALLOWED_HOSTS') if h.strip()]

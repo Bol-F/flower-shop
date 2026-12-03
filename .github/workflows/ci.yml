@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -50,6 +53,8 @@ jobs:
       REDIS_URL: redis://localhost:6379/0
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-python@v5
         with:
@@ -72,6 +77,20 @@ jobs:
 
       - name: Check for missing migrations
         run: python manage.py makemigrations --check --dry-run
+
+      - name: Check production settings
+        run: python manage.py check --deploy --settings=config.settings.production --fail-level WARNING
+        env:
+          SECRET_KEY: local-ci-production-check-only-01c240d673d646b392be7029ce08e3862bfd
+          ALLOWED_HOSTS: api.example.test
+          CORS_ALLOWED_ORIGINS: https://store.example.test
+          CSRF_TRUSTED_ORIGINS: https://api.example.test
+          FRONTEND_URL: https://store.example.test
+          OAUTH_FRONTEND_CALLBACK_URL: https://store.example.test/auth/callback
+          PAYMENT_FRONTEND_RETURN_URL: https://store.example.test/payment/return
+          PAYMENT_PROVIDER: payme
+          PAYME_MERCHANT_ID: ci-only
+          PAYME_SECRET_KEY: ci-only
 
       - name: Run tests
         run: pytest
@@ -96,6 +115,8 @@ jobs:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -105,6 +126,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Dependency audit
+        run: npm audit --audit-level high
 
       - name: Lint
         run: npm run lint

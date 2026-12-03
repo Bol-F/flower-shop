@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
 import ProfileSettings from "@/components/ProfileSettings";
+import { privateRobots } from "@/lib/seo";
 
 export const metadata: Metadata = {
   title: "Profile - Bloom & Petal",
   description: "Customer preferences and staff workspace for Bloom & Petal.",
+  robots: privateRobots,
 };
 
 export default async function ProfilePage({

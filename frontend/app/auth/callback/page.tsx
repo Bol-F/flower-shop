@@ -1,4 +1,8 @@
+import type { Metadata } from "next";
+import { privateRobots } from "@/lib/seo";
 import OAuthCallbackClient from "./OAuthCallbackClient";
+
+export const metadata: Metadata = { title: "Finishing sign-in", robots: privateRobots };
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 

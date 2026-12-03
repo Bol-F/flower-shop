@@ -6,12 +6,15 @@ from django.conf.urls.static import static
 from django.contrib import admin
 from django.utils.translation import gettext_lazy as _
 
+from .health import readiness
+
 admin.site.site_header = _('Bloom & Petal administration')
 admin.site.site_title = _('Bloom & Petal admin')
 admin.site.index_title = _('Dashboard')
 admin.site.site_url = settings.FRONTEND_URL
 
 urlpatterns = [
+    path('health/ready/', readiness, name='readiness'),
     path('i18n/', include('django.conf.urls.i18n')),  # set_language view
     path('api/auth/', include('apps.users.urls')),
     path('api/categories/', include('apps.categories.urls')),

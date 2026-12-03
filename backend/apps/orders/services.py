@@ -13,12 +13,13 @@ from apps.marketplace.services import (
 from apps.products.models import Product
 
 from . import notifications
-from .models import DeliveryZone, Order, OrderItem
+from .models import DeliveryZone, Order, OrderEvent, OrderItem
 from .payments import (
     initial_payment_provider,
     initial_payment_reference,
     initial_payment_status,
     initialize_payment,
+    validate_payment_method,
 )
 from .pricing import calculate_delivery_fee
 
@@ -42,8 +43,12 @@ def create_order_from_cart(
     gift_note: str = '',
     call_recipient_before_delivery: bool = False,
     notes: str = '',
+    *,
+    locked_cart=None,
+    checkout_id=None,
+    checkout_fingerprint: str = '',
 ) -> Order:
-    cart = get_cart_for_update(user)
+    cart = locked_cart if locked_cart is not None else get_cart_for_update(user)
     cart_items = list(cart.items.select_related('product').all())
 
     if not cart_items:
@@ -127,17 +132,24 @@ def create_order_from_cart(
     delivery_requires_confirmation = (
         delivery_zone.requires_manual_confirmation if delivery_zone else False
     )
+    validate_payment_method(payment_method)
+    total = max(subtotal + delivery_fee - discount_amount, Decimal('0.00'))
+    no_payment = total == 0
 
     order = Order.objects.create(
         user=user,
         city=city,
         vendor=vendor,
-        total_price=max(subtotal + delivery_fee - discount_amount, Decimal('0.00')),
+        total_price=total,
         shipping_address=shipping_address,
         phone=phone,
         payment_method=payment_method,
-        payment_status=initial_payment_status(payment_method),
-        payment_provider=initial_payment_provider(payment_method),
+        payment_status=(
+            Order.PaymentStatus.NOT_REQUIRED
+            if no_payment
+            else initial_payment_status(payment_method)
+        ),
+        payment_provider='' if no_payment else initial_payment_provider(payment_method),
         payment_reference=initial_payment_reference(payment_method),
         promo_code=promo,
         discount_amount=discount_amount,
@@ -154,6 +166,8 @@ def create_order_from_cart(
         call_recipient_before_delivery=call_recipient_before_delivery,
         delivery_fee=delivery_fee,
         notes=notes,
+        checkout_id=checkout_id,
+        checkout_fingerprint=checkout_fingerprint,
     )
     order_items = [
         OrderItem(
@@ -173,7 +187,9 @@ def create_order_from_cart(
 
     mark_promo_used(promo)
     clear_cart(user)
-    if payment_method != Order.PaymentMethod.CASH:
+    if no_payment:
+        OrderEvent.objects.create(order=order, kind=OrderEvent.Kind.NO_PAYMENT_REQUIRED)
+    elif payment_method != Order.PaymentMethod.CASH:
         initialize_payment(
             order,
             provider_name=settings.PAYMENT_PROVIDER,

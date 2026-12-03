@@ -60,7 +60,7 @@ using a workspace temp directory after a Windows permission error. Ruff,
 ESLint, Prettier, the frontend production build, and the migration check also
 passed.
 
-## Deployment and remaining limits
+## Deployment and limits of the original hardening release
 
 Existing JWTs require a fresh sign-in after password binding is deployed.
 Migration 0011 stops on ambiguous email identities without changing accounts.
@@ -71,6 +71,10 @@ reconciliation and refund procedures before live collection. The demo remains
 test-only. Zero-total promotional checkout needs an explicit free-order
 completion policy; refunded deliveries currently retain earned loyalty points.
 Reviews remain open to signed-in users, matching the existing product behavior.
+
+The production engineering follow-up adds an audited zero-total order path,
+checkout replay protection, and a loyalty reversal ledger. See the current
+[business rules](BUSINESS_RULES.md) and [readiness report](PRODUCTION_READINESS.md).
 
 ## Primary references
 

@@ -4,12 +4,15 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier, Event
+from uuid import uuid4
 
 import pytest
 from django.db import close_old_connections, connection, transaction
 from django.test import override_settings
+from django.urls import reverse
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
+from rest_framework.test import APIClient
 
 from apps.cart.models import Cart, CartItem
 from apps.products.models import Product
@@ -78,6 +81,35 @@ def test_concurrent_checkouts_cannot_sell_the_last_bouquet_twice():
     assert CartItem.objects.count() == 1  # The failed customer's cart survives.
     product.refresh_from_db()
     assert product.stock == 0
+
+
+def test_simultaneous_checkout_replays_create_one_order():
+    product = Product.objects.create(name='Replay roses', price='20.00', stock=2)
+    user = User.objects.create_user(username='replay', email='replay@example.test')
+    cart = Cart.objects.create(user=user)
+    CartItem.objects.create(cart=cart, product=product, quantity=1)
+    payload = {
+        'checkout_id': str(uuid4()),
+        'delivery_address': 'Test address',
+        'phone': '+998901234567',
+        'delivery_date': (timezone.localdate() + timedelta(days=2)).isoformat(),
+    }
+    barrier = Barrier(2)
+
+    @isolated_connection
+    def post(_):
+        client = APIClient()
+        client.force_authenticate(User.objects.get(pk=user.pk))
+        barrier.wait(timeout=5)
+        return client.post(reverse('order-create'), payload, format='json')
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(post, range(2)))
+
+    assert sorted(result.status_code for result in results) == [200, 201]
+    assert {result.data['id'] for result in results} == {Order.objects.get().pk}
+    product.refresh_from_db()
+    assert product.stock == 1
 
 
 @override_settings(PAYMENT_PROVIDER='payme')

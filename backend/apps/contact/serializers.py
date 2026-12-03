@@ -1,8 +1,12 @@
 from rest_framework import serializers
 from .models import UserMessage
 
+SUPPORT_BODY_MAX_LENGTH = 4000
+
 
 class UserMessageCreateSerializer(serializers.ModelSerializer):
+    body = serializers.CharField(max_length=SUPPORT_BODY_MAX_LENGTH)
+
     class Meta:
         model = UserMessage
         fields = [
@@ -35,12 +39,15 @@ class UserMessageOwnSerializer(serializers.ModelSerializer):
 
 
 class AdminReplyCreateSerializer(serializers.Serializer):
-    body = serializers.CharField(trim_whitespace=True)
+    body = serializers.CharField(max_length=SUPPORT_BODY_MAX_LENGTH)
 
 
 class UserMessageAdminSerializer(serializers.ModelSerializer):
     user_email = serializers.EmailField(source='user.email', read_only=True)
     user_username = serializers.CharField(source='user.username', read_only=True)
+    admin_reply = serializers.CharField(
+        max_length=SUPPORT_BODY_MAX_LENGTH, allow_blank=True, required=False
+    )
 
     def validate(self, attrs):
         if self.instance and self.instance.is_from_admin:

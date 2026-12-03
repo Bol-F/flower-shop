@@ -24,7 +24,7 @@ def notify_admin_new_message(message_id, user_email, subject):
             'subject': subject,
         },
     )
-    logger.info('Admin notified of new message #%s from %s', message_id, user_email)
+    logger.info('Admin notified of new message #%s', message_id)
 
 
 @shared_task

@@ -5,8 +5,10 @@ from threading import Barrier
 import pytest
 from django.db import close_old_connections, connection, connections
 
-from apps.marketplace.services import award_loyalty_points_if_eligible
+from apps.marketplace.models import LoyaltyEntry
+from apps.marketplace.services import award_loyalty_points_if_eligible, reverse_order_loyalty
 from apps.orders.models import Order
+from apps.orders.payments import update_payment_status
 from apps.users.models import User
 
 
@@ -67,6 +69,30 @@ def test_awards_use_persisted_order_eligibility(customer):
     stale.refresh_from_db()
     assert customer.loyalty_points == 0
     assert stale.loyalty_points_earned == 0
+
+
+@pytest.mark.django_db
+def test_full_refund_reverses_once_and_future_earnings_pay_down_points_debt(customer):
+    order = delivered_order(customer)
+    Order.objects.filter(pk=order.pk).update(
+        payment_status=Order.PaymentStatus.UNPAID, paid_at=None
+    )
+    order = update_payment_status(order, Order.PaymentStatus.PAID, reason='Cash received')
+    User.objects.filter(pk=customer.pk).update(loyalty_points=5)
+
+    refunded = update_payment_status(order, Order.PaymentStatus.REFUNDED, reason='Full refund')
+    reverse_order_loyalty(refunded)
+    reverse_order_loyalty(order)  # Stale caller must not remove points twice.
+
+    customer.refresh_from_db()
+    assert (customer.loyalty_points, customer.loyalty_points_debt) == (0, 20)
+    assert list(order.loyalty_entries.values_list('kind', 'points')) == [
+        (LoyaltyEntry.Kind.EARNED, 25),
+        (LoyaltyEntry.Kind.REVERSED, 25),
+    ]
+    award_loyalty_points_if_eligible(delivered_order(customer, '40.00'))
+    customer.refresh_from_db()
+    assert (customer.loyalty_points, customer.loyalty_points_debt) == (20, 0)
 
 
 @pytest.mark.django_db(transaction=True)

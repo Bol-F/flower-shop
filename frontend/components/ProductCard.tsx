@@ -16,15 +16,14 @@ export default function ProductCard({ product }: { product: Product }) {
   const t = copy[language].product;
   const liked = favorites.includes(product.id);
   const purchasable = product.isAvailable !== false && product.isInStock !== false;
-  const lowStock =
-    purchasable && typeof product.stock === "number" && product.stock > 0 && product.stock <= 3;
+  const lowStock = purchasable && product.isLowStock;
   const discount = product.oldPrice ? Math.round((1 - product.price / product.oldPrice) * 100) : 0;
 
   return (
-    <article className="group relative flex flex-col rounded-3xl bg-card p-2 shadow-soft transition duration-300 hover:-translate-y-1 hover:shadow-lift">
+    <article className="group relative flex min-w-0 flex-col border-b border-line pb-3">
       {/* image area */}
       <div
-        className="relative aspect-[4/5] overflow-hidden rounded-2xl"
+        className="relative aspect-[4/3] overflow-hidden rounded-sm"
         style={{ background: product.palette.backdrop }}
       >
         {product.image && failedImage !== product.image ? (
@@ -73,7 +72,7 @@ export default function ProductCard({ product }: { product: Product }) {
           aria-label={liked ? "Remove from favorites" : "Add to favorites"}
           aria-pressed={liked}
           onClick={() => toggleFavorite(product)}
-          className="absolute right-2.5 top-2.5 z-20 grid size-9 place-items-center rounded-full bg-card/90 shadow-soft backdrop-blur transition hover:scale-110 active:scale-90"
+          className="absolute right-2 top-2 z-20 grid size-11 place-items-center rounded-sm bg-card text-pine transition-colors hover:bg-mint"
         >
           <HeartIcon
             filled={liked}
@@ -92,7 +91,7 @@ export default function ProductCard({ product }: { product: Product }) {
               purchasable ? `${product.name} added to cart` : `${product.name} is out of stock`,
             );
           }}
-          className="absolute bottom-2.5 right-2.5 z-20 grid size-10 place-items-center rounded-full bg-card text-blossomdeep shadow-soft transition hover:bg-blossomdeep hover:text-white hover:shadow-lift active:scale-90 disabled:cursor-not-allowed disabled:text-stone disabled:opacity-60"
+          className="absolute bottom-2 right-2 z-20 grid size-11 place-items-center rounded-sm bg-card text-pine transition-colors hover:bg-pine hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
         >
           <PlusIcon className="size-5" />
         </button>
@@ -111,7 +110,7 @@ export default function ProductCard({ product }: { product: Product }) {
           )}
         </p>
 
-        <h3 className="line-clamp-2 text-sm font-medium leading-snug text-ink/90">
+        <h3 className="line-clamp-2 font-display text-xl leading-snug text-pinedeep">
           {product.name}
         </h3>
 

@@ -38,6 +38,7 @@ export interface Product {
   stock?: number;
   isAvailable?: boolean;
   isInStock?: boolean;
+  isLowStock?: boolean;
   source?: "api" | "mock";
 }
 

@@ -8,6 +8,8 @@ requires view_product. Group permissions and superusers follow Django's backend.
 
 import pytest
 from django.contrib.auth.models import Group, Permission
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from rest_framework.test import APIClient
 
@@ -293,3 +295,34 @@ def test_top_customers_rank_by_paid_non_cancelled_orders(client, customer, staff
     assert response.data['top_customers'] == [
         {'email': customer.email, 'username': customer.username, 'orders': 1, 'revenue': '25.00'}
     ]
+
+
+@pytest.mark.django_db
+def test_dashboard_and_order_history_have_bounded_query_counts(client, customer, staff):
+    staff = grant(
+        staff, 'orders.view_order', 'orders.view_notificationlog', 'products.view_product'
+    )
+    counts = []
+    for start, end in ((0, 1), (1, 24)):
+        for i in range(start, end):
+            order = make_order(customer, payment_status=Order.PaymentStatus.PAID)
+            PaymentAttempt.objects.create(
+                order=order, provider='cash', amount='25.00', idempotency_key=f'profile-{i}'
+            )
+        client.force_authenticate(staff)
+        staff.has_perms(('orders.view_order', 'products.view_product'))
+        with CaptureQueriesContext(connection) as dashboard:
+            response = client.get(reverse('order-dashboard'))
+        assert response.status_code == 200
+        assert response.data['today_orders'] == end
+        assert response.data['total_revenue_today'] == f'{end * 25:.2f}'
+        client.force_authenticate(customer)
+        with CaptureQueriesContext(connection) as history:
+            response = client.get(reverse('order-list'))
+        assert response.status_code == 200
+        assert response.data['count'] == end
+        counts.append((len(dashboard), len(history)))
+
+    assert counts[0] == counts[1]
+    assert counts[1][0] <= 14
+    assert counts[1][1] <= 4

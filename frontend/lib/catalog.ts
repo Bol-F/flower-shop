@@ -122,6 +122,7 @@ export function apiProductToProduct(
     stock,
     isAvailable: product.is_available,
     isInStock: product.is_in_stock,
+    isLowStock: product.is_low_stock,
     source: "api",
   };
 }

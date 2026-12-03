@@ -116,11 +116,9 @@ def send_notification(payload: NotificationPayload) -> list[NotificationLog]:
         ]
 
     logger.info(
-        'Notification %s to %s: %s\n%s',
+        'Notification event=%s order_id=%s',
         payload.event_type,
-        payload.recipient or 'console',
-        payload.subject,
-        payload.message,
+        getattr(payload.related_order, 'pk', None),
     )
 
     logs = [

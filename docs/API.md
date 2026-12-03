@@ -168,6 +168,15 @@ or a real provider created the hosted checkout. Order creation, stock
 reservation, and initial payment creation are one database transaction: if the
 provider cannot initialize checkout, none of them are committed.
 
+Send a UUID in `checkout_id` when creating an order. A first checkout returns
+`201`. An exact replay by the same customer returns `200` and the original
+order. Changing the request while reusing its checkout ID returns `409`.
+Existing clients can omit the ID.
+
+When the final payable total is `0.00`, the response has
+`payment_status: "not_required"`, `latest_payment: null`, and `paid_at: null`.
+The order may be fulfilled without opening a payment provider page.
+
 When `delivery_zone_id` is omitted or null, checkout uses the selected city's
 default delivery fee. A selected zone supplies its own fee. The city's free
 delivery threshold applies to the product subtotal before promo discounts in

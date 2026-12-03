@@ -34,6 +34,12 @@ before enabling the order button. If the city has no zones, the form shows
 threshold applies to both standard and zone delivery. If pricing fails to load,
 go back and reopen checkout to retry.
 
+The header lazy loads the cart drawer, which uses a native dialog for keyboard
+focus. An unchanged checkout retries with the same ID while the drawer is open.
+A zero-total order shows **No payment required** and skips hosted payment.
+See the [storefront design notes](../docs/DESIGN_SYSTEM.md) for the palette,
+typography, and responsive layout.
+
 ## Quality checks
 
 ```powershell
@@ -42,6 +48,30 @@ npm test
 npm run format:check
 npm run build
 ```
+
+### Browser smoke test
+
+Run this workflow against disposable data. In the backend terminal from
+`backend/`, create an isolated SQLite file and turn off notifications:
+
+```powershell
+$env:DJANGO_SETTINGS_MODULE = 'config.settings.test'
+$env:BROWSER_DATABASE_PATH = Join-Path ([System.IO.Path]::GetTempPath()) ('flower-browser-' + [guid]::NewGuid() + '.sqlite3')
+$env:CORS_ALLOWED_ORIGINS = 'http://localhost:3041'
+$env:PAYMENT_PROVIDER = 'test'
+$env:NOTIFICATIONS_ENABLED = 'false'
+$env:FLOWER_QA_PASSWORD = 'Disposable-Browser-QA-Only-2026!'
+python manage.py migrate
+python manage.py shell -c "from scripts.browser_qa_seed import seed; seed()"
+python manage.py runserver 127.0.0.1:8041 --noreload
+```
+
+Start the frontend from `frontend/` with
+`NEXT_PUBLIC_API_URL=http://localhost:8041` and `npm run dev -- --port 3041`.
+In a separate frontend terminal, set `FLOWER_QA_PASSWORD` to the same test
+password and run `npm run test:e2e`. The script defaults to locally installed
+Chrome. It uses only loopback origins and requires the test payment provider.
+It creates test orders and prints the temp directory containing screenshots.
 
 The main integration points are `lib/api.ts` (HTTP/auth client), `lib/catalog.ts`
 (API-to-UI product mapping), `lib/store.tsx` (preferences and cart), and

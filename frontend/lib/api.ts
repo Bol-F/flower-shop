@@ -180,7 +180,8 @@ export interface ApiOrderStatusStep {
 }
 
 export type ApiPaymentMethod = "cash" | "card" | "online";
-export type ApiPaymentStatus = "unpaid" | "pending" | "paid" | "failed" | "refunded";
+export type ApiPaymentStatus =
+  "unpaid" | "pending" | "paid" | "failed" | "refunded" | "not_required";
 
 export type ApiPaymentAttemptStatus =
   "created" | "pending" | "processing" | "paid" | "failed" | "cancelled" | "refunded";
@@ -547,7 +548,7 @@ async function request<T>(
       return await fetch(`${API_BASE}${path}`, {
         method,
         headers: {
-          "Content-Type": "application/json",
+          ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
           ...(access ? { Authorization: `Bearer ${access}` } : {}),
         },
         body: body === undefined ? undefined : JSON.stringify(body),
@@ -837,8 +838,16 @@ async function fetchAllPages<T>(path: string, query: URLSearchParams): Promise<T
   }
 }
 
-export async function fetchCategories(): Promise<ApiCategory[]> {
-  return fetchAllPages("/api/categories/", new URLSearchParams({ page_size: "100" }));
+let categoriesRequest: Promise<ApiCategory[]> | null = null;
+
+export function fetchCategories(): Promise<ApiCategory[]> {
+  categoriesRequest ??= fetchAllPages<ApiCategory>(
+    "/api/categories/",
+    new URLSearchParams({ page_size: "100" }),
+  ).finally(() => {
+    categoriesRequest = null;
+  });
+  return categoriesRequest;
 }
 
 export async function fetchCities(): Promise<ApiCity[]> {
@@ -939,6 +948,7 @@ export async function clearRemoteCart(): Promise<void> {
 }
 
 export async function createOrder(payload: {
+  checkout_id?: string;
   shipping_address: string;
   phone: string;
   payment_method: ApiPaymentMethod;

@@ -1,4 +1,8 @@
+import type { Metadata } from "next";
+import { privateRobots } from "@/lib/seo";
 import PaymentReturnClient from "./PaymentReturnClient";
+
+export const metadata: Metadata = { title: "Order payment", robots: privateRobots };
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 

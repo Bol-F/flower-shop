@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { createOrder, fetchCities, fetchDeliveryZones, fetchPaymentConfiguration } from "@/lib/api";
 import { products } from "@/lib/data";
 import { useStore } from "@/lib/store";
@@ -18,6 +18,27 @@ vi.mock("@/lib/api", async (original) => ({
   fetchPaymentConfiguration: vi.fn(),
 }));
 vi.mock("./DeliveryMapPicker", () => ({ default: () => null }));
+
+// JSDOM lacks the native dialog methods. Chrome covers actual modal behavior.
+Object.defineProperties(HTMLDialogElement.prototype, {
+  showModal: {
+    configurable: true,
+    value(this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    },
+  },
+  close: {
+    configurable: true,
+    value(this: HTMLDialogElement) {
+      this.removeAttribute("open");
+    },
+  },
+});
+
+beforeAll(async () => {
+  // These tests focus on checkout behavior. The browser smoke test covers the cold lazy load.
+  await import("./checkout/CartDrawer");
+});
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -76,12 +97,13 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.resetAllMocks();
+  vi.restoreAllMocks();
 });
 
 async function openCheckout() {
   render(<Header />);
   fireEvent.click(screen.getByRole("button", { name: "Cart (1 items)" }));
-  fireEvent.click(screen.getByRole("button", { name: "Checkout" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Checkout" }));
   const submit = await screen.findByRole("button", { name: "Place cash order" });
   await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false));
   return submit.closest("form")!;
@@ -137,7 +159,7 @@ it("blocks checkout when delivery pricing cannot be loaded", async () => {
   vi.mocked(fetchDeliveryZones).mockRejectedValue(new Error("Unavailable"));
   render(<Header />);
   fireEvent.click(screen.getByRole("button", { name: "Cart (1 items)" }));
-  fireEvent.click(screen.getByRole("button", { name: "Checkout" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Checkout" }));
 
   expect((await screen.findByRole("alert")).textContent).toContain(
     "Could not load delivery pricing",
@@ -146,4 +168,31 @@ it("blocks checkout when delivery pricing cannot be loaded", async () => {
   expect((submit as HTMLButtonElement).disabled).toBe(true);
   fireEvent.submit(submit.closest("form")!);
   expect(createOrder).not.toHaveBeenCalled();
+});
+
+it("avoids simultaneous submissions and retries the same checkout ID", async () => {
+  const form = await openCheckout();
+  await act(async () => {
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+  });
+  expect(createOrder).toHaveBeenCalledTimes(1);
+  const first = vi.mocked(createOrder).mock.calls[0][0];
+  expect(first.checkout_id).toMatch(/^[0-9a-f-]{36}$/);
+
+  await act(async () => fireEvent.submit(form));
+  expect(createOrder).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(createOrder).mock.calls[1][0].checkout_id).toBe(first.checkout_id);
+});
+
+it("focuses the cart when opened and restores focus after Escape", async () => {
+  render(<Header />);
+  const opener = screen.getByRole("button", { name: "Cart (1 items)" });
+  opener.focus();
+  fireEvent.click(opener);
+  const dialog = await screen.findByRole("dialog");
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close cart" }));
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(opener);
 });

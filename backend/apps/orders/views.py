@@ -1,24 +1,29 @@
+import hashlib
 import json
+from collections.abc import Mapping
 from decimal import Decimal
 
 from django.conf import settings
-from django.db.models import Count, DecimalField, ExpressionWrapper, F, Prefetch, Sum, Value
+from django.core.serializers.json import DjangoJSONEncoder
+from django.db import transaction
+from django.db.models import Count, DecimalField, ExpressionWrapper, F, Prefetch, Q, Sum, Value
 from django.db.models.functions import Coalesce, TruncDate
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from rest_framework import generics, permissions, status
+from rest_framework import generics, permissions, serializers, status
 from rest_framework.parsers import FormParser
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
+from apps.cart.services import get_cart_for_update
 from apps.common.permissions import (
     HasStaffModelPermissions,
     IsOwnerOrAdmin,
     staff_has_model_permissions,
 )
 from apps.marketplace.models import Courier
-from apps.marketplace.services import award_loyalty_points_if_eligible, repeat_order_to_cart
+from apps.marketplace.services import repeat_order_to_cart
 from apps.products.models import Product
 
 from . import notifications, services
@@ -100,7 +105,40 @@ class CreateOrderView(APIView):
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = 'order_create'
 
+    @transaction.atomic
     def post(self, request):
+        checkout_id = None
+        fingerprint = ''
+        cart = None
+        if isinstance(request.data, Mapping) and 'checkout_id' in request.data:
+            try:
+                checkout_id = serializers.UUIDField().run_validation(request.data['checkout_id'])
+            except serializers.ValidationError as exc:
+                raise serializers.ValidationError({'checkout_id': exc.detail}) from exc
+            try:
+                encoded = json.dumps(
+                    request.data, cls=DjangoJSONEncoder, sort_keys=True, separators=(',', ':')
+                )
+            except (TypeError, ValueError) as exc:
+                raise serializers.ValidationError(
+                    'Checkout must contain serializable fields.'
+                ) from exc
+            fingerprint = hashlib.sha256(encoded.encode()).hexdigest()
+            # The cart is the checkout mutex for this customer, including replays.
+            cart = get_cart_for_update(request.user)
+            existing = Order.objects.filter(user=request.user, checkout_id=checkout_id).first()
+            if existing is not None:
+                if existing.checkout_fingerprint != fingerprint:
+                    return Response(
+                        {
+                            'checkout_id': [
+                                'This checkout ID was already used for a different order.'
+                            ]
+                        },
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                return Response(serialize_order(request, existing))
+
         serializer = CreateOrderSerializer(
             data=request.data,
             context={'request': request},
@@ -109,6 +147,9 @@ class CreateOrderView(APIView):
 
         order = services.create_order_from_cart(
             user=request.user,
+            locked_cart=cart,
+            checkout_id=checkout_id,
+            checkout_fingerprint=fingerprint,
             **serializer.validated_data,
         )
         return Response(serialize_order(request, order), status=status.HTTP_201_CREATED)
@@ -174,7 +215,6 @@ class UpdatePaymentStatusView(APIView):
             actor=request.user,
             reason=serializer.validated_data['reason'],
         )
-        award_loyalty_points_if_eligible(order)
         notifications.notify_payment_status_changed(order)
         order = order_queryset().get(pk=order.pk)
         return Response(serialize_order(request, order))
@@ -329,10 +369,19 @@ class AdminDashboardView(APIView):
         today = timezone.localdate()
         month_start = today.replace(day=1)
         active_orders = Order.objects.exclude(status=Order.Status.CANCELLED)
-        paid_orders = active_orders.filter(payment_status=Order.PaymentStatus.PAID)
-        today_orders = active_orders.filter(created_at__date=today)
-        paid_today_orders = paid_orders.filter(paid_at__date=today)
-        paid_month_orders = paid_orders.filter(paid_at__date__gte=month_start)
+        paid = Q(payment_status=Order.PaymentStatus.PAID)
+        paid_orders = active_orders.filter(paid)
+        overview = active_orders.aggregate(
+            today_orders=Count('pk', filter=Q(created_at__date=today)),
+            pending_orders=Count('pk', filter=Q(status=Order.Status.PENDING)),
+            confirmed_orders=Count('pk', filter=Q(status=Order.Status.CONFIRMED)),
+            preparing_orders=Count('pk', filter=Q(status=Order.Status.PREPARING)),
+            delivered_orders=Count('pk', filter=Q(status=Order.Status.DELIVERED)),
+            total_revenue_today=Sum('total_price', filter=paid & Q(paid_at__date=today)),
+            total_revenue_month=Sum('total_price', filter=paid & Q(paid_at__date__gte=month_start)),
+        )
+        for key in ('total_revenue_today', 'total_revenue_month'):
+            overview[key] = _money(overview[key])
         delivery_queue = order_queryset(request.user).filter(
             status__in=[
                 Order.Status.PENDING,
@@ -397,27 +446,7 @@ class AdminDashboardView(APIView):
         )
 
         data = {
-            'today_orders': today_orders.count(),
-            'pending_orders': active_orders.filter(status=Order.Status.PENDING).count(),
-            'confirmed_orders': active_orders.filter(status=Order.Status.CONFIRMED).count(),
-            'preparing_orders': active_orders.filter(status=Order.Status.PREPARING).count(),
-            'delivered_orders': active_orders.filter(status=Order.Status.DELIVERED).count(),
-            'total_revenue_today': _money(
-                paid_today_orders.aggregate(
-                    total=Coalesce(
-                        Sum('total_price'),
-                        Value(Decimal('0.00'), output_field=DecimalField()),
-                    )
-                )['total']
-            ),
-            'total_revenue_month': _money(
-                paid_month_orders.aggregate(
-                    total=Coalesce(
-                        Sum('total_price'),
-                        Value(Decimal('0.00'), output_field=DecimalField()),
-                    )
-                )['total']
-            ),
+            **overview,
             'low_stock_products': [_product_summary(product) for product in low_stock_products],
             'out_of_stock_products': [
                 _product_summary(product) for product in out_of_stock_products

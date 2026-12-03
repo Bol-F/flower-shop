@@ -40,7 +40,9 @@ const contentSecurityPolicy = [
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self' data:",
   `img-src 'self' data: blob: https: ${apiOrigin}`,
-  `connect-src 'self' ${apiOrigin} https: ws: wss:`,
+  `connect-src 'self' ${apiOrigin} https://nominatim.openstreetmap.org${
+    process.env.NODE_ENV === "production" ? "" : " ws: wss:"
+  }`,
   ...(process.env.NODE_ENV === "production" ? ["upgrade-insecure-requests"] : []),
 ].join("; ");
 

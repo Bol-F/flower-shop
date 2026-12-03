@@ -32,6 +32,7 @@ class Order(models.Model):
         PAID = 'paid', _('Paid')
         FAILED = 'failed', _('Failed')
         REFUNDED = 'refunded', _('Refunded')
+        NOT_REQUIRED = 'not_required', _('No payment required')
 
     class DeliveryTimeSlot(models.TextChoices):
         MORNING = '09:00-12:00', _('09:00-12:00')
@@ -171,6 +172,8 @@ class Order(models.Model):
     )
     notes = models.TextField(_('notes'), blank=True)
     loyalty_points_earned = models.PositiveIntegerField(_('loyalty points earned'), default=0)
+    checkout_id = models.UUIDField(null=True, blank=True, editable=False)
+    checkout_fingerprint = models.CharField(max_length=64, blank=True, editable=False)
     created_at = models.DateTimeField(_('created at'), auto_now_add=True)
     updated_at = models.DateTimeField(_('updated at'), auto_now=True)
 
@@ -178,6 +181,14 @@ class Order(models.Model):
         verbose_name = _('Order')
         verbose_name_plural = _('Orders')
         ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(fields=('user', 'checkout_id'), name='order_user_checkout_id'),
+            models.CheckConstraint(
+                condition=~models.Q(payment_status='not_required')
+                | models.Q(total_price=0, payment_provider='', payment_reference='', paid_at=None),
+                name='order_no_payment_has_zero_total',
+            ),
+        ]
 
     def __str__(self):
         return f'Order #{self.id} by {self.user.email}'
@@ -189,6 +200,20 @@ class Order(models.Model):
             if update_fields is not None:
                 kwargs['update_fields'] = set(update_fields) | {'paid_at'}
         super().save(*args, **kwargs)
+
+
+class OrderEvent(models.Model):
+    class Kind(models.TextChoices):
+        NO_PAYMENT_REQUIRED = 'no_payment_required', _('No payment required')
+
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='order_events')
+    kind = models.CharField(max_length=32, choices=Kind.choices)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=('order', 'kind'), name='order_event_one_per_kind'),
+        ]
 
 
 class DeliveryZone(models.Model):

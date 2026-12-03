@@ -5,6 +5,7 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from apps.marketplace.services import award_loyalty_points_if_eligible, reverse_order_loyalty
 from apps.products.models import Product
 
 from .models import Order, PaymentAttempt, PaymentEvent
@@ -153,6 +154,8 @@ def initialize_payment(
     idempotency_key: str = '',
 ) -> tuple[PaymentAttempt, bool]:
     order = Order.objects.select_for_update().get(pk=order.pk)
+    if order.payment_status == Order.PaymentStatus.NOT_REQUIRED:
+        raise ValidationError({'order': 'This order does not require payment.'})
     if order.payment_method == Order.PaymentMethod.CASH:
         raise ValidationError({'payment_method': 'Cash orders do not use online checkout.'})
     if order.status == Order.Status.CANCELLED:
@@ -299,6 +302,8 @@ def transition_payment(
     cancellation_reason: int | None = None,
 ) -> PaymentAttempt:
     order = Order.objects.select_for_update().get(pk=payment.order_id)
+    if order.payment_status == Order.PaymentStatus.NOT_REQUIRED:
+        raise ValidationError({'order': 'This order does not require payment.'})
     payment = PaymentAttempt.objects.select_for_update().get(pk=payment.pk)
     current = payment.status
     if next_status != current and next_status not in PAYMENT_TRANSITIONS.get(current, set()):
@@ -359,6 +364,12 @@ def transition_payment(
         order.paid_at = authoritative.paid_at
         order_fields.append('paid_at')
     order.save(update_fields=order_fields)
+    if order.payment_status == Order.PaymentStatus.REFUNDED:
+        reverse_order_loyalty(order)
+    elif (
+        order.payment_status == Order.PaymentStatus.PAID and order.status == Order.Status.DELIVERED
+    ):
+        award_loyalty_points_if_eligible(order)
 
     PaymentEvent.objects.create(
         payment=payment,
@@ -400,6 +411,7 @@ def release_inventory_for_cancelled_order(order: Order) -> None:
     order.status = Order.Status.CANCELLED
     order.inventory_released_at = timezone.now()
     order.save(update_fields=('status', 'inventory_released_at', 'updated_at'))
+    reverse_order_loyalty(order)
 
 
 @transaction.atomic
