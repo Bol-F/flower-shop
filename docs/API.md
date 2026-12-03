@@ -173,6 +173,13 @@ Send a UUID in `checkout_id` when creating an order. A first checkout returns
 order. Changing the request while reusing its checkout ID returns `409`.
 Existing clients can omit the ID.
 
+The storefront also sends `checkout_quote`, containing `items` (a product
+slug to quantity map) and `total` (a decimal string in base price units).
+Django compares both against the locked cart and its own price calculation
+before creating the order. If either changed, the API returns `409` with a
+`checkout_quote` message. The customer reviews the refreshed cart and confirms
+again. This field is optional for existing API clients.
+
 When the final payable total is `0.00`, the response has
 `payment_status: "not_required"`, `latest_payment: null`, and `paid_at: null`.
 The order may be fulfilled without opening a payment provider page.

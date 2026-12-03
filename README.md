@@ -83,16 +83,16 @@ Important modules:
   and Click Shop API callback protocols.
 - `backend/apps/orders/payment_providers/` creates hosted provider checkout
   URLs. Stripe remains an explicit, disabled placeholder.
-- `frontend/lib/api.ts` is the typed API client. `frontend/components/Header.tsx`
-  owns checkout, while `/auth/callback` and `/payment/return` finish browser
-  redirects safely.
+- `frontend/lib/api.ts` is the typed API client. The header opens
+  `frontend/components/checkout/CartDrawer.tsx`, which owns checkout.
+  The OAuth callback and payment return routes handle their respective redirects.
 
 ## Prerequisites
 
 - Python 3.12
 - Node.js 22 recommended
 - PostgreSQL 15+
-- Redis 7 when using Channels/Celery beyond their local fallbacks
+- Redis 7 for shared production throttles, Channels, and Celery
 
 ## Local setup
 

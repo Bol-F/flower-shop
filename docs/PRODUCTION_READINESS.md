@@ -15,6 +15,7 @@ sandbox use. Live settlement and refund procedures require their own sign-off.
 - [x] Audit dependencies, update affected packages, and sanitize console logs.
 - [x] Separate the header, checkout drawer, map loading, and order confirmation.
 - [x] Profile API queries before and after the dashboard optimization.
+- [x] Reproduce stale cart submissions, check the reviewed cart in the checkout transaction, and measure checkout at one and 24 lines.
 - [x] Refine the storefront and run browser checks at the requested widths.
 - [x] Add public metadata, readiness checks, and local and CI verification commands.
 - [ ] Validate the production proxy chain, managed Redis, and migration rollout in staging.
@@ -49,6 +50,7 @@ Order history used the default 12-order page. The dashboard used a 10-order queu
 | Staff dashboard | 20 | 20 | 37.63 ms |
 | Staff inventory API | 2 | 2 | 6.25 ms |
 | Staff support API | 2 | 2 | 3.46 ms |
+| Cash checkout | 18 | 18 | 20.68 ms |
 
 ### Measured changes
 
@@ -61,13 +63,26 @@ one scan of the synthetic orders table. No index was added from this sample.
 | Catalog SQL queries | 2 | 2 | Same |
 | Order history SQL queries | 4 | 4 | Same |
 | Staff dashboard SQL queries | 20 | 14 | 30% fewer |
+| Cash checkout SQL queries | 18 | 17 | One fewer query at both one and 24 cart lines |
 | Catalog API median | 7.57 ms | 8.04 ms | +0.47 ms in this run |
 | Order history API median | 25.01 ms | 26.94 ms | +1.93 ms in this run |
 | Staff dashboard API median | 37.63 ms | 35.48 ms | −2.15 ms in this run |
-| Lighthouse / field Web Vitals | N/A | N/A | No comparable measurement |
+| Product detail API median | 5.60 ms | 5.51 ms | −0.09 ms |
+| Cart API median | 6.07 ms | 6.09 ms | +0.02 ms |
+| Staff inventory API median | 6.25 ms | 6.67 ms | +0.42 ms |
+| Staff support API median | 3.46 ms | 3.36 ms | −0.10 ms |
+| Cash checkout API median, 24 lines | 20.68 ms | 60.43 ms | +39.75 ms in the paired local run |
+| Lighthouse mobile, development server | N/A | 77/100, LCP 2.25 s, CLS 0.006, TBT 1,004 ms | Single diagnostic run |
+| Field LCP, INP, CLS | N/A | N/A | No field telemetry |
 
 These timings describe local samples, which are too small to estimate
-production latency. The query budget is covered by an automated test.
+production latency. Checkout was profiled separately using rolled-back cash
+orders, disabled notifications and five warm trials. Its median increased even
+as the SQL count fell. Staging checkout latency remains an open release check.
+The query budgets for checkout and the dashboard have regression coverage.
+Lighthouse 13.7.0 flagged slow host CPU calibration. Its development-server
+result includes development JavaScript and does not establish production
+Web Vitals.
 
 ## Browser evidence
 
@@ -76,7 +91,10 @@ synthetic local data. The Browser plugin was absent. The smoke test exercises
 catalog search and filtering, product navigation, password sign-in, cart
 quantity, delivery date, invalid promo feedback, test card payment, order
 history, a 100% promotion with no payment due, order isolation, and the staff
-dashboard. It also checks keyboard focus, Escape, and focus restoration.
+dashboard. A customer sees the staff access restriction, while the synthetic
+staff user can sign into the support inbox. The suite also checks keyboard
+focus, Escape, and focus restoration. It restricts browser requests to the
+local storefront and API.
 
 Document width matched the viewport at 320, 375, 390, 768, 1024, 1440, and
 1920px. Axe reported zero violations on the homepage and checkout states
@@ -85,6 +103,34 @@ concept's split composition, forest and ivory palette, category strip, and
 image proportions. Product names, availability, prices, and controls come from
 the implemented storefront. See the [design notes](DESIGN_SYSTEM.md) and
 [browser test instructions](../frontend/README.md#browser-smoke-test).
+
+The local sitemap exposed eight seeded products. A product page returned a
+canonical URL and Product JSON-LD. The account page returned `noindex`.
+The private routes must remain crawlable for crawlers to read that directive.
+
+## Verification on December 3, 2026
+
+| Check | Result |
+| --- | --- |
+| `uv --version` | 0.11.32 |
+| `ruff check .` and `ruff format --check .` in the backend | Passed. 170 files checked for formatting. |
+| `python manage.py check` and `makemigrations --check --dry-run` | Passed. No pending model changes. |
+| `python manage.py check --deploy --settings=config.settings.production --fail-level WARNING` | Passed with synthetic, production-shaped settings and zero issues. |
+| `pytest -q` | 590 passed, 7 skipped on SQLite. |
+| `pytest -q --ds=config.settings.test_postgres` | 596 passed, 1 SQLite-only check skipped. PostgreSQL exercised row locks and private roles. |
+| `npm ci`, ESLint with `--max-warnings=0`, Prettier, and `tsc --noEmit` | Passed. |
+| `npm test` | 131 Vitest tests passed in 15 files. |
+| `npm run build` | Passed with the Next.js 16.4.5 production compiler. |
+| `npm run test:e2e` | Passed in Chrome against real local HTTP services and the test payment provider. |
+| `npm audit --audit-level high` and `pip-audit --path` on the backend environment | Both reported zero known vulnerabilities in the audited dependencies. |
+| Bandit | Findings reviewed. Click's protocol signature and the assistant HTTP timeout are documented in the [security review](SECURITY.md). |
+| mypy | N/A. The project has no configured or installed backend mypy check. |
+| Provider sandbox, real ingress and managed Redis | BLOCKED pending staging configuration and credentials. |
+
+The four migrations are `marketplace.0003`, `orders.0012`, `users.0013` and
+`users.0014`. They add the loyalty ledger, checkout identity and events, debt
+balance, and private database protections. They were exercised against isolated
+databases. Deployment and remote Git publication remain separate release steps.
 
 ## Skills applied
 

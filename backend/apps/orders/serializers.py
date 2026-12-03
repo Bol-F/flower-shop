@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from rest_framework import serializers
 
 from apps.common.permissions import staff_has_model_permissions
@@ -234,7 +236,13 @@ class OrderSerializer(serializers.ModelSerializer):
         ]
 
 
+class CheckoutQuoteSerializer(serializers.Serializer):
+    items = serializers.DictField(child=serializers.IntegerField(min_value=1), allow_empty=False)
+    total = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal('0'))
+
+
 class CreateOrderSerializer(serializers.Serializer):
+    checkout_quote = CheckoutQuoteSerializer(required=False)
     shipping_address = serializers.CharField(max_length=500, required=False, allow_blank=True)
     phone = serializers.CharField(max_length=20, required=False, allow_blank=True)
     payment_method = serializers.ChoiceField(

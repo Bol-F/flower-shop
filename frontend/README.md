@@ -73,11 +73,12 @@ password and run `npm run test:e2e`. The script defaults to locally installed
 Chrome. It uses only loopback origins and requires the test payment provider.
 It creates test orders and prints the temp directory containing screenshots.
 
-The main integration points are `lib/api.ts` (HTTP/auth client), `lib/catalog.ts`
-(API-to-UI product mapping), `lib/store.tsx` (preferences and cart), and
-`components/Header.tsx` (checkout). Payment options and the UZS conversion
-rate come from `/api/orders/payment-methods/`; the payment attempt returned by
-Django supplies the authoritative charge amount.
+The main integration points are `lib/api.ts` (HTTP and authentication),
+`lib/catalog.ts` (product mapping), `lib/store.tsx` (preferences and queued
+cart writes), and `components/checkout/CartDrawer.tsx` (checkout).
+Payment options and the UZS conversion rate come from
+`/api/orders/payment-methods/`. Django checks the reviewed cart contents
+and total before reserving stock. The payment attempt supplies the charge amount.
 
 See the [API reference](../docs/API.md), [deployment guide](../docs/DEPLOYMENT.md),
 and [screenshot gallery](../docs/SCREENSHOTS.md) for the full flow.

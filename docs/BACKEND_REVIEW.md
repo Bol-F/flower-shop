@@ -68,12 +68,12 @@ Migration 0012 intentionally does not reopen API access on rollback.
 
 Real payment providers still require merchant sandbox acceptance, settlement
 reconciliation and refund procedures before live collection. The demo remains
-test-only. Zero-total promotional checkout needs an explicit free-order
-completion policy; refunded deliveries currently retain earned loyalty points.
+test-only. The original release left zero-total promotional checkout and
+loyalty reversals for refunded deliveries unresolved.
 Reviews remain open to signed-in users, matching the existing product behavior.
 
 The production engineering follow-up adds an audited zero-total order path,
-checkout replay protection, and a loyalty reversal ledger. See the current
+checkout replay protection, cart and price confirmation, and a loyalty reversal ledger. See the current
 [business rules](BUSINESS_RULES.md) and [readiness report](PRODUCTION_READINESS.md).
 
 ## Primary references

@@ -33,10 +33,22 @@ assert.ok(methods.every((option) => ["cash", "test"].includes(option.provider)))
     channel: process.env.FLOWER_QA_BROWSER ?? "chrome",
     headless: true,
   });
-  const context = await browser.newContext({
-    viewport: { width: 1440, height: 980 },
-    reducedMotion: "reduce",
-  });
+  const blockedOrigins = new Set();
+  async function isolatedContext() {
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 980 },
+      reducedMotion: "reduce",
+      serviceWorkers: "block",
+    });
+    await context.route("**/*", (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin === base || url.origin === api) return route.continue();
+      blockedOrigins.add(url.origin);
+      return route.abort();
+    });
+    return context;
+  }
+  const context = await isolatedContext();
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
   const errors = new Set(),
@@ -148,6 +160,7 @@ assert.ok(methods.every((option) => ["cash", "test"].includes(option.provider)))
       .waitFor({ state: "attached" });
     await dialog.getByRole("button", { name: "Checkout", exact: true }).click();
     await dialog.getByRole("combobox", { name: "Delivery zone" }).waitFor();
+    await dialog.getByText("2 items", { exact: true }).waitFor();
     await dialog.locator("#checkout-address").fill("Synthetic flower studio");
     await dialog.locator("#checkout-phone").fill("+998901234567");
     await dialog.getByRole("combobox", { name: "Delivery day" }).selectOption("tomorrow");
@@ -161,6 +174,10 @@ assert.ok(methods.every((option) => ["cash", "test"].includes(option.provider)))
       .first()
       .waitFor();
     await promo.fill("");
+    await dialog
+      .getByText(/Promo code was not found|Could not validate the promo code/)
+      .first()
+      .waitFor({ state: "hidden" });
     const axeCheckout = await axeCheck();
     await page.setViewportSize({ width: 390, height: 900 });
     await page.screenshot({ path: path.join(artifacts, "checkout.png") });
@@ -233,8 +250,23 @@ assert.ok(methods.every((option) => ["cash", "test"].includes(option.provider)))
     assert.equal(dash.status(), 200);
     assert.ok(Number((await dash.json()).total_revenue_today) >= Number(order.total_price));
     trace.push("order isolation and staff dashboard");
+    await page.goto(base + "/admin");
+    await page.getByRole("heading", { name: "Staff only" }).waitFor();
+    const staffContext = await isolatedContext();
+    try {
+      const staffPage = await staffContext.newPage();
+      await staffPage.goto(base + "/admin");
+      await staffPage.getByLabel("Email").fill("qa-staff@example.test");
+      await staffPage.getByLabel("Password").fill(password);
+      await staffPage.getByRole("button", { name: "Open admin chat" }).click();
+      await staffPage.getByRole("heading", { name: "Support chats" }).waitFor();
+      trace.push("staff support inbox and customer-facing access boundary");
+    } finally {
+      await staffContext.close();
+    }
     assert.deepEqual(axeCheckout, []);
     assert.deepEqual([...errors, ...failures, ...http], []);
+    assert.deepEqual([...blockedOrigins], []);
     console.log(JSON.stringify({ trace, axeCheckout, artifacts }));
   } catch (error) {
     console.log(

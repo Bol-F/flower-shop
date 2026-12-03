@@ -2,9 +2,9 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.db import transaction
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import APIException, ValidationError
 
-from apps.cart.services import clear_cart, get_cart_for_update
+from apps.cart.services import get_cart_for_update
 from apps.marketplace.services import (
     mark_promo_used,
     resolve_city,
@@ -22,6 +22,13 @@ from .payments import (
     validate_payment_method,
 )
 from .pricing import calculate_delivery_fee
+
+
+class CheckoutQuoteChanged(APIException):
+    status_code = 409
+    default_detail = {
+        'checkout_quote': 'Your cart or price changed. Review the updated cart before ordering.'
+    }
 
 
 @transaction.atomic
@@ -47,6 +54,7 @@ def create_order_from_cart(
     locked_cart=None,
     checkout_id=None,
     checkout_fingerprint: str = '',
+    checkout_quote=None,
 ) -> Order:
     cart = locked_cart if locked_cart is not None else get_cart_for_update(user)
     cart_items = list(cart.items.select_related('product').all())
@@ -134,6 +142,10 @@ def create_order_from_cart(
     )
     validate_payment_method(payment_method)
     total = max(subtotal + delivery_fee - discount_amount, Decimal('0.00'))
+    if checkout_quote is not None:
+        quantities = {products[item.product_id].slug: item.quantity for item in cart_items}
+        if quantities != checkout_quote['items'] or total != checkout_quote['total']:
+            raise CheckoutQuoteChanged()
     no_payment = total == 0
 
     order = Order.objects.create(
@@ -186,7 +198,8 @@ def create_order_from_cart(
     Product.objects.bulk_update(list(products.values()), ['stock'])
 
     mark_promo_used(promo)
-    clear_cart(user)
+    # Checkout already holds this cart's lock until the outer transaction commits.
+    cart.items.all().delete()
     if no_payment:
         OrderEvent.objects.create(order=order, kind=OrderEvent.Kind.NO_PAYMENT_REQUIRED)
     elif payment_method != Order.PaymentMethod.CASH:

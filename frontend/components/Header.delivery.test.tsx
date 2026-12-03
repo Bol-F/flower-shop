@@ -1,10 +1,18 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { createOrder, fetchCities, fetchDeliveryZones, fetchPaymentConfiguration } from "@/lib/api";
+import {
+  ApiError,
+  createOrder,
+  fetchCities,
+  fetchDeliveryZones,
+  fetchPaymentConfiguration,
+} from "@/lib/api";
 import { products } from "@/lib/data";
 import { useStore } from "@/lib/store";
 import Header from "./Header";
+
+const reloadCart = vi.fn<() => Promise<void>>();
 
 vi.mock("@/lib/store", () => ({
   useStore: vi.fn(),
@@ -61,6 +69,7 @@ beforeEach(() => {
     syncPaymentRate: vi.fn(),
     showToast: vi.fn(),
     clearCart: vi.fn(),
+    reloadCart: reloadCart.mockResolvedValue(undefined),
   } as unknown as ReturnType<typeof useStore>);
   vi.mocked(fetchCities).mockResolvedValue([
     {
@@ -151,8 +160,23 @@ it("shows and submits standard city delivery when the city has no zones", async 
 
   await act(async () => fireEvent.submit(form));
   expect(createOrder).toHaveBeenCalledWith(
-    expect.objectContaining({ city_slug: "tashkent-delivery", delivery_zone_id: null }),
+    expect.objectContaining({
+      city_slug: "tashkent-delivery",
+      delivery_zone_id: null,
+      checkout_quote: { items: { [products[0].id]: 1 }, total: "18.50" },
+    }),
   );
+});
+
+it("refreshes a changed cart and asks the customer to review before submitting again", async () => {
+  const message = "Your cart or price changed. Review the updated cart before ordering.";
+  vi.mocked(createOrder).mockRejectedValueOnce(new ApiError(409, { checkout_quote: message }));
+  const form = await openCheckout();
+  await act(async () => fireEvent.submit(form));
+  expect(reloadCart).toHaveBeenCalledTimes(1);
+  expect(screen.getByText(message)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Checkout" })).toBeTruthy();
+  expect(createOrder).toHaveBeenCalledTimes(1);
 });
 
 it("blocks checkout when delivery pricing cannot be loaded", async () => {

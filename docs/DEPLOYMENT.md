@@ -129,8 +129,9 @@ OAUTH_EXCHANGE_TTL_SECONDS=60
 OAUTH_HTTP_TIMEOUT_SECONDS=10
 ```
 
-If you are not running Redis yet, use a managed Redis service before enabling
-Celery or Channels features that require it.
+Provision Redis before starting the production API. The API uses it for
+shared throttling and its readiness check, including deployments with no
+Celery workers.
 
 ### Optional Render Environment Variables
 

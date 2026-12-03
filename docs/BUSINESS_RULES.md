@@ -9,6 +9,10 @@
   Reusing the key with different input returns a conflict. Django stores a
   request digest with the order. The storefront reuses its ID for an unchanged
   checkout in the open drawer and prevents a second request while one is pending.
+- The storefront waits for queued cart writes before checkout. It submits the
+  quantities and payable total the customer reviewed. If they differ from the
+  locked cart or Django's calculation, the transaction stops before stock,
+  promotions, or payments are updated. The customer can confirm the revised cart.
 - A successful checkout consumes a promotion use, including when the order is
   free. Failed checkouts roll the transaction back. A cancellation releases the
   stock reservation once. It does not restore promotion usage. The storefront

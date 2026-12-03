@@ -949,6 +949,7 @@ export async function clearRemoteCart(): Promise<void> {
 
 export async function createOrder(payload: {
   checkout_id?: string;
+  checkout_quote?: { items: Record<string, number>; total: string };
   shipping_address: string;
   phone: string;
   payment_method: ApiPaymentMethod;

@@ -2,6 +2,8 @@ from datetime import timedelta
 from uuid import uuid4
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -96,3 +98,64 @@ def test_customer_cannot_replay_another_customers_checkout(checkout):
 
     assert client.post(url, payload, format='json').status_code == 400
     assert Order.objects.count() == 1
+
+
+@pytest.mark.parametrize('change', ['price', 'quantity', 'replacement'])
+def test_checkout_requires_confirmation_when_the_reviewed_cart_changes(checkout, change):
+    client, _, cart, product, _, payload = checkout
+    payload.update(
+        promo_code='',
+        payment_method=Order.PaymentMethod.CASH,
+        checkout_quote={'items': {product.slug: 1}, 'total': '50.00'},
+    )
+    if change == 'price':
+        Product.objects.filter(pk=product.pk).update(price='55.00')
+    elif change == 'quantity':
+        cart.items.update(quantity=2)
+    else:
+        replacement = Product.objects.create(name='Orchids', price='50.00', stock=3)
+        cart.items.update(product=replacement)
+
+    response = client.post(reverse('order-create'), payload, format='json')
+    assert response.status_code == 409, response.data
+    assert 'checkout_quote' in response.data
+    assert not Order.objects.exists()
+    assert not PaymentAttempt.objects.exists()
+    assert cart.items.exists()
+    product.refresh_from_db()
+    assert product.stock == 3
+
+    item = cart.items.select_related('product').get()
+    payload['checkout_quote'] = {
+        'items': {item.product.slug: item.quantity},
+        'total': str(item.product.price * item.quantity),
+    }
+    response = client.post(reverse('order-create'), payload, format='json')
+    assert response.status_code == 201, response.data
+    assert response.data['total_price'] == payload['checkout_quote']['total']
+
+
+def test_checkout_query_count_is_bounded_as_cart_grows(checkout):
+    client, _, cart, product, _, payload = checkout
+    url = reverse('order-create')
+    payload.update(promo_code='', payment_method=Order.PaymentMethod.CASH)
+    counts = []
+    for size in (1, 24):
+        if size > 1:
+            products = [
+                Product.objects.create(name=f'Bouquet {index}', price=product.price, stock=3)
+                for index in range(size)
+            ]
+            CartItem.objects.bulk_create(
+                [CartItem(cart=cart, product=item, quantity=1) for item in products]
+            )
+        items = {item.product.slug: item.quantity for item in cart.items.select_related('product')}
+        payload.update(
+            checkout_id=str(uuid4()),
+            checkout_quote={'items': items, 'total': f'{50 * size}.00'},
+        )
+        with CaptureQueriesContext(connection) as queries:
+            response = client.post(url, payload, format='json')
+        assert response.status_code == 201, response.data
+        counts.append(len(queries))
+    assert counts[1] <= counts[0] <= 21, counts

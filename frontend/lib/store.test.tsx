@@ -320,18 +320,23 @@ describe("account-scoped cart and favorite synchronization", () => {
 
   it("serializes rapid cart changes without letting an older response overwrite the last edit", async () => {
     const firstAdd = deferred<ApiCart>();
+    const secondAdd = deferred<ApiCart>();
     mocks.auth = { user: user(1), access: "a", refresh: "r" };
     const { result } = renderHook(useStore, { wrapper });
     await waitFor(() => expect(result.current.cartSyncBlocked).toBe(false));
-    mocks.addCart.mockReturnValueOnce(firstAdd.promise).mockResolvedValueOnce(cart([rose, 2]));
+    mocks.addCart.mockReturnValueOnce(firstAdd.promise).mockReturnValueOnce(secondAdd.promise);
     act(() => {
       result.current.addToCart(roseProduct, 1);
       result.current.addToCart(roseProduct, 1);
     });
     await waitFor(() => expect(mocks.addCart).toHaveBeenCalledTimes(1));
     expect(result.current.cart.rose).toBe(2);
+    expect(result.current.cartLoading).toBe(true);
     await act(async () => firstAdd.resolve(cart([rose, 1])));
     await waitFor(() => expect(mocks.addCart).toHaveBeenCalledTimes(2));
+    expect(result.current.cartLoading).toBe(true);
+    await act(async () => secondAdd.resolve(cart([rose, 2])));
+    expect(result.current.cartLoading).toBe(false);
     expect(result.current.cart.rose).toBe(2);
   });
 

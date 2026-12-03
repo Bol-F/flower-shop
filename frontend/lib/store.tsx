@@ -178,7 +178,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const rate = Number(value);
     if (Number.isFinite(rate) && rate > 0) setPaymentRate(rate);
   }, []);
-  const [cartLoading, setCartLoading] = useState(false);
+  const [refreshingCart, setRefreshingCart] = useState(false);
+  const [pendingCartWrites, setPendingCartWrites] = useState(0);
+  const cartLoading = refreshingCart || pendingCartWrites > 0;
   const [cartError, setCartError] = useState("");
   const [cartSyncBlocked, setCartSyncBlocked] = useState(false);
   const blockedRef = useRef(false);
@@ -251,7 +253,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         queueRef.current = Promise.resolve();
         cartRevision.current += 1;
         wishlistRevision.current += 1;
-        setCartLoading(false);
+        setRefreshingCart(false);
+        setPendingCartWrites(0);
         setCartError("");
         blockCart(nextId !== null);
       }
@@ -326,7 +329,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const expectedCartRevision = cartRevision.current;
     const expectedWishlistRevision = wishlistRevision.current;
     await enqueue(session, async () => {
-      setCartLoading(true);
+      setRefreshingCart(true);
       try {
         let cart: ApiCart | undefined;
         let wishlist: Awaited<ReturnType<typeof fetchWishlist>> | undefined;
@@ -377,7 +380,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         blockCart(true);
         setCartError("Your selections are saved. Retry syncing before checkout.");
       } finally {
-        if (isCurrent(session)) setCartLoading(false);
+        if (isCurrent(session)) setRefreshingCart(false);
       }
     });
   }, [applyRemoteCart, blockCart, commit, enqueue, isCurrent, readPending, savePending, showToast]);
@@ -461,6 +464,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     (action: () => Promise<ApiCart | void>) => {
       const session = sessionRef.current;
       const expectedRevision = cartRevision.current;
+      setPendingCartWrites((count) => count + 1);
       void enqueue(session, async () => {
         try {
           const cart = await action();
@@ -471,6 +475,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (!isCurrent(session)) return;
           blockCart(true);
           setCartError("Could not save your cart change. Retry syncing before checkout.");
+        } finally {
+          if (isCurrent(session)) setPendingCartWrites((count) => count - 1);
         }
       });
     },

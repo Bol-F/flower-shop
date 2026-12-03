@@ -91,6 +91,7 @@ export default function CartDrawer({ onClose }: { onClose: () => void }) {
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const {
     cartLines,
+    cartCount,
     currency,
     syncPaymentRate,
     language,
@@ -367,7 +368,7 @@ export default function CartDrawer({ onClose }: { onClose: () => void }) {
       setError("Sync your cart before checkout so the order matches your selection.");
       return;
     }
-    if (!deliveryConfig) {
+    if (!deliveryConfig || payableEstimate === null) {
       setError(deliveryError || "Wait for delivery pricing before placing your order.");
       return;
     }
@@ -406,6 +407,10 @@ export default function CartDrawer({ onClose }: { onClose: () => void }) {
         : user.username || "Recipient";
       const resolvedRecipientPhone = sendAsGift ? recipientPhone.trim() : phone.trim();
       const payload = {
+        checkout_quote: {
+          items: Object.fromEntries(cartLines.map(({ product, qty }) => [product.id, qty])),
+          total: payableEstimate.toFixed(2),
+        },
         shipping_address: deliveryLocation.address.trim(),
         phone: phone.trim(),
         payment_method: paymentMethod,
@@ -443,6 +448,11 @@ export default function CartDrawer({ onClose }: { onClose: () => void }) {
       }
     } catch (err) {
       setError(firstApiMessage(err, "Could not create order."));
+      if (err instanceof ApiError && err.status === 409 && err.details.checkout_quote) {
+        setCheckoutOpen(false);
+        setPromoQuote(null);
+        await reloadCart();
+      }
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
@@ -621,7 +631,10 @@ export default function CartDrawer({ onClose }: { onClose: () => void }) {
             <span className="font-display text-lg font-bold">{formatPrice(total, currency)}</span>
           </div>
           {(cartError || error) && (
-            <p className="mt-3 rounded-2xl bg-berrysoft px-3 py-2 text-xs font-bold text-berry">
+            <p
+              role="alert"
+              className="mt-3 rounded-2xl bg-berrysoft px-3 py-2 text-xs font-bold text-berry"
+            >
               {error || cartError}
             </p>
           )}
@@ -677,7 +690,7 @@ export default function CartDrawer({ onClose }: { onClose: () => void }) {
                 </div>
                 <div className="mt-2 flex items-center justify-between gap-3">
                   <span className="text-sm font-bold">
-                    {cartLines.length} item{cartLines.length === 1 ? "" : "s"}
+                    {cartCount} item{cartCount === 1 ? "" : "s"}
                   </span>
                   <span className="font-display text-lg font-extrabold">{formattedTotal}</span>
                 </div>
@@ -980,6 +993,7 @@ export default function CartDrawer({ onClose }: { onClose: () => void }) {
                     onChange={(event) => {
                       setPromoCode(event.target.value);
                       setPromoQuote(null);
+                      setError("");
                     }}
                     placeholder="Promo code"
                     className="min-w-0 flex-1 rounded-xl border border-line bg-card px-3 py-2 text-sm font-bold uppercase outline-none transition placeholder:normal-case placeholder:text-stone focus:border-blossomdeep"
