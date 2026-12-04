@@ -27,6 +27,10 @@ The native modal dialog handles focus containment and Escape. Public product
 details resolve on the server with a request scoped React cache. The client
 refreshes product state for stock and price changes.
 
+The catalog waits for customer cart hydration before enabling selection
+controls. Product cards fetch the detail route when the shopper opens a
+bouquet. Scrolling the grid does not issue speculative product detail requests.
+
 ## Orders
 
 An order belongs to a user and contains price and quantity snapshots in order

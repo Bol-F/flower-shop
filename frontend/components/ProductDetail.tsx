@@ -14,7 +14,8 @@ import { BoltIcon, CameraIcon, HeartIcon, LeafIcon, MinusIcon, PlusIcon, StarIco
 
 export default function ProductDetail({ product }: { product: Product }) {
   const formatPrice = usePriceFormatter();
-  const { currency, language, favorites, toggleFavorite, addToCart, showToast } = useStore();
+  const { currency, language, favorites, toggleFavorite, addToCart, hydrated, cartSyncBlocked } =
+    useStore();
   const t = copy[language].detail;
   const [sizeId, setSizeId] = useState<"S" | "M" | "L">("M");
   // The 3 gallery shots map 1:1 to the S / M / L sizes, so choosing one keeps
@@ -108,6 +109,7 @@ export default function ProductDetail({ product }: { product: Product }) {
               aria-label={liked ? t.favoriteRemove : t.favoriteAdd}
               aria-pressed={liked}
               onClick={() => toggleFavorite(product)}
+              disabled={!hydrated || cartSyncBlocked}
               className="absolute right-4 top-4 grid size-11 place-items-center rounded-full bg-card/90 shadow-soft backdrop-blur transition hover:scale-110 active:scale-90"
             >
               <HeartIcon
@@ -260,14 +262,9 @@ export default function ProductDetail({ product }: { product: Product }) {
 
             <button
               type="button"
-              disabled={!purchasable}
+              disabled={!purchasable || !hydrated || cartSyncBlocked}
               onClick={() => {
                 addToCart(product, qty);
-                showToast(
-                  qty === 1
-                    ? t.addedOne.replace("{name}", product.name)
-                    : t.addedMany.replace("{qty}", String(qty)).replace("{name}", product.name),
-                );
                 setQty(1);
               }}
               className="flex-1 rounded-full bg-blossomdeep px-8 py-4 text-sm font-bold text-white shadow-lift transition hover:-translate-y-0.5 hover:bg-raspberry active:translate-y-0 disabled:cursor-not-allowed disabled:bg-ink/20 disabled:text-stone disabled:shadow-none sm:flex-none sm:px-12"

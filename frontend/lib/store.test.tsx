@@ -1,11 +1,20 @@
 // @vitest-environment jsdom
 
 import { StrictMode, type ReactNode } from "react";
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiCart, ApiProductListItem, AuthUser, GuestSelectionMergeResult } from "./api";
 import { apiProductToProduct } from "./catalog";
 import { StoreProvider, useStore } from "./store";
+import ProductCard from "../components/ProductCard";
 
 const mocks = vi.hoisted(() => ({
   auth: null as { user: AuthUser; access: string; refresh: string } | null,
@@ -172,6 +181,20 @@ describe("account-scoped cart and favorite synchronization", () => {
     expect(result.current.favorites).toEqual(["rose", "tulip"]);
     expect(mocks.addCart).not.toHaveBeenCalled();
     expect(localStorage.getItem("bloompetal:guest-merge:v1:1")).toBeNull();
+  });
+
+  it("enables quick add after the signed-in cart is ready and keeps the first click", async () => {
+    const pending = deferred<ApiCart>();
+    mocks.auth = { user: user(1), access: "a", refresh: "r" };
+    mocks.fetchCart.mockReturnValueOnce(pending.promise);
+    render(<ProductCard product={roseProduct} />, { wrapper });
+    const add = screen.getByRole<HTMLButtonElement>("button", { name: "Add Rose to cart" });
+    await waitFor(() => expect(mocks.fetchCart).toHaveBeenCalled());
+    expect(add.disabled).toBe(true);
+    await act(async () => pending.resolve(cart()));
+    expect(add.disabled).toBe(false);
+    fireEvent.click(add);
+    await waitFor(() => expect(mocks.addCart).toHaveBeenCalledWith(rose.id, 1));
   });
 
   it("merges into an empty account once despite StrictMode and auth refresh events", async () => {

@@ -12,7 +12,8 @@ import { BoltIcon, HeartIcon, PlusIcon, StarIcon } from "./icons";
 export default function ProductCard({ product }: { product: Product }) {
   const [failedImage, setFailedImage] = useState<string | null>(null);
   const formatPrice = usePriceFormatter();
-  const { currency, language, favorites, toggleFavorite, addToCart, showToast } = useStore();
+  const { currency, language, favorites, toggleFavorite, addToCart, hydrated, cartSyncBlocked } =
+    useStore();
   const t = copy[language].product;
   const liked = favorites.includes(product.id);
   const purchasable = product.isAvailable !== false && product.isInStock !== false;
@@ -71,6 +72,7 @@ export default function ProductCard({ product }: { product: Product }) {
           type="button"
           aria-label={liked ? "Remove from favorites" : "Add to favorites"}
           aria-pressed={liked}
+          disabled={!hydrated || cartSyncBlocked}
           onClick={() => toggleFavorite(product)}
           className="absolute right-2 top-2 z-20 grid size-11 place-items-center rounded-sm bg-card text-pine transition-colors hover:bg-mint"
         >
@@ -84,13 +86,8 @@ export default function ProductCard({ product }: { product: Product }) {
         <button
           type="button"
           aria-label={`Add ${product.name} to cart`}
-          disabled={!purchasable}
-          onClick={() => {
-            addToCart(product);
-            showToast(
-              purchasable ? `${product.name} added to cart` : `${product.name} is out of stock`,
-            );
-          }}
+          disabled={!purchasable || !hydrated || cartSyncBlocked}
+          onClick={() => addToCart(product)}
           className="absolute bottom-2 right-2 z-20 grid size-11 place-items-center rounded-sm bg-card text-pine transition-colors hover:bg-pine hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
         >
           <PlusIcon className="size-5" />
@@ -141,6 +138,7 @@ export default function ProductCard({ product }: { product: Product }) {
       {/* stretched link below the action buttons */}
       <Link
         href={`/product/${product.slug ?? product.id}`}
+        prefetch={false}
         aria-label={`View ${product.name}`}
         className="absolute inset-0 z-10 rounded-3xl"
       />

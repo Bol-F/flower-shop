@@ -29,6 +29,7 @@ import {
 } from "./api";
 import { apiProductToProduct, fallbackCatalogProducts } from "./catalog";
 import { formatPrice as formatCurrencyPrice, UZS_PER_USD } from "./currency";
+import { copy } from "./i18n";
 import {
   emptySelection,
   hasSelections,
@@ -593,10 +594,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
         updateLocalCart(product, qty, "add");
         const addedQty = (persistedRef.current.cart[product.id] ?? 0) - previousQty;
+        if (addedQty <= 0) {
+          showToast("All available stock is already in your cart.");
+          return;
+        }
 
-        if (user && product.backendId && addedQty > 0) {
+        if (user && product.backendId) {
           syncCartMutation(() => addCartItem(product.backendId!, addedQty));
         }
+        const text = copy[persisted.language].detail;
+        showToast(
+          (addedQty === 1 ? text.addedOne : text.addedMany)
+            .replace("{qty}", String(addedQty))
+            .replace("{name}", product.name),
+        );
       },
       setCartQty: (id, qty) => {
         if (!canEditSelections() || !Number.isFinite(qty)) return;

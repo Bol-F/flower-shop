@@ -1,26 +1,11 @@
 import type { Metadata } from "next";
-import { cache } from "react";
-import { notFound } from "next/navigation";
-import { connection } from "next/server";
-import { ApiError } from "@/lib/api";
-import { fallbackProduct, loadCatalogProduct } from "@/lib/catalog";
 import { allowIndexing, privateRobots, productPath, siteOrigin } from "@/lib/seo";
 import ProductPageClient from "@/components/ProductPageClient";
+import { getProduct } from "./get-product";
 
 interface Props {
   params: Promise<{ id: string }>;
 }
-
-const getProduct = cache(async (id: string) => {
-  // Inventory and prices must be read at request time, never frozen at build.
-  await connection();
-  try {
-    return await loadCatalogProduct(id);
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 404) notFound();
-    return fallbackProduct(id) ?? null;
-  }
-});
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { id } = await params;

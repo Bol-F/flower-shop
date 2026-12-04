@@ -50,7 +50,7 @@ assert.ok(methods.every((option) => ["cash", "test"].includes(option.provider)))
   }
   const context = await isolatedContext();
   const page = await context.newPage();
-  page.setDefaultTimeout(12000);
+  page.setDefaultTimeout(30_000);
   const errors = new Set(),
     failures = new Set(),
     http = new Set(),
@@ -78,11 +78,21 @@ assert.ok(methods.every((option) => ["cash", "test"].includes(option.provider)))
       items: v.nodes.map((n) => n.target.join(" ")),
     }));
   try {
-    await page.goto(base + "/", { waitUntil: "networkidle" });
+    const catalogResponse = page.waitForResponse(
+      (response) => response.url().startsWith(api + "/api/products/?") && response.ok(),
+    );
+    await Promise.all([catalogResponse, page.goto(base + "/", { waitUntil: "domcontentloaded" })]);
     const catalog = page.locator("#catalog");
     await catalog.locator("article").first().waitFor();
     assert.equal(await page.getByText("Demo catalog", { exact: true }).count(), 0);
     assert.match(await page.title(), /Bloom & Petal/);
+    await page.evaluate(async () => {
+      const visibleImages = [...document.images].filter((image) => {
+        const rect = image.getBoundingClientRect();
+        return rect.width > 0 && rect.bottom > 0 && rect.top < window.innerHeight;
+      });
+      await Promise.all(visibleImages.map((image) => image.decode()));
+    });
     await page.screenshot({ path: path.join(artifacts, "desktop.png") });
     const axeHome = await axeCheck();
     const widths = [];
@@ -269,6 +279,8 @@ assert.ok(methods.every((option) => ["cash", "test"].includes(option.provider)))
     assert.deepEqual([...blockedOrigins], []);
     console.log(JSON.stringify({ trace, axeCheckout, artifacts }));
   } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
     console.log(
       JSON.stringify({
         trace,

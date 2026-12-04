@@ -73,6 +73,21 @@ password and run `npm run test:e2e`. The script defaults to locally installed
 Chrome. It uses only loopback origins and requires the test payment provider.
 It creates test orders and prints the temp directory containing screenshots.
 
+To exercise the compiled storefront, leave the fixture API running and keep
+port 3041 available. From a separate PowerShell terminal in `frontend/`, set
+`FLOWER_QA_PASSWORD` to the fixture password and run:
+
+```powershell
+$env:NEXT_PUBLIC_API_URL = 'http://localhost:8041'
+npm run build
+npm run test:e2e:production
+```
+
+This test serves the build on loopback for one browser run and closes the
+listener afterward. Both browser modes restrict requests to the fixture API
+and storefront. Use a fresh fixture database for each independent run so the
+expected stock is available.
+
 The main integration points are `lib/api.ts` (HTTP and authentication),
 `lib/catalog.ts` (product mapping), `lib/store.tsx` (preferences and queued
 cart writes), and `components/checkout/CartDrawer.tsx` (checkout).
