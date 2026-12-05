@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import hmac
+import logging
 import re
 import secrets
 from dataclasses import dataclass
@@ -9,8 +10,10 @@ from urllib.parse import unquote, urlencode, urlparse
 
 import requests
 from django.conf import settings
+from django.contrib.admin.models import CHANGE, LogEntry
 from django.db import IntegrityError, transaction
 from django.utils import timezone
+from django.utils.translation import gettext
 from joserfc import jwt
 from joserfc.errors import JoseError
 from joserfc.jwk import KeySet
@@ -24,12 +27,27 @@ from .oauth_config import (
     valid_microsoft_tenant,
 )
 
+logger = logging.getLogger(__name__)
+
 
 class OAuthError(Exception):
     def __init__(self, code: str, message: str):
         self.code = code
         self.message = message
         super().__init__(message)
+
+
+class AccountClaimPending(Exception):
+    """The sign-in would claim the unverified account ``user_id``.
+
+    Nothing has changed yet. The OAuth callback cannot tell which browser
+    started the sign-in, so the claim runs only when that browser redeems its
+    sign-in code (``claim_unverified_account``).
+    """
+
+    def __init__(self, user_id: int):
+        self.user_id = user_id
+        super().__init__(user_id)
 
 
 @dataclass(frozen=True)
@@ -106,7 +124,7 @@ def provider_config(provider: str) -> dict:
     if not config.get('client_id') or not config.get('client_secret'):
         raise OAuthError(
             'provider_unavailable',
-            f'{provider.title()} sign-in is not configured.',
+            gettext('%(provider)s sign-in is not configured.') % {'provider': provider.title()},
         )
     try:
         redirect_uri = urlparse(config.get('redirect_uri', ''))
@@ -126,7 +144,8 @@ def provider_config(provider: str) -> dict:
     if invalid_redirect:
         raise OAuthError(
             'provider_configuration',
-            f'{provider.title()} sign-in has an invalid callback configuration.',
+            gettext('%(provider)s sign-in has an invalid callback configuration.')
+            % {'provider': provider.title()},
         )
     if provider == 'microsoft':
         _microsoft_tenant(config)
@@ -261,7 +280,7 @@ def consume_login_attempt(
     if attempt.used_at is not None:
         raise OAuthError('already_used', 'This sign-in request has already been used.')
     if attempt.expires_at <= timezone.now():
-        raise OAuthError('expired', 'This sign-in request has expired. Please try again.')
+        raise OAuthError('expired', gettext('This sign-in request has expired. Please try again.'))
     attempt.used_at = timezone.now()
     attempt.save(update_fields=('used_at',))
     return attempt
@@ -454,6 +473,90 @@ def _unique_username(identity: ProviderIdentity) -> str:
     return f'flower-friend-{secrets.token_hex(6)}'
 
 
+def _same_address(first: str, second: str) -> bool:
+    # Deliberately not a database case-insensitive match: some collations
+    # also match look-alike characters (UPPER('ſ') is 'S'), and an account
+    # claim must only ever follow the exact address the provider verified.
+    first = (first or '').strip().lower()
+    return bool(first) and first == (second or '').strip().lower()
+
+
+def provider_verified_account_email(user: User, identity: ProviderIdentity) -> bool:
+    """Has the provider verified the address this account is registered with?"""
+
+    return identity.email_verified and _same_address(identity.email, user.email)
+
+
+def _note_provider_verified_email(user: User, identity: ProviderIdentity) -> tuple[str, ...]:
+    """Mark the account verified when the provider verified its address.
+
+    Returns the field to save, if any.
+    """
+
+    if user.email_verified or not provider_verified_account_email(user, identity):
+        return ()
+    user.email_verified = True
+    return ('email_verified',)
+
+
+def _claimable(user: User | None, identity: ProviderIdentity) -> bool:
+    """May the person who controls the address take over this account?
+
+    Only an unverified account can be claimed (someone may have registered
+    the address without controlling it: account pre-hijacking). Verified,
+    disabled and staff accounts keep the "sign in, then connect" rule.
+    """
+
+    return (
+        user is not None
+        and not user.email_verified
+        and user.is_active
+        and not user.is_staff
+        and not user.is_superuser
+        and provider_verified_account_email(user, identity)
+    )
+
+
+def _claim_unverified_account(user: User, provider: str) -> None:
+    """Hand an unverified account to the person who controls its address.
+
+    The caller holds the account's row lock and has proven that the browser
+    redeeming the sign-in started it. Ends every session and pending sign-in
+    or account link, removes the password and every sign-in method whoever
+    registered the address attached, and marks the address verified. The
+    caller links the provider identity next.
+    """
+
+    removed_methods, _ = SocialIdentity.objects.filter(user=user).delete()
+    user.revoke_all_credentials()
+    user.set_unusable_password()
+    user.email_verified = True
+    user.save(update_fields=('password', 'email_verified'))
+    provider_name = dict(SocialIdentity.Provider.choices).get(provider, provider)
+    # Admin-visible history of the account (Django admin "History").
+    LogEntry.objects.log_actions(
+        user_id=user.pk,
+        queryset=[user],
+        action_flag=CHANGE,
+        change_message=(
+            f'Account claimed through {provider_name} sign-in with a provider-verified '
+            f'email address: password removed, every session ended, '
+            f'{removed_methods} other sign-in method(s) removed, email marked verified.'
+        ),
+        single_object=True,
+    )
+    user_id = user.pk
+    transaction.on_commit(
+        lambda: logger.warning(
+            'Unverified account claimed through %s sign-in (user_id=%s, '
+            'other_sign_in_methods_removed=%s).',
+            provider,
+            user_id,
+            removed_methods,
+        )
+    )
+
+
 @transaction.atomic
 def resolve_social_user(provider: str, identity: ProviderIdentity, *, linking_user=None) -> User:
     if not identity.subject:
@@ -466,6 +569,15 @@ def resolve_social_user(provider: str, identity: ProviderIdentity, *, linking_us
     owner_ids = set(candidates.values_list('user_id', flat=True))
     if linking_user is not None:
         owner_ids.add(linking_user.pk)
+    email_owner_id = None
+    if linking_user is None and identity.email and identity.email_verified:
+        # An account registered with this address may be claimable below; lock
+        # it together with the others, in the same primary-key order.
+        email_owner_id = (
+            User.objects.filter(email__iexact=identity.email).values_list('pk', flat=True).first()
+        )
+        if email_owner_id is not None:
+            owner_ids.add(email_owner_id)
     locked_users = {
         user.pk: user
         for user in User.objects.select_for_update().filter(pk__in=owner_ids).order_by('pk')
@@ -491,15 +603,18 @@ def resolve_social_user(provider: str, identity: ProviderIdentity, *, linking_us
         if owner is None:
             # The identity was unlinked and relinked to another account after
             # the owners were locked. Nothing was changed; the user can retry.
-            raise OAuthError('expired', 'This sign-in request has expired. Please try again.')
+            raise OAuthError(
+                'expired', gettext('This sign-in request has expired. Please try again.')
+            )
         if not owner.is_active:
             raise OAuthError('account_inactive', 'This account is not available.')
         existing_identity.issuer = identity.issuer
         existing_identity.email = identity.email
         existing_identity.email_verified = identity.email_verified
         existing_identity.save(update_fields=('issuer', 'email', 'email_verified', 'updated_at'))
+        verified_fields = _note_provider_verified_email(owner, identity)
         owner.last_login = timezone.now()
-        owner.save(update_fields=('last_login',))
+        owner.save(update_fields=('last_login', *verified_fields))
         return owner
 
     user = linking_user
@@ -518,6 +633,13 @@ def resolve_social_user(provider: str, identity: ProviderIdentity, *, linking_us
                 'verified_email_required',
                 'Sign in with email first, then connect this provider in Profile.',
             )
+        email_owner = locked_users.get(email_owner_id)
+        if email_owner is not None and _claimable(email_owner, identity):
+            # The provider verified the address of an account nobody has
+            # verified: its owner by address may take it over, but only once
+            # the browser that started this sign-in redeems its code. Nothing
+            # has been written yet.
+            raise AccountClaimPending(email_owner.pk)
         if User.objects.filter(email__iexact=identity.email).exists():
             raise OAuthError(
                 'account_exists',
@@ -530,15 +652,52 @@ def resolve_social_user(provider: str, identity: ProviderIdentity, *, linking_us
             last_name=identity.last_name[:150],
         )
         user.set_unusable_password()
+        # Marked verified below, once the identity that verified it is linked.
         user.save()
+    return _link_identity(user, provider, identity)
 
+
+@transaction.atomic
+def claim_unverified_account(provider: str, identity: ProviderIdentity, user_id: int) -> User:
+    """Complete an account claim (contract C-B 6) and return the account.
+
+    Called only after the sign-in code was redeemed by the browser that
+    started the sign-in. Everything is checked again under the account lock:
+    the account must still be claimable by this provider-verified address, and
+    the provider identity must not have been linked anywhere since.
+    """
+
+    expired = OAuthError('expired', gettext('This sign-in request has expired. Please try again.'))
+    if (
+        not identity.subject
+        or len(identity.subject) > 255
+        or len(identity.issuer) > 255
+        or len(identity.email) > 254
+    ):
+        raise expired
+    user = User.objects.select_for_update().filter(pk=user_id).first()
+    if user is None or not _claimable(user, identity):
+        raise expired
+    if SocialIdentity.objects.filter(
+        provider=provider,
+        subject=identity.subject,
+        issuer__in={identity.issuer, ''},
+    ).exists():
+        raise expired
+    _claim_unverified_account(user, provider)
+    return _link_identity(user, provider, identity)
+
+
+def _link_identity(user: User, provider: str, identity: ProviderIdentity) -> User:
     # Serialize links for this local account and keep the UI/model contract to
-    # one identity per provider. Existing matching identities returned above.
+    # one identity per provider. Callers have already handled an identity that
+    # is linked somewhere. Runs inside the caller's transaction.
     user = User.objects.select_for_update().get(pk=user.pk)
     if SocialIdentity.objects.filter(user=user, provider=provider).exists():
         raise OAuthError(
             'provider_already_linked',
-            f'{provider.title()} is already connected to this account.',
+            gettext('%(provider)s is already connected to this account.')
+            % {'provider': provider.title()},
         )
 
     try:
@@ -552,6 +711,7 @@ def resolve_social_user(provider: str, identity: ProviderIdentity, *, linking_us
         )
     except IntegrityError as exc:
         raise OAuthError('identity_in_use', 'This provider account is linked elsewhere.') from exc
+    verified_fields = _note_provider_verified_email(user, identity)
     user.last_login = timezone.now()
-    user.save(update_fields=('last_login',))
+    user.save(update_fields=('last_login', *verified_fields))
     return user

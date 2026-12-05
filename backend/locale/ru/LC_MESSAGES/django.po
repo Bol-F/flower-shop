@@ -6,6 +6,9 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=4; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && "
+"n%10<=4 && (n%100<12 || n%100>14) ? 1 : n%10==0 || (n%10>=5 && n%10<=9) "
+"|| (n%100>=11 && n%100<=14)? 2 : 3);\n"
 
 #: site branding
 msgid "Bloom & Petal administration"
@@ -482,3 +485,484 @@ msgstr "Зона доставки"
 
 msgid "Delivery zones"
 msgstr "Зоны доставки"
+
+#: click refunds and order admin actions
+msgid "Reason"
+msgstr "Причина"
+
+msgid "Recorded in the payment history, for example \"Bouquet unavailable\"."
+msgstr "Сохраняется в истории платежа, например «Букета нет в наличии»."
+
+msgid "Click refund reference"
+msgstr "Номер возврата в Click"
+
+msgid ""
+"Optional: the reference the Click merchant cabinet shows for the refund."
+msgstr ""
+"Необязательно: номер, который кабинет продавца Click показывает для этого "
+"возврата."
+
+msgid "I have already refunded these payments in the Click merchant cabinet."
+msgstr "Эти платежи уже возвращены в кабинете продавца Click."
+
+msgid "Give a reason for the refund."
+msgstr "Укажите причину возврата."
+
+msgid "Record a refund made in the Click merchant cabinet"
+msgstr "Записать возврат, сделанный в кабинете продавца Click"
+
+#, python-format
+msgid "Click refund recorded: %(reason)s"
+msgstr "Возврат через Click записан: %(reason)s"
+
+msgid "Click refund recorded"
+msgstr "Возврат через Click записан"
+
+msgid "Record Click refunds"
+msgstr "Запись возвратов Click"
+
+#, python-format
+msgid "Record a Click refund for %(count)s selected order."
+msgid_plural "Record Click refunds for %(count)s selected orders."
+msgstr[0] "Записать возврат Click по %(count)s выбранному заказу."
+msgstr[1] "Записать возвраты Click по %(count)s выбранным заказам."
+msgstr[2] "Записать возвраты Click по %(count)s выбранным заказам."
+msgstr[3] "Записать возвраты Click по %(count)s выбранным заказам."
+
+msgid ""
+"Click does not report refunds to the shop, and nothing is sent to Click from "
+"here. Refund the payment in the Click merchant cabinet first, then record "
+"it."
+msgstr ""
+"Click не сообщает магазину о возвратах, и отсюда в Click ничего не "
+"отправляется. Сначала верните платёж в кабинете продавца Click, затем "
+"запишите возврат здесь."
+
+msgid ""
+"Orders that are not in fulfilment yet are cancelled and their items return "
+"to stock. Orders in fulfilment keep their stage and wait for your stock "
+"decision. Delivered orders keep their status. Loyalty points are reversed "
+"and the customer is notified. Orders without a completed Click payment are "
+"skipped."
+msgstr ""
+"Заказы, которые ещё не начали выполнять, отменяются, а их товары "
+"возвращаются на склад. Заказы в работе остаются на своём этапе и ждут вашего "
+"решения по остаткам. Доставленные заказы сохраняют свой статус. Начисленные "
+"бонусные баллы отменяются, а покупатель получает уведомление. Заказы без "
+"завершённой оплаты через Click пропускаются."
+
+msgid "Record refunds"
+msgstr "Записать возвраты"
+
+msgid "Go back"
+msgstr "Назад"
+
+msgid "Select at most 200 orders at a time."
+msgstr "Выберите не более 200 заказов за раз."
+
+#, python-format
+msgid "%(action)s for %(count)d order(s)."
+msgstr "%(action)s — заказов: %(count)d."
+
+#, python-format
+msgid ""
+"%(count)d order(s) skipped (including #%(sample)s): already updated or "
+"ineligible."
+msgstr ""
+"Пропущено заказов: %(count)d (в том числе №%(sample)s): они уже обновлены "
+"или не подходят."
+
+msgid "Cash payment marked paid"
+msgstr "Оплата наличными отмечена как полученная"
+
+msgid "Cash payment recorded"
+msgstr "Оплата наличными записана"
+
+msgid "Delivery date cannot be in the past."
+msgstr "Дата доставки не может быть в прошлом."
+
+msgid ""
+"This delivery window has ended. Choose another time or date (Tashkent time)."
+msgstr ""
+"Это окно доставки уже прошло. Выберите другое время или дату (по "
+"ташкентскому времени)."
+
+#: order notification events
+msgid "Order created"
+msgstr "Заказ создан"
+
+msgid "Order confirmed"
+msgstr "Заказ подтверждён"
+
+msgid "Order preparing"
+msgstr "Заказ готовится"
+
+msgid "Order delivered"
+msgstr "Заказ доставлен"
+
+msgid "Payment paid"
+msgstr "Оплата получена"
+
+msgid "Payment failed"
+msgstr "Оплата не прошла"
+
+msgid "Payment refunded"
+msgstr "Платёж возвращён"
+
+msgid "Payment status changed"
+msgstr "Статус оплаты изменён"
+
+msgid "Support message created"
+msgstr "Новое сообщение в поддержку"
+
+#: payments
+#, python-format
+msgid "Cannot change payment from %(current)s to %(next)s."
+msgstr "Нельзя изменить статус платежа с %(current)s на %(next)s."
+
+#, python-format
+msgid "Cannot change cash payment from %(current)s to %(next)s."
+msgstr "Нельзя изменить статус оплаты наличными с %(current)s на %(next)s."
+
+msgid "A reason is required to record a Click refund."
+msgstr "Чтобы записать возврат через Click, укажите причину."
+
+msgid "This order has no completed Click payment."
+msgstr "У этого заказа нет завершённой оплаты через Click."
+
+msgid "Only a paid order can be refunded."
+msgstr "Вернуть деньги можно только за оплаченный заказ."
+
+#: cart, checkout and stock
+#, python-format
+msgid "You can order at most %(limit)s of \"%(product)s\" at a time."
+msgstr "За один раз можно заказать не более %(limit)s шт. «%(product)s»."
+
+#, python-format
+msgid "You can order at most %(limit)s of one item at a time."
+msgstr "За один раз можно заказать не более %(limit)s шт. одного товара."
+
+msgid "Quantity must be greater than 0."
+msgstr "Количество должно быть больше 0."
+
+msgid "Item not found in cart."
+msgstr "Товар не найден в корзине."
+
+msgid "Product not found or unavailable."
+msgstr "Товар не найден или недоступен."
+
+#, python-format
+msgid "\"%(product)s\" is out of stock."
+msgstr "«%(product)s» нет в наличии."
+
+#, python-format
+msgid "Only %(stock)s item(s) available for \"%(product)s\"."
+msgstr "Доступно только %(stock)s шт. «%(product)s»."
+
+msgid "Your cart or price changed. Review the updated cart before ordering."
+msgstr ""
+"Корзина или цена изменились. Проверьте обновлённую корзину перед оформлением "
+"заказа."
+
+msgid "Your cart is empty."
+msgstr "Ваша корзина пуста."
+
+#, python-format
+msgid "\"%(product)s\" is no longer available."
+msgstr "Товар «%(product)s» больше недоступен."
+
+#, python-format
+msgid "\"%(product)s\" has invalid pricing and cannot be ordered."
+msgstr "У товара «%(product)s» некорректная цена, его нельзя заказать."
+
+msgid "Every cart item must have a positive quantity."
+msgstr "Количество каждого товара в корзине должно быть больше нуля."
+
+msgid "Selected delivery zone is not available."
+msgstr "Выбранная зона доставки недоступна."
+
+msgid "Delivery zone does not belong to selected city."
+msgstr "Зона доставки не относится к выбранному городу."
+
+#, python-format
+msgid "\"%(product)s\" is not available for delivery in the selected city."
+msgstr "Товар «%(product)s» нельзя доставить в выбранный город."
+
+msgid "Items from different florists must be checked out separately."
+msgstr "Товары разных флористов нужно оформлять отдельными заказами."
+
+#, python-format
+msgid ""
+"You can have at most %(limit)s unpaid cash-on-delivery orders in progress. "
+"Wait until one is delivered or cancelled, or choose another payment method."
+msgstr ""
+"Лимит неоплаченных заказов с оплатой наличными при получении: %(limit)s. "
+"Дождитесь, пока один из них будет доставлен или отменён, или выберите другой "
+"способ оплаты."
+
+#, python-format
+msgid ""
+"Stock is now %(current)s, not %(expected)s: orders or cancellations changed "
+"it. Reload the product and try again."
+msgstr ""
+"Сейчас остаток %(current)s, а не %(expected)s: его изменили заказы или "
+"отмены. Обновите товар и попробуйте снова."
+
+#, python-format
+msgid "Only %(stock)s in stock, so at most %(stock)s can be removed."
+msgstr "В наличии только %(stock)s, поэтому можно списать не больше %(stock)s."
+
+#, python-format
+msgid "The resulting stock of %(stock)s is out of range."
+msgstr "Итоговый остаток %(stock)s вне допустимого диапазона."
+
+msgid "Stock adjustment"
+msgstr "Изменение остатка"
+
+msgid ""
+"Units to add (for example 10) or remove (for example -3). It is applied to "
+"the stock at the moment you save, so orders and cancellations made while "
+"this page was open are kept."
+msgstr ""
+"Сколько единиц добавить (например, 10) или списать (например, -3). Изменение "
+"применяется к остатку в момент сохранения, поэтому заказы и отмены, "
+"сделанные, пока страница была открыта, сохраняются."
+
+#: accounts, sessions and sign-in
+msgid "email verified"
+msgstr "email подтверждён"
+
+msgid "sessions revoked at"
+msgstr "дата завершения всех сеансов"
+
+msgid "bio"
+msgstr "о себе"
+
+msgid "loyalty points debt"
+msgstr "долг по бонусным баллам"
+
+msgid "Signed out"
+msgstr "Выход из аккаунта"
+
+msgid "All sessions ended"
+msgstr "Все сеансы завершены"
+
+msgid "Replaced refresh token used again"
+msgstr "Повторно использован заменённый токен обновления"
+
+#, python-format
+msgid "%(email)s has no remaining sign-in method until a password is set."
+msgstr ""
+"У %(email)s не осталось способов входа, пока не будет установлен пароль."
+
+msgid "Token contained no recognizable user identification"
+msgstr "Токен не содержит идентификатор пользователя"
+
+msgid "User not found"
+msgstr "Пользователь не найден"
+
+msgid "User is inactive"
+msgstr "Пользователь неактивен"
+
+msgid "The user's password has been changed."
+msgstr "Пароль пользователя был изменён."
+
+msgid "Token is blacklisted"
+msgstr "Токен занесён в чёрный список"
+
+msgid "This sign-in session has ended. Please sign in again."
+msgstr "Этот сеанс входа завершён. Войдите снова."
+
+msgid ""
+"This sign-in session was ended because an old refresh token was used again. "
+"Please sign in again."
+msgstr ""
+"Этот сеанс входа завершён, потому что старый токен обновления был "
+"использован повторно. Войдите снова."
+
+msgid "This refresh token was just replaced. Retry with the newer token."
+msgstr ""
+"Этот токен обновления только что заменён. Повторите запрос с новым токеном."
+
+msgid "This sign-in session is no longer available."
+msgstr "Этот сеанс входа больше недоступен."
+
+msgid "This sign-in session has expired. Please sign in again."
+msgstr "Срок действия этого сеанса входа истёк. Войдите снова."
+
+msgid "Please sign in again."
+msgstr "Войдите снова."
+
+msgid "Please sign in again to continue."
+msgstr "Чтобы продолжить, войдите снова."
+
+msgid "Confirm your current password to continue."
+msgstr "Чтобы продолжить, подтвердите текущий пароль."
+
+msgid "Too many failed sign-in attempts. Please wait, then try again."
+msgstr "Слишком много неудачных попыток входа. Подождите и попробуйте снова."
+
+msgid "This account already has a password. Change it instead."
+msgstr "У этого аккаунта уже есть пароль. Его можно только изменить."
+
+msgid "Choose one of the cities we deliver to."
+msgstr "Выберите один из городов, куда мы доставляем."
+
+msgid "This sign-in request has expired. Please try again."
+msgstr "Срок действия этого запроса на вход истёк. Попробуйте снова."
+
+#, python-format
+msgid "%(provider)s sign-in is not configured."
+msgstr "Вход через %(provider)s не настроен."
+
+#, python-format
+msgid "%(provider)s sign-in has an invalid callback configuration."
+msgstr "Для входа через %(provider)s неверно настроен адрес возврата."
+
+#, python-format
+msgid "%(provider)s is already connected to this account."
+msgstr "%(provider)s уже подключён к этому аккаунту."
+
+#: email verification
+msgid ""
+"This verification link is not valid. Request a new one from your profile."
+msgstr ""
+"Эта ссылка для подтверждения недействительна. Запросите новую в профиле."
+
+msgid ""
+"This verification link has expired. Request a new one from your profile."
+msgstr ""
+"Срок действия этой ссылки для подтверждения истёк. Запросите новую в "
+"профиле."
+
+msgid "This email address is already verified."
+msgstr "Этот адрес электронной почты уже подтверждён."
+
+msgid "Email cannot be sent right now. Please try again later."
+msgstr "Сейчас не удаётся отправить письмо. Попробуйте позже."
+
+msgid "Confirm your email address for Bloom & Petal"
+msgstr "Подтвердите адрес электронной почты для Bloom & Petal"
+
+msgid "Hello,"
+msgstr "Здравствуйте,"
+
+msgid ""
+"Please confirm the email address of your Bloom & Petal account by opening "
+"this link:"
+msgstr ""
+"Подтвердите адрес электронной почты вашего аккаунта Bloom & Petal, открыв "
+"эту ссылку:"
+
+#, python-format
+msgid ""
+"The link works for %(hours)s hours. You can request a new one from your "
+"profile."
+msgstr "Ссылка действует %(hours)s ч. Новую ссылку можно запросить в профиле."
+
+msgid ""
+"If you did not create a Bloom & Petal account with this address, do not open "
+"the link and ignore this email."
+msgstr ""
+"Если вы не создавали аккаунт Bloom & Petal с этим адресом, не открывайте "
+"ссылку и проигнорируйте это письмо."
+
+#, python-format
+msgid "Too many sign-in attempts. Wait up to %(minutes)d minutes, then try again."
+msgstr "Слишком много попыток входа. Подождите до %(minutes)d мин. и попробуйте снова."
+
+msgid "No payment required"
+msgstr "Оплата не требуется"
+
+#, python-format
+msgid "Bloom & Petal: Your order #%(order_id)s was created"
+msgstr "Bloom & Petal: ваш заказ #%(order_id)s оформлен"
+
+#, python-format
+msgid "Bloom & Petal: Your order #%(order_id)s is confirmed"
+msgstr "Bloom & Petal: ваш заказ #%(order_id)s подтверждён"
+
+#, python-format
+msgid "Bloom & Petal: Your order #%(order_id)s is being prepared"
+msgstr "Bloom & Petal: ваш заказ #%(order_id)s собирается"
+
+#, python-format
+msgid "Bloom & Petal: Your order #%(order_id)s is on the way"
+msgstr "Bloom & Petal: ваш заказ #%(order_id)s в пути"
+
+#, python-format
+msgid "Bloom & Petal: Your order #%(order_id)s was delivered"
+msgstr "Bloom & Petal: ваш заказ #%(order_id)s доставлен"
+
+#, python-format
+msgid "Bloom & Petal: Payment received for order #%(order_id)s"
+msgstr "Bloom & Petal: оплата заказа #%(order_id)s получена"
+
+#, python-format
+msgid "Bloom & Petal: Payment failed for order #%(order_id)s"
+msgstr "Bloom & Petal: оплата заказа #%(order_id)s не прошла"
+
+#, python-format
+msgid "Bloom & Petal: Refund for order #%(order_id)s"
+msgstr "Bloom & Petal: возврат оплаты по заказу #%(order_id)s"
+
+msgid "Thanks for your order. We received it and will start reviewing the delivery details."
+msgstr "Спасибо за заказ. Мы получили его и начнём проверять данные доставки."
+
+msgid "Your order has been confirmed by our team."
+msgstr "Наша команда подтвердила ваш заказ."
+
+msgid "Your flowers are being prepared."
+msgstr "Мы собираем ваши цветы."
+
+msgid "Your order has been picked up by the courier and is on the way."
+msgstr "Курьер забрал ваш заказ, он уже в пути."
+
+msgid "Your order has been delivered. Thank you for choosing Bloom & Petal."
+msgstr "Ваш заказ доставлен. Спасибо, что выбрали Bloom & Petal."
+
+msgid "We received your payment."
+msgstr "Мы получили вашу оплату."
+
+msgid "Your payment was not completed. Please contact support or choose another payment option."
+msgstr "Оплата не завершена. Свяжитесь с поддержкой или выберите другой способ оплаты."
+
+msgid "Your payment for this order has been refunded. Contact support if you have any questions."
+msgstr "Оплата по этому заказу возвращена. Если остались вопросы, свяжитесь с поддержкой."
+
+msgid "Your order has been updated."
+msgstr "Ваш заказ обновлён."
+
+#, python-format
+msgid "Order: #%(order_id)s"
+msgstr "Заказ: #%(order_id)s"
+
+#, python-format
+msgid "Order status: %(status)s"
+msgstr "Статус заказа: %(status)s"
+
+#, python-format
+msgid "Payment status: %(status)s"
+msgstr "Статус оплаты: %(status)s"
+
+#, python-format
+msgid "Delivery address: %(address)s"
+msgstr "Адрес доставки: %(address)s"
+
+#, python-format
+msgid "Delivery: %(delivery)s"
+msgstr "Доставка: %(delivery)s"
+
+#, python-format
+msgid "Recipient: %(name)s"
+msgstr "Получатель: %(name)s"
+
+#, python-format
+msgid "Total: %(total)s"
+msgstr "Итого: %(total)s"
+
+msgid "Not provided"
+msgstr "Не указан"
+
+msgid "Not selected"
+msgstr "Не выбрано"

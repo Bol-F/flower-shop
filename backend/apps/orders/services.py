@@ -2,6 +2,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.db import transaction
+from django.utils.translation import gettext, gettext_lazy
 from rest_framework.exceptions import APIException, ValidationError
 
 from apps.cart.limits import exceeds_item_quantity_limit, item_quantity_limit_message
@@ -41,7 +42,9 @@ def max_open_cash_orders_per_customer() -> int:
 class CheckoutQuoteChanged(APIException):
     status_code = 409
     default_detail = {
-        'checkout_quote': 'Your cart or price changed. Review the updated cart before ordering.'
+        'checkout_quote': gettext_lazy(
+            'Your cart or price changed. Review the updated cart before ordering.'
+        )
     }
 
 
@@ -74,7 +77,7 @@ def create_order_from_cart(
     cart_items = list(cart.items.select_related('product').all())
 
     if not cart_items:
-        raise ValidationError('Your cart is empty.')
+        raise ValidationError(gettext('Your cart is empty.'))
 
     product_ids = [item.product_id for item in cart_items]
     # NO KEY UPDATE still serializes stock changes between checkouts, but it
@@ -91,13 +94,23 @@ def create_order_from_cart(
     for item in cart_items:
         product = products.get(item.product_id)
         if not product or not product.is_available:
-            raise ValidationError(f'"{item.product.name}" is no longer available.')
+            raise ValidationError(
+                gettext('"%(product)s" is no longer available.') % {'product': item.product.name}
+            )
         if product.price <= 0:
-            raise ValidationError(f'"{product.name}" has invalid pricing and cannot be ordered.')
+            raise ValidationError(
+                gettext('"%(product)s" has invalid pricing and cannot be ordered.')
+                % {'product': product.name}
+            )
         if item.quantity <= 0:
-            raise ValidationError({'quantity': 'Every cart item must have a positive quantity.'})
+            raise ValidationError(
+                {'quantity': gettext('Every cart item must have a positive quantity.')}
+            )
         if item.quantity > product.stock:
-            raise ValidationError(f'Only {product.stock} item(s) available for "{product.name}".')
+            raise ValidationError(
+                gettext('Only %(stock)s item(s) available for "%(product)s".')
+                % {'stock': product.stock, 'product': product.name}
+            )
         if exceeds_item_quantity_limit(item.quantity):
             raise ValidationError({'quantity': [item_quantity_limit_message(product.name)]})
 
@@ -117,10 +130,12 @@ def create_order_from_cart(
             .first()
         )
         if delivery_zone is None or (delivery_zone.city_id and not delivery_zone.city.is_active):
-            raise ValidationError({'delivery_zone_id': 'Selected delivery zone is not available.'})
+            raise ValidationError(
+                {'delivery_zone_id': gettext('Selected delivery zone is not available.')}
+            )
     if delivery_zone and delivery_zone.city_id and city and delivery_zone.city_id != city.id:
         raise ValidationError(
-            {'delivery_zone_id': 'Delivery zone does not belong to selected city.'}
+            {'delivery_zone_id': gettext('Delivery zone does not belong to selected city.')}
         )
     if delivery_zone and delivery_zone.city_id:
         city = delivery_zone.city
@@ -134,7 +149,10 @@ def create_order_from_cart(
         if assigned_cities and (city is None or assigned_cities != {city.pk}):
             raise ValidationError(
                 {
-                    'city_slug': f'"{product.name}" is not available for delivery in the selected city.'
+                    'city_slug': gettext(
+                        '"%(product)s" is not available for delivery in the selected city.'
+                    )
+                    % {'product': product.name}
                 }
             )
 
@@ -145,7 +163,7 @@ def create_order_from_cart(
     }
     if len(vendor_ids) > 1:
         raise ValidationError(
-            {'cart': 'Items from different florists must be checked out separately.'}
+            {'cart': gettext('Items from different florists must be checked out separately.')}
         )
     vendor = next(
         (
@@ -260,9 +278,12 @@ def _ensure_open_cash_order_capacity(user) -> None:
         raise ValidationError(
             {
                 'payment_method': [
-                    f'You can have at most {limit} unpaid cash-on-delivery orders in '
-                    'progress. Wait until one is delivered or cancelled, or choose '
-                    'another payment method.'
+                    gettext(
+                        'You can have at most %(limit)s unpaid cash-on-delivery orders in '
+                        'progress. Wait until one is delivered or cancelled, or choose '
+                        'another payment method.'
+                    )
+                    % {'limit': limit}
                 ]
             }
         )

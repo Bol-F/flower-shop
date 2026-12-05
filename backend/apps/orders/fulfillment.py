@@ -26,6 +26,7 @@ which writes the same CANCELLED history row as :func:`cancel_order`.
 """
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -49,6 +50,22 @@ _LEGACY_STAGES = {S.PROCESSING: S.PREPARING, S.SHIPPED: S.COURIER_PICKED_UP}
 BEFORE_FULFILLMENT_STATUSES = frozenset({S.PENDING, S.CONFIRMED})
 IN_FULFILLMENT_STATUSES = frozenset({S.PREPARING, S.COURIER_PICKED_UP, S.PROCESSING, S.SHIPPED})
 TERMINAL_STATUSES = frozenset({S.DELIVERED, S.CANCELLED})
+
+
+def needing_staff_decision(queryset):
+    """Orders that can neither advance nor be paid again until staff decide.
+
+    A refunded order, or a failed payment on an order already in fulfillment
+    (for example a cash recipient who refused the bouquet), keeps its stock
+    reserved until staff cancel it. Shared by the Django admin "Needs
+    attention" filter (``attention=refund``) and the staff order list
+    (``needs_decision=true``).
+    """
+
+    return queryset.exclude(status__in=TERMINAL_STATUSES).filter(
+        Q(payment_status=Order.PaymentStatus.REFUNDED)
+        | Q(payment_status=Order.PaymentStatus.FAILED, status__in=IN_FULFILLMENT_STATUSES)
+    )
 
 
 def _forward_stages(status: str) -> frozenset[str]:

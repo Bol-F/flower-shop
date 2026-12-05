@@ -60,6 +60,7 @@ class UserAdmin(BaseUserAdmin):
     )
     list_display = (
         'email',
+        'email_verified',
         'username',
         'city',
         'loyalty_points',
@@ -67,15 +68,18 @@ class UserAdmin(BaseUserAdmin):
         'is_staff',
         'date_joined',
     )
-    list_filter = ('is_active', 'is_staff', 'language', 'currency')
+    list_filter = ('is_active', 'is_staff', 'email_verified', 'language', 'currency')
     search_fields = ('email', 'username', 'phone')
     ordering = ('-date_joined',)
-    readonly_fields = ('last_login', 'date_joined', *LEDGER_MANAGED_FIELDS)
+    # email_verified changes only through a verification link or a provider
+    # that verified the address; editing the email resets it (save_model).
+    readonly_fields = ('last_login', 'date_joined', 'email_verified', *LEDGER_MANAGED_FIELDS)
     fieldsets = BaseUserAdmin.fieldsets + (
         (
             _('Extra info'),
             {
                 'fields': (
+                    'email_verified',
                     'phone',
                     'address',
                     'city',
@@ -111,6 +115,10 @@ class UserAdmin(BaseUserAdmin):
             and field.name not in LEDGER_MANAGED_FIELDS
         }
         changed_fields = editable_fields.intersection(form.changed_data)
+        if 'email' in changed_fields and obj.email.strip().lower() != current.email.lower():
+            # Nobody has confirmed the new address yet.
+            obj.email_verified = False
+            changed_fields.add('email_verified')
         # Admin password reset has its own form/view. A normal account edit
         # must not restore an old password or unrelated permission fields.
         if changed_fields:
@@ -194,7 +202,7 @@ class SocialIdentityAdmin(admin.ModelAdmin):
                 pk__in=[identity.pk for identity in identities]
             ).delete()
             for user in users:
-                user._revoke_password_credentials(database)
+                user.revoke_all_credentials(database)
                 if (
                     not user.has_usable_password()
                     and not SocialIdentity.objects.using(database).filter(user=user).exists()

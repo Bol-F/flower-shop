@@ -1,0 +1,12 @@
+{% load i18n %}{% autoescape off %}{% translate "Hello," %}
+
+{% translate "Please confirm the email address of your Bloom & Petal account by opening this link:" %}
+
+{{ link }}
+
+{% blocktranslate with hours=ttl_hours %}The link works for {{ hours }} hours. You can request a new one from your profile.{% endblocktranslate %}
+
+{% translate "If you did not create a Bloom & Petal account with this address, do not open the link and ignore this email." %}
+
+{% translate "Bloom & Petal" %}
+{% endautoescape %}

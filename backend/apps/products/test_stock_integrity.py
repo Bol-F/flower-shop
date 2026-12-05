@@ -332,7 +332,16 @@ class TestProductApi:
         )
 
         assert response.status_code == 409
-        assert response.data['expected_stock'][0].startswith('Stock is now 4, not 10')
+        message = (
+            'Stock is now 4, not 10: orders or cancellations changed it. '
+            'Reload the product and try again.'
+        )
+        # Contract C-D: a machine-readable code, the message, and the field error.
+        assert response.json() == {
+            'code': 'stock_conflict',
+            'detail': message,
+            'expected_stock': [message],
+        }
         product.refresh_from_db()
         assert product.stock == 4
         assert product.price == Decimal('20.00')

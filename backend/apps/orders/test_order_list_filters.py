@@ -120,6 +120,29 @@ def test_filters_never_widen_a_customers_own_history(customer):
     assert listed(client, delivery_zone='none') == {own.pk}
 
 
+def test_needs_decision_lists_the_admin_refund_attention_orders(staff_client, customer):
+    refunded = make_order(customer, status=S.PREPARING, payment_status=P.REFUNDED)
+    refunded_before_fulfilment = make_order(customer, status=S.CONFIRMED, payment_status=P.REFUNDED)
+    refused = make_order(customer, status=S.COURIER_PICKED_UP, payment_status=P.FAILED)
+    finished = {
+        make_order(customer, status=S.DELIVERED, payment_status=P.REFUNDED).pk,
+        make_order(customer, status=S.CANCELLED, payment_status=P.REFUNDED).pk,
+    }
+    paid = make_order(customer, status=S.PREPARING, payment_status=P.PAID)
+    # A failed card payment before fulfilment expires on its own.
+    failed_card = make_order(
+        customer,
+        status=S.PENDING,
+        payment_status=P.FAILED,
+        payment_method=Order.PaymentMethod.CARD,
+    )
+    deciding = {refunded.pk, refunded_before_fulfilment.pk, refused.pk}
+
+    assert listed(staff_client, needs_decision='true') == deciding
+    assert listed(staff_client, needs_decision='false') == {paid.pk, failed_card.pk, *finished}
+    assert listed(staff_client, needs_decision='true', status=S.PREPARING) == {refunded.pk}
+
+
 @pytest.mark.parametrize(
     'params',
     [
@@ -134,6 +157,7 @@ def test_filters_never_widen_a_customers_own_history(customer):
         {'assigned_courier': '١٢'},
         # Past the 64-bit primary key range.
         {'assigned_courier': '9' * 30},
+        {'needs_decision': 'yes'},
     ],
     ids=[
         'unknown-status',
@@ -145,6 +169,7 @@ def test_filters_never_widen_a_customers_own_history(customer):
         'superscript-digit',
         'non-ascii-digits',
         'id-out-of-range',
+        'needs-decision-not-a-boolean',
     ],
 )
 def test_invalid_filter_values_are_a_400_not_a_server_error(staff_client, customer, params):
@@ -154,3 +179,25 @@ def test_invalid_filter_values_are_a_400_not_a_server_error(staff_client, custom
 
     assert response.status_code == 400
     assert set(response.data) == set(params)
+
+
+def test_missing_city_vendor_and_courier_are_null_not_left_out(staff_client, customer, courier):
+    bare = make_order(customer)
+    assigned = make_order(customer, assigned_courier=courier)
+
+    response = staff_client.get(reverse('order-list'))
+
+    assert response.status_code == 200, response.data
+    rows = {row['id']: row for row in response.data['results']}
+    # The staff screen treats a missing key as a courier (it rendered "Courier undefined").
+    for key in (
+        'city_name',
+        'city_slug',
+        'vendor_name',
+        'vendor_slug',
+        'assigned_courier_id',
+        'assigned_courier_name',
+    ):
+        assert key in rows[bare.id] and rows[bare.id][key] is None, key
+    assert rows[assigned.id]['assigned_courier_id'] == courier.id
+    assert rows[assigned.id]['assigned_courier_name'] == 'filter-courier'

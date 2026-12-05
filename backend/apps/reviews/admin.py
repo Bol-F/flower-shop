@@ -1,11 +1,13 @@
 from django.contrib import admin
 from django.utils.translation import gettext_lazy as _
 
+from apps.orders.business_day import BusinessTimeZoneAdminMixin
+
 from .models import Review
 
 
 @admin.register(Review)
-class ReviewAdmin(admin.ModelAdmin):
+class ReviewAdmin(BusinessTimeZoneAdminMixin, admin.ModelAdmin):
     list_display = ('id', 'product', 'user_email', 'rating', 'created_at')
     list_select_related = ('user',)
     list_filter = ('rating', 'created_at')

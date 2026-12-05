@@ -3,7 +3,6 @@ import ipaddress
 import json
 import logging
 from collections.abc import Mapping
-from datetime import datetime, time, timedelta
 from decimal import Decimal
 
 from django.conf import settings
@@ -41,7 +40,12 @@ from apps.marketplace.services import repeat_order_to_cart
 from apps.products.models import Product
 
 from . import notifications, services
-from .delivery_schedule import DELIVERY_TIME_ZONE, delivery_now
+from .business_day import (
+    BUSINESS_TIME_ZONE,
+    business_day_bounds,
+    business_day_start,
+    business_today,
+)
 from .filters import OrderFilter
 from .fulfillment import assign_order_courier, cancel_order, change_order_status
 from .models import (
@@ -267,7 +271,7 @@ class UpdatePaymentStatusView(APIView):
             actor=request.user,
             reason=serializer.validated_data['reason'],
         )
-        notifications.notify_payment_status_changed(order)
+        notifications.notify_committed_payment_status(order)
         order = order_queryset().get(pk=order.pk)
         return Response(serialize_order(request, order))
 
@@ -280,7 +284,7 @@ class PayTestOrderView(APIView):
     def post(self, request, pk):
         order = get_object_or_404(Order, pk=pk, user=request.user)
         order = pay_test_order(order)
-        notifications.notify_payment_status_changed(order)
+        notifications.notify_committed_payment_status(order)
         order = order_queryset().get(pk=order.pk)
         return Response(serialize_order(request, order))
 
@@ -462,7 +466,7 @@ class AdminDashboardView(APIView):
     def get(self, request):
         # The shop's business day, the same Asia/Tashkent calendar as delivery
         # dates and the admin's overdue filter, not the server's UTC date.
-        analytics = dashboard_analytics(delivery_now().date())
+        analytics = dashboard_analytics(business_today())
         # Live on every poll: the queue's serialization depends on the viewer's
         # permissions, and the product lists change without touching orders.
         delivery_queue = order_queryset(request.user).filter(
@@ -532,16 +536,11 @@ def dashboard_analytics(today) -> dict:
     return analytics
 
 
-def _business_day_start(day):
-    return datetime.combine(day, time.min, tzinfo=DELIVERY_TIME_ZONE)
-
-
 def _compute_dashboard_analytics(today) -> dict:
     # Explicit Asia/Tashkent boundaries: ``__date`` lookups would use the
     # server's TIME_ZONE (UTC) and put 00:00-05:00 local orders on the wrong day.
-    today_start = _business_day_start(today)
-    tomorrow_start = _business_day_start(today + timedelta(days=1))
-    month_start = _business_day_start(today.replace(day=1))
+    today_start, tomorrow_start = business_day_bounds(today)
+    month_start = business_day_start(today.replace(day=1))
     created_today = Q(created_at__gte=today_start, created_at__lt=tomorrow_start)
     paid_today = Q(paid_at__gte=today_start, paid_at__lt=tomorrow_start)
     active_orders = Order.objects.exclude(status=Order.Status.CANCELLED)
@@ -575,7 +574,7 @@ def _compute_dashboard_analytics(today) -> dict:
         .order_by('-quantity_sold')[:10]
     )
     revenue_by_day = (
-        paid_orders.annotate(day=TruncDate('paid_at', tzinfo=DELIVERY_TIME_ZONE))
+        paid_orders.annotate(day=TruncDate('paid_at', tzinfo=BUSINESS_TIME_ZONE))
         .values('day')
         .annotate(
             revenue=Coalesce(

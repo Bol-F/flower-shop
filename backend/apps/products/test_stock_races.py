@@ -113,6 +113,7 @@ def test_api_compare_and_set_sees_the_committed_checkout():
     response = run_with_open_checkout(product, 6, overwrite)
 
     assert response.status_code == 409
+    assert response.json()['code'] == 'stock_conflict'
     product.refresh_from_db()
     assert product.stock == 4
 

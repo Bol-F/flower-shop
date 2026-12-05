@@ -1,29 +1,21 @@
-"""Existing delivery windows evaluated in the shop's local timezone."""
+"""Existing delivery windows evaluated on the shop's business calendar (Asia/Tashkent)."""
 
 from datetime import datetime, time, timedelta
-from zoneinfo import ZoneInfo
 
-from django.utils import timezone
-
+from .business_day import BUSINESS_TIME_ZONE, business_now, business_today
 from .models import Order
-
-DELIVERY_TIME_ZONE = ZoneInfo('Asia/Tashkent')
-
-
-def delivery_now(now=None):
-    return timezone.localtime(now or timezone.now(), DELIVERY_TIME_ZONE)
 
 
 def available_delivery_slots(delivery_date, *, now=None):
-    current = delivery_now(now)
-    if delivery_date < current.date():
+    current = business_now(now)
+    if delivery_date < business_today(current):
         return []
     slots = []
     for slot, _label in Order.DeliveryTimeSlot.choices:
         window_end = datetime.combine(
             delivery_date,
             time.fromisoformat(slot.split('-')[1]),
-            tzinfo=DELIVERY_TIME_ZONE,
+            tzinfo=BUSINESS_TIME_ZONE,
         )
         if window_end > current:
             slots.append(slot)
@@ -31,8 +23,8 @@ def available_delivery_slots(delivery_date, *, now=None):
 
 
 def default_delivery_selection(*, now=None):
-    current = delivery_now(now)
-    date = current.date()
+    current = business_now(now)
+    date = business_today(current)
     slots = available_delivery_slots(date, now=current)
     if not slots:
         date += timedelta(days=1)

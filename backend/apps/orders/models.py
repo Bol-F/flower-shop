@@ -337,6 +337,7 @@ class NotificationLog(models.Model):
         ORDER_DELIVERED = 'order_delivered', _('Order delivered')
         PAYMENT_PAID = 'payment_paid', _('Payment paid')
         PAYMENT_FAILED = 'payment_failed', _('Payment failed')
+        PAYMENT_REFUNDED = 'payment_refunded', _('Payment refunded')
         PAYMENT_STATUS_CHANGED = 'payment_status_changed', _('Payment status changed')
         SUPPORT_MESSAGE_CREATED = 'support_message_created', _('Support message created')
 

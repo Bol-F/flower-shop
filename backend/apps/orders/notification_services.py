@@ -1,3 +1,4 @@
+import functools
 import logging
 import re
 from collections.abc import Callable
@@ -7,7 +8,8 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from django.conf import settings
 from django.core.mail import get_connection, send_mail
 from django.db import transaction
-from django.utils import timezone
+from django.utils import timezone, translation
+from django.utils.translation import gettext
 import requests
 
 from .models import NotificationLog, Order
@@ -15,6 +17,9 @@ from .pricing import price_units_to_uzs
 
 logger = logging.getLogger(__name__)
 TELEGRAM_API_TIMEOUT_SECONDS = 5
+# Bounds the broker connect and publish when NOTIFICATIONS_ASYNC queues a
+# notification, so an unreachable Redis cannot hold up a committed request.
+NOTIFICATION_BROKER_TIMEOUT_SECONDS = 2
 # Used when settings.EMAIL_TIMEOUT is unset; Django's default (None) lets a
 # stalled SMTP relay block the sending thread forever.
 DEFAULT_EMAIL_TIMEOUT_SECONDS = 10
@@ -46,6 +51,7 @@ EMAIL_EVENT_TYPES = {
     NotificationLog.Event.ORDER_DELIVERED,
     NotificationLog.Event.PAYMENT_PAID,
     NotificationLog.Event.PAYMENT_FAILED,
+    NotificationLog.Event.PAYMENT_REFUNDED,
 }
 
 
@@ -58,6 +64,24 @@ class NotificationPayload:
     related_order: Order | None = None
 
 
+def _in_default_language(func):
+    """Build staff messages and log entries in the site's default language.
+
+    API requests run in the customer's language (Accept-Language), and choice
+    labels such as the order status are translated. Staff notifications and
+    the notification log must not change language with whoever triggered
+    them; customer email switches to the customer's language in _send_email.
+    """
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        with translation.override(settings.LANGUAGE_CODE):
+            return func(*args, **kwargs)
+
+    return wrapper
+
+
+@_in_default_language
 def notify_order_created(order: Order) -> list[NotificationLog]:
     return send_notification(
         NotificationPayload(
@@ -77,50 +101,134 @@ def notify_order_created_on_commit(order: Order) -> None:
     Telegram round trips must not extend them, and a rolled-back checkout must
     never be announced to the customer or staff.
     """
-    _notify_after_commit(order.pk, NotificationLog.Event.ORDER_CREATED, notify_order_created)
+    _notify_after_commit(order.pk, NotificationLog.Event.ORDER_CREATED)
 
 
 def notify_order_status_changed_on_commit(order: Order) -> None:
     """Deferred counterpart of notify_order_status_changed for locked callers."""
-    status = order.status
-    event_type = ORDER_STATUS_EVENTS.get(status)
+    event_type = ORDER_STATUS_EVENTS.get(order.status)
     if not event_type:
         return
-
-    def notify(current: Order) -> list[NotificationLog]:
-        # Describe the transition that committed, even if a later one followed.
-        current.status = status
-        return notify_order_status_changed(current)
-
-    _notify_after_commit(order.pk, event_type, notify)
+    # Describe the transition that committed, even if a later one followed.
+    _notify_after_commit(order.pk, event_type, status=order.status)
 
 
-def _notify_after_commit(
-    order_id: int,
-    event_type: str,
-    notify: Callable[[Order], list[NotificationLog]],
-) -> None:
-    def deliver() -> None:
-        # The order is already committed: a notification failure must not turn
-        # a successful request into an error that the client might retry.
-        try:
-            order = (
-                Order.objects.select_related('user', 'city', 'delivery_zone')
-                .filter(pk=order_id)
-                .first()
-            )
-            if order is None:
-                logger.warning(
-                    'Skipped %s notification: order_id=%s is gone.', event_type, order_id
-                )
-                return
-            notify(order)
-        except Exception:
-            logger.exception('Notification failed event=%s order_id=%s', event_type, order_id)
-
-    transaction.on_commit(deliver, robust=True)
+def notify_payment_status_changed_on_commit(order: Order) -> None:
+    """Deferred counterpart of notify_payment_status_changed for locked callers."""
+    _notify_after_commit(order.pk, NotificationLog.Event.PAYMENT_STATUS_CHANGED)
 
 
+def notify_payment_refunded_on_commit(order: Order) -> None:
+    """Tell the customer their payment was refunded, once the refund commits."""
+    _notify_after_commit(order.pk, NotificationLog.Event.PAYMENT_REFUNDED)
+
+
+def notify_committed_payment_status(order: Order) -> None:
+    """Notify a payment change that the caller has already committed.
+
+    Staff payment adjustments and test payments call this after their service
+    transaction. Without NOTIFICATIONS_ASYNC it sends at once, as before;
+    with it, the notification is queued like every other order notification.
+    """
+    if notifications_async():
+        notify_payment_status_changed_on_commit(order)
+        return
+    notify_payment_status_changed(order)
+
+
+def notifications_async() -> bool:
+    return bool(getattr(settings, 'NOTIFICATIONS_ASYNC', False))
+
+
+def _notify_after_commit(order_id: int, event_type: str, *, status: str = '') -> None:
+    def dispatch() -> None:
+        if notifications_async():
+            queue_order_notification(order_id, event_type, status)
+        else:
+            deliver_order_notification(order_id, event_type, status)
+
+    transaction.on_commit(dispatch, robust=True)
+
+
+def queue_order_notification(order_id: int, event_type: str, status: str = '') -> None:
+    """Hand a committed order notification to a Celery worker.
+
+    If the broker cannot take it, the notification is sent in this process
+    instead: the order is committed and the customer must still hear about it.
+    """
+    # Imported here: tasks imports fulfillment, which imports this module.
+    from .tasks import send_order_notification
+
+    task = send_order_notification
+    options = {'args': (order_id, event_type, status), 'retry': False, 'ignore_result': True}
+    try:
+        if task.app.conf.task_always_eager:
+            task.apply_async(**options)
+            return
+        with task.app.connection_for_write(
+            connect_timeout=NOTIFICATION_BROKER_TIMEOUT_SECONDS,
+            transport_options={
+                'socket_connect_timeout': NOTIFICATION_BROKER_TIMEOUT_SECONDS,
+                'socket_timeout': NOTIFICATION_BROKER_TIMEOUT_SECONDS,
+                'retry_on_timeout': False,
+            },
+        ) as connection:
+            connection.ensure_connection(max_retries=0)
+            task.apply_async(connection=connection, **options)
+    except Exception as exc:
+        # Only the exception type: broker errors can contain a credential-bearing URL.
+        logger.warning(
+            'Queueing %s notification for order_id=%s failed (%s); sending it now.',
+            event_type,
+            order_id,
+            type(exc).__name__,
+        )
+        deliver_order_notification(order_id, event_type, status)
+
+
+def deliver_order_notification(order_id: int, event_type: str, status: str = '') -> None:
+    """Send one order notification for a committed change (in process or in a worker).
+
+    ``status`` is the order status that committed, for status notifications.
+    The order is already committed: a notification failure must not turn a
+    successful request into an error that the client might retry.
+    """
+    try:
+        notify = _order_notifier(event_type, status)
+        if notify is None:
+            logger.warning('Skipped unknown order notification event=%s', event_type)
+            return
+        order = (
+            Order.objects.select_related('user', 'city', 'delivery_zone')
+            .filter(pk=order_id)
+            .first()
+        )
+        if order is None:
+            logger.warning('Skipped %s notification: order_id=%s is gone.', event_type, order_id)
+            return
+        notify(order)
+    except Exception:
+        logger.exception('Notification failed event=%s order_id=%s', event_type, order_id)
+
+
+def _order_notifier(event_type: str, status: str) -> Callable[[Order], list] | None:
+    if event_type == NotificationLog.Event.ORDER_CREATED:
+        return notify_order_created
+    if event_type == NotificationLog.Event.PAYMENT_STATUS_CHANGED:
+        return notify_payment_status_changed
+    if event_type == NotificationLog.Event.PAYMENT_REFUNDED:
+        return notify_payment_refunded
+    if status and ORDER_STATUS_EVENTS.get(status) == event_type:
+
+        def notify(order: Order) -> list[NotificationLog]:
+            order.status = status
+            return notify_order_status_changed(order)
+
+        return notify
+    return None
+
+
+@_in_default_language
 def notify_order_status_changed(order: Order) -> list[NotificationLog]:
     event_type = ORDER_STATUS_EVENTS.get(order.status)
     if not event_type:
@@ -136,6 +244,7 @@ def notify_order_status_changed(order: Order) -> list[NotificationLog]:
     )
 
 
+@_in_default_language
 def notify_payment_status_changed(order: Order) -> list[NotificationLog]:
     event_type = _payment_event_type(order)
     if not event_type:
@@ -151,6 +260,22 @@ def notify_payment_status_changed(order: Order) -> list[NotificationLog]:
     )
 
 
+@_in_default_language
+def notify_payment_refunded(order: Order) -> list[NotificationLog]:
+    if order.payment_status != Order.PaymentStatus.REFUNDED:
+        return []
+    return send_notification(
+        NotificationPayload(
+            event_type=NotificationLog.Event.PAYMENT_REFUNDED,
+            recipient=_order_recipient(order),
+            subject=f'Order #{order.id} payment refunded',
+            message=_order_message(order, NotificationLog.Event.PAYMENT_REFUNDED),
+            related_order=order,
+        )
+    )
+
+
+@_in_default_language
 def notify_support_message_created(message) -> list[NotificationLog]:
     user_email = getattr(getattr(message, 'user', None), 'email', '')
     subject = getattr(message, 'subject', '') or 'Support message'
@@ -165,6 +290,7 @@ def notify_support_message_created(message) -> list[NotificationLog]:
     )
 
 
+@_in_default_language
 def send_notification(payload: NotificationPayload) -> list[NotificationLog]:
     if not getattr(settings, 'NOTIFICATIONS_ENABLED', True):
         return [
@@ -228,8 +354,9 @@ def _send_email(payload: NotificationPayload) -> NotificationLog:
             error_message='Email notifications are enabled but email credentials are missing.',
         )
 
-    subject = _email_subject(payload)
-    message = _email_message(payload)
+    with translation.override(_customer_language(payload.related_order)):
+        subject = _email_subject(payload)
+        message = _email_message(payload)
     sent_at = timezone.now()
     try:
         sent_count = send_mail(
@@ -447,15 +574,33 @@ def _email_subject(payload: NotificationPayload) -> str:
         return payload.subject
 
     subject_by_event = {
-        NotificationLog.Event.ORDER_CREATED: f'Bloom & Petal: Your order #{order.id} was created',
-        NotificationLog.Event.ORDER_CONFIRMED: f'Bloom & Petal: Your order #{order.id} is confirmed',
-        NotificationLog.Event.ORDER_PREPARING: f'Bloom & Petal: Your order #{order.id} is being prepared',
-        NotificationLog.Event.COURIER_PICKED_UP: f'Bloom & Petal: Your order #{order.id} is on the way',
-        NotificationLog.Event.ORDER_DELIVERED: f'Bloom & Petal: Your order #{order.id} was delivered',
-        NotificationLog.Event.PAYMENT_PAID: f'Bloom & Petal: Payment received for order #{order.id}',
-        NotificationLog.Event.PAYMENT_FAILED: f'Bloom & Petal: Payment failed for order #{order.id}',
+        NotificationLog.Event.ORDER_CREATED: gettext(
+            'Bloom & Petal: Your order #%(order_id)s was created'
+        ),
+        NotificationLog.Event.ORDER_CONFIRMED: gettext(
+            'Bloom & Petal: Your order #%(order_id)s is confirmed'
+        ),
+        NotificationLog.Event.ORDER_PREPARING: gettext(
+            'Bloom & Petal: Your order #%(order_id)s is being prepared'
+        ),
+        NotificationLog.Event.COURIER_PICKED_UP: gettext(
+            'Bloom & Petal: Your order #%(order_id)s is on the way'
+        ),
+        NotificationLog.Event.ORDER_DELIVERED: gettext(
+            'Bloom & Petal: Your order #%(order_id)s was delivered'
+        ),
+        NotificationLog.Event.PAYMENT_PAID: gettext(
+            'Bloom & Petal: Payment received for order #%(order_id)s'
+        ),
+        NotificationLog.Event.PAYMENT_FAILED: gettext(
+            'Bloom & Petal: Payment failed for order #%(order_id)s'
+        ),
+        NotificationLog.Event.PAYMENT_REFUNDED: gettext(
+            'Bloom & Petal: Refund for order #%(order_id)s'
+        ),
     }
-    return subject_by_event.get(payload.event_type, payload.subject)
+    subject = subject_by_event.get(payload.event_type)
+    return subject % {'order_id': order.id} if subject else payload.subject
 
 
 def _email_message(payload: NotificationPayload) -> str:
@@ -464,28 +609,52 @@ def _email_message(payload: NotificationPayload) -> str:
         return payload.message
 
     friendly_message_by_event = {
-        NotificationLog.Event.ORDER_CREATED: 'Thanks for your order. We received it and will start reviewing the delivery details.',
-        NotificationLog.Event.ORDER_CONFIRMED: 'Your order has been confirmed by our team.',
-        NotificationLog.Event.ORDER_PREPARING: 'Your flowers are being prepared.',
-        NotificationLog.Event.COURIER_PICKED_UP: 'Your order has been picked up by the courier and is on the way.',
-        NotificationLog.Event.ORDER_DELIVERED: 'Your order has been delivered. Thank you for choosing Bloom & Petal.',
-        NotificationLog.Event.PAYMENT_PAID: 'We received your payment.',
-        NotificationLog.Event.PAYMENT_FAILED: 'Your payment was not completed. Please contact support or choose another payment option.',
+        NotificationLog.Event.ORDER_CREATED: gettext(
+            'Thanks for your order. We received it and will start reviewing the delivery details.'
+        ),
+        NotificationLog.Event.ORDER_CONFIRMED: gettext(
+            'Your order has been confirmed by our team.'
+        ),
+        NotificationLog.Event.ORDER_PREPARING: gettext('Your flowers are being prepared.'),
+        NotificationLog.Event.COURIER_PICKED_UP: gettext(
+            'Your order has been picked up by the courier and is on the way.'
+        ),
+        NotificationLog.Event.ORDER_DELIVERED: gettext(
+            'Your order has been delivered. Thank you for choosing Bloom & Petal.'
+        ),
+        NotificationLog.Event.PAYMENT_PAID: gettext('We received your payment.'),
+        NotificationLog.Event.PAYMENT_FAILED: gettext(
+            'Your payment was not completed. Please contact support or choose another '
+            'payment option.'
+        ),
+        NotificationLog.Event.PAYMENT_REFUNDED: gettext(
+            'Your payment for this order has been refunded. Contact support if you have '
+            'any questions.'
+        ),
     }
     lines = [
-        friendly_message_by_event.get(payload.event_type, 'Your order has been updated.'),
+        friendly_message_by_event.get(payload.event_type)
+        or gettext('Your order has been updated.'),
         '',
-        f'Order: #{order.id}',
-        f'Order status: {order.get_status_display()}',
-        f'Payment status: {order.get_payment_status_display()}',
-        f'Delivery address: {order.delivery_address or order.shipping_address}',
-        f'Delivery: {_delivery_label(order)}',
-        f'Recipient: {order.recipient_name or "Not provided"}',
-        f'Total: {format_order_amount(order, order.total_price)}',
+        gettext('Order: #%(order_id)s') % {'order_id': order.id},
+        gettext('Order status: %(status)s') % {'status': order.get_status_display()},
+        gettext('Payment status: %(status)s') % {'status': order.get_payment_status_display()},
+        gettext('Delivery address: %(address)s')
+        % {'address': order.delivery_address or order.shipping_address},
+        gettext('Delivery: %(delivery)s') % {'delivery': _delivery_label(order)},
+        gettext('Recipient: %(name)s') % {'name': order.recipient_name or gettext('Not provided')},
+        gettext('Total: %(total)s') % {'total': format_order_amount(order, order.total_price)},
         '',
         'Bloom & Petal',
     ]
     return '\n'.join(lines)
+
+
+def _customer_language(order: Order | None) -> str:
+    """The language a customer reads in: their saved interface language."""
+    language = (getattr(getattr(order, 'user', None), 'language', '') or '').lower()
+    supported = {code for code, _name in settings.LANGUAGES}
+    return language if language in supported else settings.LANGUAGE_CODE
 
 
 def _customer_email(payload: NotificationPayload) -> str:
@@ -551,8 +720,8 @@ def _customer_label(order: Order) -> str:
 
 
 def _delivery_label(order: Order) -> str:
-    date = order.delivery_date.isoformat() if order.delivery_date else 'Not selected'
-    slot = order.delivery_time_slot or 'Not selected'
+    date = order.delivery_date.isoformat() if order.delivery_date else gettext('Not selected')
+    slot = order.delivery_time_slot or gettext('Not selected')
     return f'{date}, {slot}'
 
 

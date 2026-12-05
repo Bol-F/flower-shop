@@ -8,6 +8,7 @@ from rest_framework.exceptions import ValidationError
 
 from .fulfillment import cancel_order
 from .models import Order, OrderEvent
+from .notification_services import deliver_order_notification
 
 # Refunded orders are settled when the refund is recorded. They stay eligible
 # here so a refund recorded before that settlement existed cannot hold stock.
@@ -61,3 +62,13 @@ def release_expired_reservations() -> int:
 def expire_unpaid_orders() -> int:
     """Celery beat entry point; cron uses ``manage.py release_expired_reservations``."""
     return release_expired_reservations()
+
+
+@shared_task(ignore_result=True)
+def send_order_notification(order_id: int, event_type: str, status: str = '') -> None:
+    """Send an order notification queued after commit (``NOTIFICATIONS_ASYNC=true``).
+
+    Failures are recorded on NotificationLog and logged, never retried: a retry
+    could repeat a message that one channel already delivered.
+    """
+    deliver_order_notification(order_id, event_type, status)

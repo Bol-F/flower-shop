@@ -18,9 +18,16 @@ in the same transaction as the payment change:
 * Delivered or already cancelled orders keep their status and stock.
 
 In every case a loyalty award is reversed once through the ledger. Promotion
-usage is never restored. Repeated callbacks or adjustments are idempotent:
-the payment state machine admits a single paid-to-refunded change, and the
-settlement re-checks the locked order before changing anything.
+usage is never restored, and the customer is told about the refund once, after
+the settlement commits, through the order notification channels. Repeated
+callbacks or adjustments are idempotent: the payment state machine admits a
+single paid-to-refunded change, and the settlement re-checks the locked order
+before changing anything.
+
+Click's Shop API has no callback for the reversal of a completed payment, and
+this service never asks Click to refund. Staff refund in the Click merchant
+cabinet and record it with :func:`record_click_refund`, which applies the same
+settlement.
 """
 
 from decimal import Decimal
@@ -28,12 +35,17 @@ from decimal import Decimal
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
+from django.utils.translation import gettext
 from rest_framework.exceptions import ValidationError
 
 from apps.marketplace.services import award_loyalty_points_if_eligible, reverse_order_loyalty
 from apps.products.models import Product
 
 from .models import Order, OrderEvent, PaymentAttempt, PaymentEvent
+from .notification_services import (
+    notify_payment_refunded_on_commit,
+    notify_payment_status_changed_on_commit,
+)
 from .payment_providers import get_payment_provider
 from .payment_providers.test_provider import TestPaymentProvider
 from .pricing import price_units_to_uzs
@@ -56,6 +68,11 @@ REFUND_REVIEW_STATUSES = frozenset(
     }
 )
 REFUND_STOCK_REVIEW_EVENT = 'refund_stock_review'
+# Marks that the customer's refund notification was scheduled, so a repeated
+# settlement never sends it twice.
+REFUND_NOTICE_EVENT = 'refund_customer_notice'
+CLICK_PAYMENT_PROVIDER = 'click'
+CLICK_REFUND_EVENT = 'click_refund_recorded'
 
 PAYMENT_METHOD_DEFAULTS = {
     Order.PaymentMethod.CASH: {
@@ -346,7 +363,10 @@ def transition_payment(
     current = payment.status
     if next_status != current and next_status not in PAYMENT_TRANSITIONS.get(current, set()):
         raise ValidationError(
-            {'payment_status': f'Cannot change payment from {current} to {next_status}.'}
+            {
+                'payment_status': gettext('Cannot change payment from %(current)s to %(next)s.')
+                % {'current': current, 'next': next_status}
+            }
         )
 
     if (
@@ -419,14 +439,7 @@ def transition_payment(
     if order.payment_status == Order.PaymentStatus.REFUNDED:
         settle_refunded_order(order, payment=authoritative, source=source, actor=actor)
     if source == PaymentEvent.Source.PROVIDER and next_status != current:
-        order_id = order.id
-
-        def notify_customer_after_commit():
-            from .notifications import notify_payment_status_changed
-
-            notify_payment_status_changed(Order.objects.get(pk=order_id))
-
-        transaction.on_commit(notify_customer_after_commit)
+        notify_payment_status_changed_on_commit(order)
     return payment
 
 
@@ -487,9 +500,10 @@ def settle_refunded_order(
 ) -> Order:
     """Apply the module's refund policy to an order whose payment is refunded.
 
-    ``payment`` is the refunded authoritative attempt; a staff review flag is
-    recorded against it. ``source`` and ``actor`` describe who recorded the
-    refund, for the order history. Safe to call repeatedly.
+    ``payment`` is the refunded authoritative attempt; a staff review flag and
+    the customer notification marker are recorded against it. ``source`` and
+    ``actor`` describe who recorded the refund, for the order history. Safe to
+    call repeatedly: the customer is notified once, after commit.
     """
     order = Order.objects.select_for_update().get(pk=order.pk)
     if order.payment_status != Order.PaymentStatus.REFUNDED:
@@ -505,7 +519,29 @@ def settle_refunded_order(
         elif order.status in REFUND_REVIEW_STATUSES:
             _flag_refund_for_stock_review(order, payment)
     reverse_order_loyalty(order)
+    _notify_customer_of_refund_once(order, payment)
     return Order.objects.get(pk=order.pk)
+
+
+def _notify_customer_of_refund_once(order: Order, payment: PaymentAttempt) -> None:
+    """Schedule the refund notification unless an earlier settlement did.
+
+    The caller holds the order lock, so concurrent settlements cannot both
+    create the marker.
+    """
+    _, created = PaymentEvent.objects.get_or_create(
+        payment=payment,
+        external_event_id=f'{REFUND_NOTICE_EVENT}:{order.pk}',
+        defaults={
+            'source': PaymentEvent.Source.SYSTEM,
+            'event_type': REFUND_NOTICE_EVENT,
+            'status_from': payment.status,
+            'status_to': payment.status,
+            'message': 'Customer refund notification scheduled.',
+        },
+    )
+    if created:
+        notify_payment_refunded_on_commit(order)
 
 
 def _flag_refund_for_stock_review(order: Order, payment: PaymentAttempt) -> None:
@@ -645,7 +681,8 @@ def update_payment_status(
         raise ValidationError(
             {
                 'payment_status': (
-                    f'Cannot change cash payment from {order.payment_status} to {next_status}.'
+                    gettext('Cannot change cash payment from %(current)s to %(next)s.')
+                    % {'current': order.payment_status, 'next': next_status}
                 )
             }
         )
@@ -685,6 +722,58 @@ def update_payment_status(
     order.payment_reference = payment_reference[:100]
     order.save(update_fields=('payment_provider', 'payment_reference', 'updated_at'))
     return order
+
+
+@transaction.atomic
+def record_click_refund(
+    order: Order,
+    *,
+    actor,
+    reason: str,
+    refund_reference: str = '',
+) -> tuple[Order, bool]:
+    """Record a refund that staff already made in the Click merchant cabinet.
+
+    Click never reports the reversal of a completed payment to the merchant
+    callbacks, so a person who made the refund records it here, with a reason
+    that stays in the payment history. Nothing is sent to Click. The order's
+    completed Click payment becomes ``refunded`` through :func:`transition_payment`,
+    which settles the order under the refund policy. Recording the same refund
+    again changes nothing and returns ``changed=False``.
+    """
+    reason = (reason or '').strip()
+    if not reason:
+        raise ValidationError({'reason': gettext('A reason is required to record a Click refund.')})
+    order = Order.objects.select_for_update().get(pk=order.pk)
+    payment = (
+        PaymentAttempt.objects.select_for_update()
+        .filter(
+            order=order,
+            provider=CLICK_PAYMENT_PROVIDER,
+            status__in=(PaymentAttempt.Status.PAID, PaymentAttempt.Status.REFUNDED),
+        )
+        .order_by('-created_at', '-pk')
+        .first()
+    )
+    if payment is None:
+        raise ValidationError(
+            {'payment_provider': gettext('This order has no completed Click payment.')}
+        )
+    if payment.status == PaymentAttempt.Status.REFUNDED:
+        return order, False
+    if order.payment_status != Order.PaymentStatus.PAID:
+        raise ValidationError({'payment_status': gettext('Only a paid order can be refunded.')})
+    transition_payment(
+        payment,
+        PaymentAttempt.Status.REFUNDED,
+        source=PaymentEvent.Source.ADMIN,
+        event_type=CLICK_REFUND_EVENT,
+        external_event_id=f'click:refund:{payment.public_id}',
+        message=reason,
+        metadata={'refund_reference': (refund_reference or '').strip()[:100]},
+        actor=actor,
+    )
+    return Order.objects.get(pk=order.pk), True
 
 
 def create_provider_payment(order: Order) -> Order:

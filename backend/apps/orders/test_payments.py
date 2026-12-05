@@ -22,6 +22,7 @@ from .admin import OrderAdmin
 from .models import Order, OrderItem, PaymentAttempt, PaymentEvent
 from .payment_webhooks import payme_authenticated
 from .payments import (
+    REFUND_NOTICE_EVENT,
     available_payment_methods,
     cancel_unpaid_order,
     initialize_payment,
@@ -629,14 +630,17 @@ def test_paid_cancelled_cash_order_can_be_refunded_but_not_paid_again(payment_us
         reason='Cash returned to the customer.',
     )
     assert refunded.payment_status == Order.PaymentStatus.REFUNDED
-    assert PaymentEvent.objects.filter(payment__order=order).count() == 2
+    # Paid, refunded, and the marker that the customer's refund notice was scheduled.
+    history = ['manual_cash_adjustment', 'manual_cash_adjustment', REFUND_NOTICE_EVENT]
+    events = PaymentEvent.objects.filter(payment__order=order).order_by('pk')
+    assert list(events.values_list('event_type', flat=True)) == history
 
     with pytest.raises(ValidationError):
         update_payment_status(order, Order.PaymentStatus.PAID, reason='Repeated collection.')
 
     order.refresh_from_db()
     assert order.payment_status == Order.PaymentStatus.REFUNDED
-    assert PaymentEvent.objects.filter(payment__order=order).count() == 2
+    assert list(events.values_list('event_type', flat=True)) == history
 
 
 @pytest.mark.django_db

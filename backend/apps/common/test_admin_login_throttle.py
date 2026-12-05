@@ -72,8 +72,9 @@ def sign_in(client, email, password, *, path='/admin/login/', ip='198.51.100.10'
 
 def assert_refused(response):
     assert response.status_code == 200
-    errors = response.context['form'].non_field_errors()
-    assert any('Too many sign-in attempts' in error for error in errors), errors
+    # Checked by code: the message is translated on /ru/admin/ and /uz/admin/.
+    errors = response.context['form'].non_field_errors().as_data()
+    assert any(error.code == 'too_many_attempts' for error in errors), errors
     assert '_auth_user_id' not in response.wsgi_request.session
 
 

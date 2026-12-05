@@ -3,6 +3,7 @@ import json
 
 from django.db import transaction
 from django.db.models import Prefetch
+from django.utils.translation import gettext
 from rest_framework.exceptions import ValidationError
 
 from apps.marketplace.models import WishlistItem
@@ -58,13 +59,13 @@ def add_item_to_cart(user, product_id: int, quantity: int = 1) -> CartItem:
 @transaction.atomic
 def update_cart_item(user, product_id: int, quantity: int) -> CartItem:
     if quantity <= 0:
-        raise ValidationError('Quantity must be greater than 0.')
+        raise ValidationError(gettext('Quantity must be greater than 0.'))
 
     cart = get_cart_for_update(user)
     try:
         cart_item = CartItem.objects.get(cart=cart, product_id=product_id)
     except CartItem.DoesNotExist:
-        raise ValidationError('Item not found in cart.')
+        raise ValidationError(gettext('Item not found in cart.'))
 
     product = _get_available_product(product_id)
     _ensure_stock(product, quantity)
@@ -147,19 +148,22 @@ def _get_available_product(product_id: int) -> Product:
     try:
         product = Product.objects.storefront().get(id=product_id)
     except Product.DoesNotExist:
-        raise ValidationError('Product not found or unavailable.')
+        raise ValidationError(gettext('Product not found or unavailable.'))
 
     if product.stock <= 0:
-        raise ValidationError(f'"{product.name}" is out of stock.')
+        raise ValidationError(gettext('"%(product)s" is out of stock.') % {'product': product.name})
 
     return product
 
 
 def _ensure_stock(product: Product, quantity: int) -> None:
     if quantity <= 0:
-        raise ValidationError('Quantity must be greater than 0.')
+        raise ValidationError(gettext('Quantity must be greater than 0.'))
     if quantity > product.stock:
-        raise ValidationError(f'Only {product.stock} item(s) available for "{product.name}".')
+        raise ValidationError(
+            gettext('Only %(stock)s item(s) available for "%(product)s".')
+            % {'stock': product.stock, 'product': product.name}
+        )
     # Checked on the resulting line quantity: repeated adds accumulate.
     if exceeds_item_quantity_limit(quantity):
         raise ValidationError({'quantity': [item_quantity_limit_message(product.name)]})

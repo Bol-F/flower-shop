@@ -3,6 +3,7 @@
 import django_filters
 from django import forms
 
+from .fulfillment import needing_staff_decision
 from .models import Order
 
 NONE = 'none'
@@ -54,6 +55,12 @@ class OrderFilter(django_filters.FilterSet):
     delivery_zone = IdOrNoneFilter(field_name='delivery_zone')
     city = CitySlugOrNoneFilter(max_length=50)
     assigned_courier = IdOrNoneFilter(field_name='assigned_courier')
+    # The Django admin "Needs attention" filter attention=refund, for the staff
+    # panel: "true" lists only such orders, "false" every other order.
+    needs_decision = django_filters.ChoiceFilter(
+        choices=(('true', 'true'), ('false', 'false')),
+        method='filter_needs_decision',
+    )
 
     class Meta:
         model = Order
@@ -65,4 +72,13 @@ class OrderFilter(django_filters.FilterSet):
             'delivery_zone',
             'city',
             'assigned_courier',
+            'needs_decision',
         ]
+
+    def filter_needs_decision(self, queryset, name, value):
+        if not value:
+            return queryset
+        deciding = needing_staff_decision(queryset)
+        if value == 'true':
+            return deciding
+        return queryset.exclude(pk__in=deciding.values('pk'))

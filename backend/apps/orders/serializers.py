@@ -4,7 +4,8 @@ from rest_framework import serializers
 
 from apps.common.permissions import staff_has_model_permissions
 
-from .delivery_schedule import available_delivery_slots, default_delivery_selection, delivery_now
+from .business_day import business_now, business_today
+from .delivery_schedule import available_delivery_slots, default_delivery_selection
 from .models import DeliveryZone, NotificationLog, Order, OrderItem, PaymentAttempt
 
 
@@ -97,14 +98,19 @@ class OrderItemSerializer(serializers.ModelSerializer):
 class OrderSerializer(serializers.ModelSerializer):
     user_email = serializers.EmailField(source='user.email', read_only=True)
     user_username = serializers.CharField(source='user.username', read_only=True)
-    city_name = serializers.CharField(source='city.name', read_only=True)
-    city_slug = serializers.CharField(source='city.slug', read_only=True)
-    vendor_name = serializers.CharField(source='vendor.name', read_only=True)
-    vendor_slug = serializers.CharField(source='vendor.slug', read_only=True)
-    assigned_courier_id = serializers.IntegerField(source='assigned_courier.id', read_only=True)
+    # Orders without a city, vendor or courier answer null rather than leaving
+    # the key out: the clients type these fields as "value or null".
+    city_name = serializers.CharField(source='city.name', read_only=True, allow_null=True)
+    city_slug = serializers.CharField(source='city.slug', read_only=True, allow_null=True)
+    vendor_name = serializers.CharField(source='vendor.name', read_only=True, allow_null=True)
+    vendor_slug = serializers.CharField(source='vendor.slug', read_only=True, allow_null=True)
+    assigned_courier_id = serializers.IntegerField(
+        source='assigned_courier.id', read_only=True, allow_null=True
+    )
     assigned_courier_name = serializers.CharField(
         source='assigned_courier.user.username',
         read_only=True,
+        allow_null=True,
     )
     items = OrderItemSerializer(many=True, read_only=True)
     delivery_zone = DeliveryZoneSerializer(read_only=True)
@@ -288,8 +294,8 @@ class CreateOrderSerializer(serializers.Serializer):
     def validate(self, attrs):
         request = self.context.get('request')
         user = getattr(request, 'user', None)
-        now = delivery_now()
-        today = now.date()
+        now = business_now()
+        today = business_today(now)
         delivery_address = attrs.get('delivery_address') or attrs.get('shipping_address')
         phone = attrs.get('phone') or attrs.get('recipient_phone')
         default_date, default_slot = default_delivery_selection(now=now)

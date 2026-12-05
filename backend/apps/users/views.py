@@ -6,19 +6,28 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from django.conf import settings
 from django.contrib.auth.hashers import check_password
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.shortcuts import redirect
 from django.utils import timezone
+from django.utils.translation import gettext
 from rest_framework import generics, permissions, status
 from rest_framework.exceptions import Throttled
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
+from rest_framework.throttling import ScopedRateThrottle, UserRateThrottle
 from rest_framework_simplejwt.views import (
     TokenBlacklistView,
     TokenObtainPairView,
     TokenRefreshView,
 )
 
+from .email_verification import (
+    VerificationError,
+    email_delivery_configured,
+    send_verification_email,
+    verify_token,
+)
 from .models import (
     OAuthExchangeCode,
     OAuthLinkExchangeCode,
@@ -27,8 +36,10 @@ from .models import (
     User,
 )
 from .oauth import (
+    AccountClaimPending,
     OAuthError,
     ProviderIdentity,
+    claim_unverified_account,
     client_verifier_matches,
     configured_providers,
     consume_login_attempt,
@@ -41,14 +52,21 @@ from .serializers import (
     ChangePasswordSerializer,
     CustomTokenObtainPairSerializer,
     CustomTokenRefreshSerializer,
+    EmailVerificationSerializer,
     LogoutSerializer,
     OAuthExchangeSerializer,
     OAuthLoginExchangeSerializer,
     RegisterSerializer,
+    SetPasswordSerializer,
     StepUpSerializer,
     UserProfileSerializer,
 )
-from .tokens import issue_token_pair, recently_authenticated, token_auth_time
+from .tokens import (
+    issue_token_pair,
+    recently_authenticated,
+    require_current_session,
+    token_auth_time,
+)
 
 logger = logging.getLogger(__name__)
 OAUTH_SESSION_KEY = 'oauth_login_attempts'
@@ -105,7 +123,10 @@ class CustomTokenRefreshView(OAuthNoStoreMixin, TokenRefreshView):
 
 
 class LogoutView(OAuthNoStoreMixin, TokenBlacklistView):
-    """Revoke one refresh token. Possession of the token is the proof."""
+    """End one session: its refresh token and, through its sid, its access token.
+
+    Possession of the refresh token is the proof.
+    """
 
     serializer_class = LogoutSerializer
     throttle_classes = [ScopedRateThrottle]
@@ -150,11 +171,135 @@ class ChangePasswordView(OAuthNoStoreMixin, generics.GenericAPIView):
         return Response(tokens)
 
 
+class SetPasswordView(OAuthNoStoreMixin, generics.GenericAPIView):
+    """Give an account that signs in only through providers a password.
+
+    Needs a sign-in within OAUTH_LINK_REAUTH_SECONDS. Like a password change,
+    it ends every session of the account; the caller continues in a new one.
+    """
+
+    serializer_class = SetPasswordSerializer
+    permission_classes = [permissions.IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth_password'
+
+    def post(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        new_password = serializer.validated_data['new_password']
+        with transaction.atomic():
+            # Account first, then its credentials (see revoke_sessions).
+            user = User.objects.select_for_update().filter(pk=request.user.pk).first()
+            if user is None or not user.is_active or user.password != request.user.password:
+                return Response(
+                    {'code': 'session_expired', 'detail': gettext('Please sign in again.')},
+                    status=status.HTTP_401_UNAUTHORIZED,
+                )
+            # A sign-out-everywhere that committed while this request waited
+            # for the lock must not be answered with a fresh session below.
+            require_current_session(request.auth, user)
+            if user.has_usable_password():
+                return Response(
+                    {
+                        'code': 'password_already_set',
+                        'detail': gettext(
+                            'This account already has a password. Change it instead.'
+                        ),
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
+            if not recently_authenticated(request.auth):
+                return _reauthentication_failure(user)
+            try:
+                validate_password(new_password, user=user)
+            except DjangoValidationError as exc:
+                return Response(
+                    {'new_password': list(exc.messages)},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            user.set_password(new_password)
+            # Saving a new password ends every session and pending sign-in or
+            # account link of the account (User.save -> revoke_all_credentials).
+            user.save(update_fields=['password'])
+            # Setting a password proves nothing new: the new session keeps the
+            # sign-in time of the one that asked.
+            tokens = issue_token_pair(user, auth_time=token_auth_time(request.auth))
+        return Response(tokens)
+
+
+class EmailVerifyView(OAuthNoStoreMixin, generics.GenericAPIView):
+    """Confirm an address with the token from a verification link (no sign-in)."""
+
+    serializer_class = EmailVerificationSerializer
+    permission_classes = [permissions.AllowAny]
+    # The token alone is the proof; a stale bearer token must not block it.
+    authentication_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth_email_verify'
+
+    def post(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        if not serializer.is_valid():
+            error = VerificationError()
+            return Response(
+                {'code': error.code, 'detail': error.detail},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            result = verify_token(serializer.validated_data['token'])
+        except VerificationError as error:
+            return Response(
+                {'code': error.code, 'detail': error.detail},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if result.newly_verified:
+            logger.info('Email address verified for user_id=%s.', result.user.pk)
+        return Response({'email_verified': True})
+
+
+class EmailVerificationDailyThrottle(UserRateThrottle):
+    """Daily cap on verification emails per account.
+
+    An address is not confirmed before it is mailed, so whoever registered it
+    could otherwise keep mailing its owner at the hourly rate indefinitely.
+    """
+
+    scope = 'auth_email_verification_daily'
+
+
+class EmailVerificationRequestView(OAuthNoStoreMixin, generics.GenericAPIView):
+    """Email the signed-in account a new verification link."""
+
+    permission_classes = [permissions.IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle, EmailVerificationDailyThrottle]
+    throttle_scope = 'auth_email_verification'
+
+    def post(self, request, *args, **kwargs):
+        user = request.user
+        if user.email_verified:
+            return Response(
+                {
+                    'code': 'already_verified',
+                    'detail': gettext('This email address is already verified.'),
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+        if not email_delivery_configured() or not send_verification_email(user):
+            return Response(
+                {
+                    'code': 'email_unavailable',
+                    'detail': gettext('Email cannot be sent right now. Please try again later.'),
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        return Response({}, status=status.HTTP_202_ACCEPTED)
+
+
 def _reauthentication_failure(user) -> Response:
     detail = (
-        'Confirm your current password to continue.'
+        gettext('Confirm your current password to continue.')
         if user.has_usable_password()
-        else 'Please sign in again to continue.'
+        else gettext('Please sign in again to continue.')
     )
     return Response(
         {'code': 'reauthentication_required', 'detail': detail},
@@ -329,9 +474,12 @@ class OAuthUnlinkView(OAuthNoStoreMixin, generics.GenericAPIView):
         user = User.objects.select_for_update().filter(pk=request.user.pk).first()
         if user is None or not user.is_active or user.password != request.user.password:
             return Response(
-                {'code': 'session_expired', 'detail': 'Please sign in again.'},
+                {'code': 'session_expired', 'detail': gettext('Please sign in again.')},
                 status=status.HTTP_401_UNAUTHORIZED,
             )
+        # A sign-out-everywhere that committed while this request waited for
+        # the lock must not be answered with a fresh session below.
+        require_current_session(request.auth, user)
         if not _step_up_satisfied(user, password, request.auth):
             return _reauthentication_failure(user)
         identity = (
@@ -354,9 +502,10 @@ class OAuthUnlinkView(OAuthNoStoreMixin, generics.GenericAPIView):
                 status=status.HTTP_409_CONFLICT,
             )
         identity.delete()
-        # End every session and pending sign-in the removed identity may have
-        # created, then keep this caller signed in with a fresh pair.
-        user.revoke_sessions()
+        # End every session, pending sign-in and pending account link the
+        # removed identity may have created, then keep this caller signed in
+        # with a fresh pair (a new session).
+        user.revoke_all_credentials()
         auth_time = None if user.has_usable_password() else token_auth_time(request.auth)
         return Response(issue_token_pair(user, auth_time=auth_time))
 
@@ -421,30 +570,55 @@ class OAuthCallbackView(OAuthBrowserRedirectMixin, generics.GenericAPIView):
                         next=attempt.next_path,
                     )
                 )
-            user = resolve_social_user(provider, identity)
+            try:
+                user = resolve_social_user(provider, identity)
+                claim = None
+            except AccountClaimPending as pending:
+                # Nothing was changed. Anyone can send a browser through this
+                # callback, so the claim waits for the exchange, where the
+                # browser proves it started the sign-in.
+                user = None
+                claim = pending
             raw_code = secrets.token_urlsafe(48)
             with transaction.atomic():
-                current_user = User.objects.select_for_update().get(pk=user.pk)
-                still_linked = SocialIdentity.objects.filter(
-                    user=current_user,
-                    provider=provider,
-                    issuer=identity.issuer,
-                    subject=identity.subject,
-                ).exists()
-                if (
-                    not current_user.is_active
-                    or current_user.password != user.password
-                    or not still_linked
-                ):
-                    raise OAuthError(
-                        'expired', 'This sign-in request has expired. Please try again.'
-                    )
+                if claim is not None:
+                    current_user = User.objects.select_for_update().filter(pk=claim.user_id).first()
+                    if current_user is None or not current_user.is_active:
+                        raise OAuthError(
+                            'expired',
+                            gettext('This sign-in request has expired. Please try again.'),
+                        )
+                    claim_fields = {
+                        'claim_provider': provider,
+                        'claim_issuer': identity.issuer,
+                        'claim_subject': identity.subject,
+                        'claim_email': identity.email,
+                    }
+                else:
+                    current_user = User.objects.select_for_update().get(pk=user.pk)
+                    still_linked = SocialIdentity.objects.filter(
+                        user=current_user,
+                        provider=provider,
+                        issuer=identity.issuer,
+                        subject=identity.subject,
+                    ).exists()
+                    if (
+                        not current_user.is_active
+                        or current_user.password != user.password
+                        or not still_linked
+                    ):
+                        raise OAuthError(
+                            'expired',
+                            gettext('This sign-in request has expired. Please try again.'),
+                        )
+                    claim_fields = {}
                 OAuthExchangeCode.objects.create(
                     user=current_user,
                     token_digest=_state_digest(raw_code),
                     client_challenge=attempt.client_challenge,
                     expires_at=timezone.now()
                     + timedelta(seconds=settings.OAUTH_EXCHANGE_TTL_SECONDS),
+                    **claim_fields,
                 )
             return redirect(
                 _frontend_callback_fragment(
@@ -527,10 +701,31 @@ class OAuthExchangeView(OAuthNoStoreMixin, generics.GenericAPIView):
                 {'code': 'account_inactive', 'detail': 'This account is not available.'},
                 status=status.HTTP_403_FORBIDDEN,
             )
+        user = exchange.user
+        if exchange.claim_provider:
+            # The browser that started the sign-in is proven: only now may the
+            # provider-verified address take the unverified account over.
+            try:
+                user = claim_unverified_account(
+                    exchange.claim_provider,
+                    ProviderIdentity(
+                        subject=exchange.claim_subject,
+                        issuer=exchange.claim_issuer,
+                        email=exchange.claim_email,
+                        email_verified=True,
+                    ),
+                    exchange.user_id,
+                )
+            except OAuthError as exc:
+                # The claim rolled back; the code stays used.
+                return Response(
+                    {'code': exc.code, 'detail': exc.message},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         return Response(
             {
-                **issue_token_pair(exchange.user),
-                'user': UserProfileSerializer(exchange.user).data,
+                **issue_token_pair(user),
+                'user': UserProfileSerializer(user).data,
             }
         )
 
@@ -558,6 +753,9 @@ class OAuthLinkExchangeView(OAuthNoStoreMixin, generics.GenericAPIView):
                 },
                 status=status.HTTP_401_UNAUTHORIZED,
             )
+        # A session ended while this request waited for the lock must not
+        # attach a new sign-in method to the account.
+        require_current_session(request.auth, current_user)
         exchange = (
             OAuthLinkExchangeCode.objects.select_for_update()
             .select_related('linking_user')

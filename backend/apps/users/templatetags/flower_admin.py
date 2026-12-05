@@ -10,7 +10,7 @@ from django.urls import NoReverseMatch, reverse
 from django.utils.translation import gettext as _
 
 from apps.contact.models import UserMessage
-from apps.orders.delivery_schedule import delivery_now
+from apps.orders.business_day import business_today
 from apps.orders.models import Order
 from apps.products.models import Product
 
@@ -47,7 +47,7 @@ def flower_dashboard(context):
     dashboard = {
         # Delivery dates are Tashkent calendar days, like the order admin's
         # overdue filter; TIME_ZONE (UTC) would show yesterday until 05:00.
-        'today': delivery_now().date(),
+        'today': business_today(),
         'cards': [],
         'recent_orders': [],
         'stock_items': [],

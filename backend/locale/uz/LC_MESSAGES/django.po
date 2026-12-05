@@ -6,6 +6,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
 
 #: site branding
 msgid "Bloom & Petal administration"
@@ -482,3 +483,493 @@ msgstr "Yetkazish hududi"
 
 msgid "Delivery zones"
 msgstr "Yetkazish hududlari"
+
+#: click refunds and order admin actions
+msgid "Reason"
+msgstr "Sabab"
+
+msgid "Recorded in the payment history, for example \"Bouquet unavailable\"."
+msgstr "To‘lov tarixida saqlanadi, masalan: «Guldasta mavjud emas»."
+
+msgid "Click refund reference"
+msgstr "Click’dagi qaytarish raqami"
+
+msgid ""
+"Optional: the reference the Click merchant cabinet shows for the refund."
+msgstr ""
+"Ixtiyoriy: Click sotuvchi kabinetida ushbu qaytarish uchun ko‘rsatilgan "
+"raqam."
+
+msgid "I have already refunded these payments in the Click merchant cabinet."
+msgstr "Bu to‘lovlarni Click sotuvchi kabinetida allaqachon qaytardim."
+
+msgid "Give a reason for the refund."
+msgstr "Qaytarish sababini kiriting."
+
+msgid "Record a refund made in the Click merchant cabinet"
+msgstr "Click sotuvchi kabinetida qilingan pul qaytarishni qayd etish"
+
+#, python-format
+msgid "Click refund recorded: %(reason)s"
+msgstr "Click orqali pul qaytarish qayd etildi: %(reason)s"
+
+msgid "Click refund recorded"
+msgstr "Click orqali pul qaytarish qayd etildi"
+
+msgid "Record Click refunds"
+msgstr "Click orqali pul qaytarishlarni qayd etish"
+
+#, python-format
+msgid "Record a Click refund for %(count)s selected order."
+msgid_plural "Record Click refunds for %(count)s selected orders."
+msgstr[0] ""
+"Tanlangan %(count)s ta buyurtma bo‘yicha Click orqali pul qaytarilganini "
+"qayd etish."
+
+msgid ""
+"Click does not report refunds to the shop, and nothing is sent to Click from "
+"here. Refund the payment in the Click merchant cabinet first, then record "
+"it."
+msgstr ""
+"Click do‘konga pul qaytarilgani haqida xabar bermaydi va bu yerdan Click’ga "
+"hech narsa yuborilmaydi. Avval to‘lovni Click sotuvchi kabinetida qaytaring, "
+"keyin shu yerda qayd eting."
+
+msgid ""
+"Orders that are not in fulfilment yet are cancelled and their items return "
+"to stock. Orders in fulfilment keep their stage and wait for your stock "
+"decision. Delivered orders keep their status. Loyalty points are reversed "
+"and the customer is notified. Orders without a completed Click payment are "
+"skipped."
+msgstr ""
+"Hali bajarilmayotgan buyurtmalar bekor qilinadi va mahsulotlari zaxiraga "
+"qaytadi. Bajarilayotgan buyurtmalar o‘z bosqichida qoladi va zaxira bo‘yicha "
+"qaroringizni kutadi. Yetkazilgan buyurtmalarning holati o‘zgarmaydi. Bonus "
+"ballari bekor qilinadi va xaridorga xabar yuboriladi. Click orqali to‘lovi "
+"yakunlanmagan buyurtmalar o‘tkazib yuboriladi."
+
+msgid "Record refunds"
+msgstr "Qaytarishlarni qayd etish"
+
+msgid "Go back"
+msgstr "Orqaga"
+
+msgid "Select at most 200 orders at a time."
+msgstr "Bir vaqtda ko‘pi bilan 200 ta buyurtma tanlang."
+
+#, python-format
+msgid "%(action)s for %(count)d order(s)."
+msgstr "%(action)s: %(count)d ta buyurtma."
+
+#, python-format
+msgid ""
+"%(count)d order(s) skipped (including #%(sample)s): already updated or "
+"ineligible."
+msgstr ""
+"%(count)d ta buyurtma o‘tkazib yuborildi (jumladan №%(sample)s): allaqachon "
+"yangilangan yoki mos emas."
+
+msgid "Cash payment marked paid"
+msgstr "Naqd to‘lov to‘langan deb belgilandi"
+
+msgid "Cash payment recorded"
+msgstr "Naqd to‘lov qayd etildi"
+
+msgid "Delivery date cannot be in the past."
+msgstr "Yetkazish sanasi o‘tgan kun bo‘lishi mumkin emas."
+
+msgid ""
+"This delivery window has ended. Choose another time or date (Tashkent time)."
+msgstr ""
+"Bu yetkazish oralig‘i tugagan. Boshqa vaqt yoki sanani tanlang (Toshkent "
+"vaqti bilan)."
+
+#: order notification events
+msgid "Order created"
+msgstr "Buyurtma yaratildi"
+
+msgid "Order confirmed"
+msgstr "Buyurtma tasdiqlandi"
+
+msgid "Order preparing"
+msgstr "Buyurtma tayyorlanmoqda"
+
+msgid "Order delivered"
+msgstr "Buyurtma yetkazildi"
+
+msgid "Payment paid"
+msgstr "To‘lov qabul qilindi"
+
+msgid "Payment failed"
+msgstr "To‘lov amalga oshmadi"
+
+msgid "Payment refunded"
+msgstr "To‘lov qaytarildi"
+
+msgid "Payment status changed"
+msgstr "To‘lov holati o‘zgardi"
+
+msgid "Support message created"
+msgstr "Yordam xizmatiga yangi xabar"
+
+#: payments
+#, python-format
+msgid "Cannot change payment from %(current)s to %(next)s."
+msgstr "To‘lov holatini %(current)s dan %(next)s ga o‘zgartirib bo‘lmaydi."
+
+#, python-format
+msgid "Cannot change cash payment from %(current)s to %(next)s."
+msgstr ""
+"Naqd to‘lov holatini %(current)s dan %(next)s ga o‘zgartirib bo‘lmaydi."
+
+msgid "A reason is required to record a Click refund."
+msgstr "Click orqali pul qaytarishni qayd etish uchun sababni kiriting."
+
+msgid "This order has no completed Click payment."
+msgstr "Bu buyurtmada Click orqali yakunlangan to‘lov yo‘q."
+
+msgid "Only a paid order can be refunded."
+msgstr "Faqat to‘langan buyurtma uchun pulni qaytarish mumkin."
+
+#: cart, checkout and stock
+#, python-format
+msgid "You can order at most %(limit)s of \"%(product)s\" at a time."
+msgstr ""
+"Bir martada «%(product)s» mahsulotidan ko‘pi bilan %(limit)s ta buyurtma "
+"qilish mumkin."
+
+#, python-format
+msgid "You can order at most %(limit)s of one item at a time."
+msgstr ""
+"Bir martada bitta mahsulotdan ko‘pi bilan %(limit)s ta buyurtma qilish "
+"mumkin."
+
+msgid "Quantity must be greater than 0."
+msgstr "Miqdor 0 dan katta bo‘lishi kerak."
+
+msgid "Item not found in cart."
+msgstr "Mahsulot savatda topilmadi."
+
+msgid "Product not found or unavailable."
+msgstr "Mahsulot topilmadi yoki mavjud emas."
+
+#, python-format
+msgid "\"%(product)s\" is out of stock."
+msgstr "«%(product)s» zaxirada yo‘q."
+
+#, python-format
+msgid "Only %(stock)s item(s) available for \"%(product)s\"."
+msgstr "«%(product)s» mahsulotidan faqat %(stock)s ta mavjud."
+
+msgid "Your cart or price changed. Review the updated cart before ordering."
+msgstr ""
+"Savat yoki narx o‘zgardi. Buyurtma berishdan oldin yangilangan savatni "
+"tekshiring."
+
+msgid "Your cart is empty."
+msgstr "Savatingiz bo‘sh."
+
+#, python-format
+msgid "\"%(product)s\" is no longer available."
+msgstr "«%(product)s» endi mavjud emas."
+
+#, python-format
+msgid "\"%(product)s\" has invalid pricing and cannot be ordered."
+msgstr "«%(product)s» narxi noto‘g‘ri, uni buyurtma qilib bo‘lmaydi."
+
+msgid "Every cart item must have a positive quantity."
+msgstr "Savatdagi har bir mahsulot miqdori noldan katta bo‘lishi kerak."
+
+msgid "Selected delivery zone is not available."
+msgstr "Tanlangan yetkazish hududi mavjud emas."
+
+msgid "Delivery zone does not belong to selected city."
+msgstr "Yetkazish hududi tanlangan shaharga tegishli emas."
+
+#, python-format
+msgid "\"%(product)s\" is not available for delivery in the selected city."
+msgstr "«%(product)s» tanlangan shaharga yetkazib berilmaydi."
+
+msgid "Items from different florists must be checked out separately."
+msgstr "Turli floristlarning mahsulotlarini alohida buyurtma qiling."
+
+#, python-format
+msgid ""
+"You can have at most %(limit)s unpaid cash-on-delivery orders in progress. "
+"Wait until one is delivered or cancelled, or choose another payment method."
+msgstr ""
+"Yetkazib berishda naqd to‘lanadigan to‘lanmagan buyurtmalar chegarasi: "
+"%(limit)s ta. Ulardan biri yetkazilishi yoki bekor qilinishini kuting yoki "
+"boshqa to‘lov usulini tanlang."
+
+#, python-format
+msgid ""
+"Stock is now %(current)s, not %(expected)s: orders or cancellations changed "
+"it. Reload the product and try again."
+msgstr ""
+"Hozirgi zaxira %(expected)s emas, %(current)s: uni buyurtmalar yoki bekor "
+"qilishlar o‘zgartirdi. Mahsulotni qayta yuklab, yana urinib ko‘ring."
+
+#, python-format
+msgid "Only %(stock)s in stock, so at most %(stock)s can be removed."
+msgstr ""
+"Zaxirada faqat %(stock)s ta bor, shuning uchun ko‘pi bilan %(stock)s ta olib "
+"tashlash mumkin."
+
+#, python-format
+msgid "The resulting stock of %(stock)s is out of range."
+msgstr "Natijaviy zaxira (%(stock)s) ruxsat etilgan oraliqdan tashqarida."
+
+msgid "Stock adjustment"
+msgstr "Zaxirani o‘zgartirish"
+
+msgid ""
+"Units to add (for example 10) or remove (for example -3). It is applied to "
+"the stock at the moment you save, so orders and cancellations made while "
+"this page was open are kept."
+msgstr ""
+"Qo‘shiladigan (masalan, 10) yoki olib tashlanadigan (masalan, -3) birliklar "
+"soni. O‘zgarish saqlash paytidagi zaxiraga qo‘llanadi, shuning uchun sahifa "
+"ochiq turganda berilgan buyurtmalar va bekor qilishlar saqlanib qoladi."
+
+#: accounts, sessions and sign-in
+msgid "email verified"
+msgstr "email tasdiqlangan"
+
+msgid "sessions revoked at"
+msgstr "barcha seanslar yakunlangan vaqt"
+
+msgid "bio"
+msgstr "o‘zi haqida"
+
+msgid "loyalty points debt"
+msgstr "bonus ballari bo‘yicha qarz"
+
+msgid "Signed out"
+msgstr "Hisobdan chiqildi"
+
+msgid "All sessions ended"
+msgstr "Barcha seanslar yakunlandi"
+
+msgid "Replaced refresh token used again"
+msgstr "Almashtirilgan yangilash tokeni qayta ishlatildi"
+
+#, python-format
+msgid "%(email)s has no remaining sign-in method until a password is set."
+msgstr "Parol o‘rnatilmaguncha %(email)s uchun kirish usuli qolmadi."
+
+msgid "Token contained no recognizable user identification"
+msgstr "Tokenda foydalanuvchini aniqlovchi ma’lumot yo‘q"
+
+msgid "User not found"
+msgstr "Foydalanuvchi topilmadi"
+
+msgid "User is inactive"
+msgstr "Foydalanuvchi faol emas"
+
+msgid "The user's password has been changed."
+msgstr "Foydalanuvchi paroli o‘zgartirilgan."
+
+msgid "Token is blacklisted"
+msgstr "Token qora ro‘yxatga kiritilgan"
+
+msgid "This sign-in session has ended. Please sign in again."
+msgstr "Bu kirish seansi yakunlangan. Qaytadan kiring."
+
+msgid ""
+"This sign-in session was ended because an old refresh token was used again. "
+"Please sign in again."
+msgstr ""
+"Eski yangilash tokeni qayta ishlatilgani uchun bu kirish seansi yakunlandi. "
+"Qaytadan kiring."
+
+msgid "This refresh token was just replaced. Retry with the newer token."
+msgstr ""
+"Bu yangilash tokeni hozirgina almashtirildi. Yangi token bilan qayta urinib "
+"ko‘ring."
+
+msgid "This sign-in session is no longer available."
+msgstr "Bu kirish seansi endi mavjud emas."
+
+msgid "This sign-in session has expired. Please sign in again."
+msgstr "Bu kirish seansining muddati tugagan. Qaytadan kiring."
+
+msgid "Please sign in again."
+msgstr "Qaytadan kiring."
+
+msgid "Please sign in again to continue."
+msgstr "Davom etish uchun qaytadan kiring."
+
+msgid "Confirm your current password to continue."
+msgstr "Davom etish uchun joriy parolingizni tasdiqlang."
+
+msgid "Too many failed sign-in attempts. Please wait, then try again."
+msgstr ""
+"Muvaffaqiyatsiz kirish urinishlari juda ko‘p. Biroz kuting va qayta urinib "
+"ko‘ring."
+
+msgid "This account already has a password. Change it instead."
+msgstr "Bu hisobda allaqachon parol bor. Uni faqat o‘zgartirish mumkin."
+
+msgid "Choose one of the cities we deliver to."
+msgstr "Biz yetkazib beradigan shaharlardan birini tanlang."
+
+msgid "This sign-in request has expired. Please try again."
+msgstr "Bu kirish so‘rovining muddati tugagan. Qayta urinib ko‘ring."
+
+#, python-format
+msgid "%(provider)s sign-in is not configured."
+msgstr "%(provider)s orqali kirish sozlanmagan."
+
+#, python-format
+msgid "%(provider)s sign-in has an invalid callback configuration."
+msgstr "%(provider)s orqali kirish uchun qaytish manzili noto‘g‘ri sozlangan."
+
+#, python-format
+msgid "%(provider)s is already connected to this account."
+msgstr "%(provider)s allaqachon ushbu hisobga ulangan."
+
+#: email verification
+msgid ""
+"This verification link is not valid. Request a new one from your profile."
+msgstr "Bu tasdiqlash havolasi yaroqsiz. Profilingizdan yangisini so‘rang."
+
+msgid ""
+"This verification link has expired. Request a new one from your profile."
+msgstr ""
+"Bu tasdiqlash havolasining muddati tugagan. Profilingizdan yangisini "
+"so‘rang."
+
+msgid "This email address is already verified."
+msgstr "Bu elektron pochta manzili allaqachon tasdiqlangan."
+
+msgid "Email cannot be sent right now. Please try again later."
+msgstr "Hozir xat yuborib bo‘lmaydi. Keyinroq qayta urinib ko‘ring."
+
+msgid "Confirm your email address for Bloom & Petal"
+msgstr "Bloom & Petal uchun elektron pochta manzilingizni tasdiqlang"
+
+msgid "Hello,"
+msgstr "Assalomu alaykum,"
+
+msgid ""
+"Please confirm the email address of your Bloom & Petal account by opening "
+"this link:"
+msgstr ""
+"Bloom & Petal hisobingiz elektron pochta manzilini ushbu havolani ochib "
+"tasdiqlang:"
+
+#, python-format
+msgid ""
+"The link works for %(hours)s hours. You can request a new one from your "
+"profile."
+msgstr ""
+"Havola %(hours)s soat davomida amal qiladi. Yangisini profilingizdan "
+"so‘rashingiz mumkin."
+
+msgid ""
+"If you did not create a Bloom & Petal account with this address, do not open "
+"the link and ignore this email."
+msgstr ""
+"Agar siz ushbu manzil bilan Bloom & Petal hisobini yaratmagan bo‘lsangiz, "
+"havolani ochmang va bu xatni e’tiborsiz qoldiring."
+
+#, python-format
+msgid "Too many sign-in attempts. Wait up to %(minutes)d minutes, then try again."
+msgstr "Kirishga urinishlar juda ko‘p. %(minutes)d daqiqagacha kuting va qayta urinib ko‘ring."
+
+msgid "No payment required"
+msgstr "To‘lov talab qilinmaydi"
+
+#, python-format
+msgid "Bloom & Petal: Your order #%(order_id)s was created"
+msgstr "Bloom & Petal: #%(order_id)s buyurtmangiz rasmiylashtirildi"
+
+#, python-format
+msgid "Bloom & Petal: Your order #%(order_id)s is confirmed"
+msgstr "Bloom & Petal: #%(order_id)s buyurtmangiz tasdiqlandi"
+
+#, python-format
+msgid "Bloom & Petal: Your order #%(order_id)s is being prepared"
+msgstr "Bloom & Petal: #%(order_id)s buyurtmangiz tayyorlanmoqda"
+
+#, python-format
+msgid "Bloom & Petal: Your order #%(order_id)s is on the way"
+msgstr "Bloom & Petal: #%(order_id)s buyurtmangiz yo‘lda"
+
+#, python-format
+msgid "Bloom & Petal: Your order #%(order_id)s was delivered"
+msgstr "Bloom & Petal: #%(order_id)s buyurtmangiz yetkazib berildi"
+
+#, python-format
+msgid "Bloom & Petal: Payment received for order #%(order_id)s"
+msgstr "Bloom & Petal: #%(order_id)s buyurtma uchun to‘lov qabul qilindi"
+
+#, python-format
+msgid "Bloom & Petal: Payment failed for order #%(order_id)s"
+msgstr "Bloom & Petal: #%(order_id)s buyurtma uchun to‘lov amalga oshmadi"
+
+#, python-format
+msgid "Bloom & Petal: Refund for order #%(order_id)s"
+msgstr "Bloom & Petal: #%(order_id)s buyurtma uchun pul qaytarildi"
+
+msgid "Thanks for your order. We received it and will start reviewing the delivery details."
+msgstr "Buyurtmangiz uchun rahmat. Biz uni qabul qildik va yetkazib berish ma’lumotlarini tekshirishni boshlaymiz."
+
+msgid "Your order has been confirmed by our team."
+msgstr "Jamoamiz buyurtmangizni tasdiqladi."
+
+msgid "Your flowers are being prepared."
+msgstr "Gullaringiz tayyorlanmoqda."
+
+msgid "Your order has been picked up by the courier and is on the way."
+msgstr "Kuryer buyurtmangizni olib ketdi, u yo‘lda."
+
+msgid "Your order has been delivered. Thank you for choosing Bloom & Petal."
+msgstr "Buyurtmangiz yetkazib berildi. Bloom & Petal do‘konini tanlaganingiz uchun rahmat."
+
+msgid "We received your payment."
+msgstr "To‘lovingizni qabul qildik."
+
+msgid "Your payment was not completed. Please contact support or choose another payment option."
+msgstr "To‘lov yakunlanmadi. Qo‘llab-quvvatlash xizmatiga murojaat qiling yoki boshqa to‘lov usulini tanlang."
+
+msgid "Your payment for this order has been refunded. Contact support if you have any questions."
+msgstr "Ushbu buyurtma uchun to‘lovingiz qaytarildi. Savollaringiz bo‘lsa, qo‘llab-quvvatlash xizmatiga murojaat qiling."
+
+msgid "Your order has been updated."
+msgstr "Buyurtmangiz yangilandi."
+
+#, python-format
+msgid "Order: #%(order_id)s"
+msgstr "Buyurtma: #%(order_id)s"
+
+#, python-format
+msgid "Order status: %(status)s"
+msgstr "Buyurtma holati: %(status)s"
+
+#, python-format
+msgid "Payment status: %(status)s"
+msgstr "To‘lov holati: %(status)s"
+
+#, python-format
+msgid "Delivery address: %(address)s"
+msgstr "Yetkazib berish manzili: %(address)s"
+
+#, python-format
+msgid "Delivery: %(delivery)s"
+msgstr "Yetkazib berish: %(delivery)s"
+
+#, python-format
+msgid "Recipient: %(name)s"
+msgstr "Qabul qiluvchi: %(name)s"
+
+#, python-format
+msgid "Total: %(total)s"
+msgstr "Jami: %(total)s"
+
+msgid "Not provided"
+msgstr "Ko‘rsatilmagan"
+
+msgid "Not selected"
+msgstr "Tanlanmagan"

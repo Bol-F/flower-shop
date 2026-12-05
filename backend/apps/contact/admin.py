@@ -3,11 +3,13 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext
 
+from apps.orders.business_day import BusinessTimeZoneAdminMixin
+
 from .models import UserMessage
 
 
 @admin.register(UserMessage)
-class UserMessageAdmin(admin.ModelAdmin):
+class UserMessageAdmin(BusinessTimeZoneAdminMixin, admin.ModelAdmin):
     list_display = (
         'id',
         'user_email',

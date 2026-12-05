@@ -8,17 +8,14 @@ from rest_framework.test import APIClient
 from apps.cart.models import Cart, CartItem
 from apps.products.models import Product
 from apps.users.models import User
-from .delivery_schedule import (
-    DELIVERY_TIME_ZONE,
-    available_delivery_slots,
-    default_delivery_selection,
-)
+from .business_day import BUSINESS_TIME_ZONE
+from .delivery_schedule import available_delivery_slots, default_delivery_selection
 from .models import Order
 from .serializers import CreateOrderSerializer
 
 
 def local_time(hour, minute=0, second=0):
-    return datetime(2026, 11, 16, hour, minute, second, tzinfo=DELIVERY_TIME_ZONE)
+    return datetime(2026, 11, 16, hour, minute, second, tzinfo=BUSINESS_TIME_ZONE)
 
 
 def serializer_at(now, **overrides):
@@ -27,7 +24,7 @@ def serializer_at(now, **overrides):
         'phone': 'QA-only-phone',
         **overrides,
     }
-    with patch('apps.orders.delivery_schedule.timezone.now', return_value=now):
+    with patch('apps.orders.business_day.timezone.now', return_value=now):
         serializer = CreateOrderSerializer(data=payload)
         serializer.is_valid()
     return serializer
@@ -110,7 +107,7 @@ def test_expired_checkout_rejects_before_reserving_stock_or_clearing_the_cart():
     CartItem.objects.create(cart=cart, product=product, quantity=1)
     client = APIClient()
     client.force_authenticate(user)
-    with patch('apps.orders.delivery_schedule.timezone.now', return_value=local_time(12)):
+    with patch('apps.orders.business_day.timezone.now', return_value=local_time(12)):
         response = client.post(
             '/api/orders/create/',
             {

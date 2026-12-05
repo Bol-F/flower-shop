@@ -77,5 +77,11 @@ class ClickPaymentProvider(BasePaymentProvider):
         return click_response(-3)
 
     def refund_payment(self, order):
+        # The Shop API has no merchant callback for a reversal, and this shop
+        # never initiates one: staff refund in the Click merchant cabinet and
+        # record it with payments.record_click_refund (an order admin action).
         self.ensure_configured()
-        raise NotImplementedError('Click refunds are not implemented yet.')
+        raise NotImplementedError(
+            'Refund Click payments in the Click merchant cabinet, then record the refund '
+            'with the order admin action.'
+        )

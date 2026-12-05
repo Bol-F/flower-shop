@@ -417,8 +417,10 @@ class TestOAuthFlow:
         assert not SocialIdentity.objects.exists()
 
     def test_verified_email_collision_requires_authenticated_linking(self):
+        # A verified account is never claimed (contract C-B 6); unverified
+        # accounts are covered in test_email_verification.py.
         User.objects.create_user(
-            username='john', email='john@example.com', password='safe-password'
+            username='john', email='john@example.com', password='safe-password', email_verified=True
         )
         client = APIClient()
         state = _start(client, 'google')

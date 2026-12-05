@@ -1,0 +1,29 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block content %}
+  <div id="content-main">
+    <p>{% blocktranslate count count=selected_ids|length %}Record a Click refund for {{ count }} selected order.{% plural %}Record Click refunds for {{ count }} selected orders.{% endblocktranslate %}</p>
+    <p>{% translate "Click does not report refunds to the shop, and nothing is sent to Click from here. Refund the payment in the Click merchant cabinet first, then record it." %}</p>
+    <p>{% translate "Orders that are not in fulfilment yet are cancelled and their items return to stock. Orders in fulfilment keep their stage and wait for your stock decision. Delivered orders keep their status. Loyalty points are reversed and the customer is notified. Orders without a completed Click payment are skipped." %}</p>
+    <ul>
+      {% for order in orders %}
+        <li>#{{ order.pk }}: {{ order.get_status_display }} · {{ order.get_payment_method_display }} · {{ order.get_payment_status_display }} · {{ order.payment_provider|default:"—" }}</li>
+      {% endfor %}
+    </ul>
+    <form method="post">
+      {% csrf_token %}
+      {{ form.as_p }}
+      <input type="hidden" name="action" value="record_click_refunds">
+      <input type="hidden" name="select_across" value="0">
+      <input type="hidden" name="apply" value="1">
+      {% for pk in selected_ids %}
+        <input type="hidden" name="{{ action_checkbox_name }}" value="{{ pk }}">
+      {% endfor %}
+      <div class="submit-row">
+        <input type="submit" value="{% translate 'Record refunds' %}" class="default">
+        <a href="../">{% translate 'Go back' %}</a>
+      </div>
+    </form>
+  </div>
+{% endblock %}

@@ -3,7 +3,6 @@ from django.contrib import admin, messages
 from django.contrib.admin import helpers
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import Q
 from django.template.response import TemplateResponse
 from django.urls import path
 from django.utils.formats import date_format
@@ -14,12 +13,14 @@ from rest_framework.exceptions import ValidationError
 from apps.marketplace.models import Courier
 
 from . import notifications
-from .delivery_schedule import available_delivery_slots, delivery_now
+from .business_day import BusinessTimeZoneAdminMixin, business_now, business_today
+from .delivery_schedule import available_delivery_slots
 from .fulfillment import (
     IN_FULFILLMENT_STATUSES,
     assign_order_courier,
     cancel_order,
     change_order_status,
+    needing_staff_decision,
 )
 from .models import (
     DeliveryZone,
@@ -30,7 +31,7 @@ from .models import (
     PaymentAttempt,
     PaymentEvent,
 )
-from .payments import update_payment_status
+from .payments import record_click_refund, update_payment_status
 
 
 class AssignCourierForm(forms.Form):
@@ -60,6 +61,30 @@ class CancelStartedOrdersForm(forms.Form):
     )
 
 
+class RecordClickRefundForm(forms.Form):
+    reason = forms.CharField(
+        label=_('Reason'),
+        max_length=500,
+        widget=forms.Textarea(attrs={'rows': 3}),
+        help_text=_('Recorded in the payment history, for example "Bouquet unavailable".'),
+    )
+    refund_reference = forms.CharField(
+        label=_('Click refund reference'),
+        max_length=100,
+        required=False,
+        help_text=_('Optional: the reference the Click merchant cabinet shows for the refund.'),
+    )
+    confirm = forms.BooleanField(
+        label=_('I have already refunded these payments in the Click merchant cabinet.'),
+    )
+
+    def clean_reason(self):
+        reason = self.cleaned_data['reason'].strip()
+        if not reason:
+            raise forms.ValidationError(_('Give a reason for the refund.'))
+        return reason
+
+
 class OrderAdminForm(forms.ModelForm):
     class Meta:
         model = Order
@@ -82,10 +107,14 @@ class OrderAdminForm(forms.ModelForm):
         Runs only when staff change the date or window, so unrelated edits to an
         overdue order still save.
         """
-        now = delivery_now()
+        now = business_now()
         delivery_date = cleaned.get('delivery_date')
         delivery_time_slot = cleaned.get('delivery_time_slot')
-        if 'delivery_date' in self.changed_data and delivery_date and delivery_date < now.date():
+        if (
+            'delivery_date' in self.changed_data
+            and delivery_date
+            and delivery_date < business_today(now)
+        ):
             self.add_error('delivery_date', _('Delivery date cannot be in the past.'))
             return
         if (
@@ -236,14 +265,9 @@ class OrderAttentionFilter(admin.SimpleListFilter):
         active = queryset.exclude(status__in=(Order.Status.DELIVERED, Order.Status.CANCELLED))
         if self.value() == 'refund':
             # Such orders can neither advance nor be paid again, and keep their
-            # stock reserved until staff cancel them.
-            return active.filter(
-                Q(payment_status=Order.PaymentStatus.REFUNDED)
-                | Q(
-                    payment_status=Order.PaymentStatus.FAILED,
-                    status__in=IN_FULFILLMENT_STATUSES,
-                )
-            )
+            # stock reserved until staff cancel them. The staff order list
+            # offers the same set as needs_decision=true.
+            return needing_staff_decision(queryset)
         if self.value() == 'payment':
             return active.exclude(payment_method=Order.PaymentMethod.CASH).filter(
                 payment_status__in=(
@@ -259,7 +283,7 @@ class OrderAttentionFilter(admin.SimpleListFilter):
             ).exclude(status=Order.Status.CANCELLED)
         if self.value() == 'courier':
             return active.filter(assigned_courier__isnull=True)
-        return active.filter(delivery_date__lt=delivery_now().date())
+        return active.filter(delivery_date__lt=business_today())
 
 
 @admin.register(DeliveryZone)
@@ -282,7 +306,7 @@ class DeliveryZoneAdmin(admin.ModelAdmin):
 
 
 @admin.register(NotificationLog)
-class NotificationLogAdmin(admin.ModelAdmin):
+class NotificationLogAdmin(BusinessTimeZoneAdminMixin, admin.ModelAdmin):
     list_display = (
         'id',
         'related_order',
@@ -325,7 +349,7 @@ class NotificationLogAdmin(admin.ModelAdmin):
 
 
 @admin.register(Order)
-class OrderAdmin(admin.ModelAdmin):
+class OrderAdmin(BusinessTimeZoneAdminMixin, admin.ModelAdmin):
     change_list_template = 'admin/orders/order/change_list.html'
     form = OrderAdminForm
     list_display = (
@@ -406,6 +430,7 @@ class OrderAdmin(admin.ModelAdmin):
         'mark_courier_picked_up',
         'mark_delivered',
         'cancel_started_orders',
+        'record_click_refunds',
     )
 
     fieldsets = (
@@ -648,7 +673,7 @@ class OrderAdmin(admin.ModelAdmin):
             except ValidationError:
                 skipped.append(order.id)
                 continue
-            notifications.notify_payment_status_changed(order)
+            notifications.notify_committed_payment_status(order)
             self.log_change(request, order, _('Cash payment marked paid'))
             updated += 1
         self._action_feedback(request, updated, skipped, _('Cash payment recorded'))
@@ -791,6 +816,63 @@ class OrderAdmin(admin.ModelAdmin):
         }
         return TemplateResponse(request, 'admin/orders/order/cancel_started_orders.html', context)
 
+    def has_record_refund_permission(self, request):
+        """Recording a refund changes the order and its payment attempt."""
+        return request.user.has_perms(('orders.change_order', 'orders.change_paymentattempt'))
+
+    @admin.action(
+        description=_('Record a refund made in the Click merchant cabinet'),
+        permissions=['record_refund'],
+    )
+    def record_click_refunds(self, request, queryset):
+        """Mark completed Click payments refunded after staff refunded them in Click.
+
+        Click sends no callback for a refund and this shop never asks Click to
+        refund, so a person records it with a reason; the refund policy then
+        settles each order and the customer is notified.
+        """
+        selected_ids = list(queryset.order_by('pk').values_list('pk', flat=True))
+        if not selected_ids:
+            return None
+        if len(selected_ids) > 200:
+            self.message_user(request, _('Select at most 200 orders at a time.'), messages.ERROR)
+            return None
+        form = RecordClickRefundForm(request.POST if 'apply' in request.POST else None)
+        if 'apply' in request.POST and form.is_valid():
+            reason = form.cleaned_data['reason']
+            updated = 0
+            skipped = []
+            for order in queryset.order_by('pk'):
+                try:
+                    order, changed = record_click_refund(
+                        order,
+                        actor=request.user,
+                        reason=reason,
+                        refund_reference=form.cleaned_data['refund_reference'],
+                    )
+                except ValidationError:
+                    skipped.append(order.id)
+                    continue
+                if not changed:
+                    skipped.append(order.id)
+                    continue
+                self.log_change(
+                    request, order, _('Click refund recorded: %(reason)s') % {'reason': reason}
+                )
+                updated += 1
+            self._action_feedback(request, updated, skipped, _('Click refund recorded'))
+            return None
+        context = {
+            **self.admin_site.each_context(request),
+            'title': _('Record Click refunds'),
+            'opts': self.model._meta,
+            'form': form,
+            'orders': queryset.order_by('pk'),
+            'selected_ids': selected_ids,
+            'action_checkbox_name': helpers.ACTION_CHECKBOX_NAME,
+        }
+        return TemplateResponse(request, 'admin/orders/order/record_click_refund.html', context)
+
     def _action_feedback(self, request, updated, skipped, action):
         if updated:
             self.message_user(
@@ -811,7 +893,7 @@ class OrderAdmin(admin.ModelAdmin):
 
 
 @admin.register(PaymentAttempt)
-class PaymentAttemptAdmin(admin.ModelAdmin):
+class PaymentAttemptAdmin(BusinessTimeZoneAdminMixin, admin.ModelAdmin):
     list_display = ('public_id', 'order', 'provider', 'amount', 'currency', 'status', 'created_at')
     list_filter = ('provider', 'status', 'currency', 'created_at')
     search_fields = ('public_id', 'external_payment_id', 'provider_reference', 'order__id')
@@ -829,7 +911,7 @@ class PaymentAttemptAdmin(admin.ModelAdmin):
 
 
 @admin.register(PaymentEvent)
-class PaymentEventAdmin(admin.ModelAdmin):
+class PaymentEventAdmin(BusinessTimeZoneAdminMixin, admin.ModelAdmin):
     list_display = ('payment', 'source', 'event_type', 'status_from', 'status_to', 'created_at')
     list_filter = ('source', 'event_type', 'status_to', 'created_at')
     search_fields = ('payment__public_id', 'external_event_id', 'message')

@@ -6,6 +6,7 @@ a bouquet's whole inventory off sale.
 """
 
 from django.conf import settings
+from django.utils.translation import gettext
 
 DEFAULT_MAX_ITEM_QUANTITY = 10
 
@@ -22,5 +23,8 @@ def exceeds_item_quantity_limit(quantity: int) -> bool:
 def item_quantity_limit_message(product_name: str = '') -> str:
     limit = max_item_quantity()
     if product_name:
-        return f'You can order at most {limit} of "{product_name}" at a time.'
-    return f'You can order at most {limit} of one item at a time.'
+        return gettext('You can order at most %(limit)s of "%(product)s" at a time.') % {
+            'limit': limit,
+            'product': product_name,
+        }
+    return gettext('You can order at most %(limit)s of one item at a time.') % {'limit': limit}

@@ -25,3 +25,8 @@ CHANNEL_LAYERS = {'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}
 REST_FRAMEWORK['DEFAULT_THROTTLE_RATES'] = {
     scope: '10000/minute' for scope in REST_FRAMEWORK['DEFAULT_THROTTLE_RATES']
 }
+# Failed API sign-ins are counted per client address in the process-wide cache,
+# and every test client shares one address. Like the throttles above, the
+# budget is raised so unrelated tests cannot exhaust it; the login limit tests
+# set their own limit and clear the cache.
+LOGIN_ATTEMPT_LIMIT = 10000

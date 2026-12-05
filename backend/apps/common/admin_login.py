@@ -1,11 +1,10 @@
 """Attempt limiting for the Django admin sign-in form.
 
-The API login has a DRF throttle; the admin login is a plain Django view, so it
-counts attempts in the shared cache instead. Every POST that submits a username
-and password uses one attempt from two fixed windows: one for the client
-address (resolved with the trusted-proxy rules in ``client_ip``) and one for
-the submitted account. Once either window is spent, the form is rejected
-before any password is checked, until that window expires.
+The admin login is a plain Django view, so it counts attempts with the shared
+sign-in counters in ``login_limit``. Every POST that submits a username and
+password uses one attempt from two fixed windows: one for the client address
+and one for the submitted account. Once either window is spent, the form is
+rejected before any password is checked, until that window expires.
 
 The counters need the shared cache (Redis in production) to hold across
 processes. While that cache is unreachable, attempts are counted in a
@@ -13,95 +12,57 @@ per-process memory cache instead, so the admin stays usable during an outage
 and each process still enforces the limit.
 """
 
-import hashlib
-import logging
-
-from django.conf import settings
 from django.contrib.admin.forms import AdminAuthenticationForm
 from django.core.cache import cache
-from django.core.cache.backends.locmem import LocMemCache
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
 
-from .client_ip import get_client_ip
-
-logger = logging.getLogger(__name__)
+from .login_limit import AttemptLimiter, count_attempt, fallback_cache
 
 CACHE_KEY_PREFIX = 'admin-login-attempts'
 
-# Used only while the shared cache fails. Recently used counters are culled
-# last, so a client spraying account names keeps its own counter.
-_fallback_cache = LocMemCache('admin-login-attempts-fallback', {'OPTIONS': {'MAX_ENTRIES': 10_000}})
+# Used only while the shared cache fails.
+_fallback_cache = fallback_cache('admin-login-attempts-fallback')
+
+_limiter = AttemptLimiter(
+    key_prefix=CACHE_KEY_PREFIX,
+    limit_setting='ADMIN_LOGIN_ATTEMPT_LIMIT',
+    window_setting='ADMIN_LOGIN_ATTEMPT_WINDOW_SECONDS',
+    label='Admin sign-in',
+    # Looked up on each call, so the shared cache can be swapped at runtime.
+    primary=lambda: cache,
+    fallback=_fallback_cache,
+)
 
 
 def attempt_limit() -> int:
-    return int(getattr(settings, 'ADMIN_LOGIN_ATTEMPT_LIMIT', 10))
+    return _limiter.limit()
 
 
 def attempt_window_seconds() -> int:
-    return int(getattr(settings, 'ADMIN_LOGIN_ATTEMPT_WINDOW_SECONDS', 15 * 60))
+    return _limiter.window()
 
 
 def _cache_key(scope: str, value: str) -> str:
-    # Hash so raw addresses and emails never become cache keys.
-    digest = hashlib.sha256(value.encode('utf-8')).hexdigest()
-    return f'{CACHE_KEY_PREFIX}:{scope}:{digest}'
+    return _limiter.key(scope, value)
 
 
 def _count_attempt(key: str, window: int, store=None) -> int:
-    store = cache if store is None else store
-    if store.add(key, 1, timeout=window):
-        return 1
-    try:
-        attempts = store.incr(key)
-    except ValueError:
-        # The window expired between add() and incr(); start a new one.
-        store.add(key, 1, timeout=window)
-        return 1
-    if attempts == 1:
-        # Redis re-creates a key that expired after its existence check
-        # without any expiry; give that new window its timeout.
-        store.touch(key, window)
-    return attempts
+    return count_attempt(key, window, cache if store is None else store)
 
 
 def _count_attempts(keys, window: int) -> list[int]:
-    counts = []
-    store = cache
-    for key in keys:
-        if store is cache:
-            try:
-                counts.append(_count_attempt(key, window))
-                continue
-            except Exception as exc:
-                # Redis raises its own ConnectionError/TimeoutError. A cache
-                # outage must not turn the admin login into a 500; skip the
-                # shared cache for the rest of this request to avoid a second
-                # connection timeout.
-                logger.warning(
-                    'Admin sign-in limit cache unavailable (%s); counting in this process.',
-                    type(exc).__name__,
-                )
-                store = _fallback_cache
-        counts.append(_count_attempt(key, window, store))
-    return counts
+    return [attempts for attempts, _ in _limiter.count(keys, window)]
 
 
 def register_admin_login_attempt(request, username: str) -> bool:
     """Count one sign-in attempt and return whether it is still within the limits."""
     limit = attempt_limit()
-    window = attempt_window_seconds()
-    buckets = {}
-    client_ip = get_client_ip(request) if request is not None else None
-    if client_ip:
-        buckets['client'] = _cache_key('ip', client_ip)
-    account = (username or '').strip().lower()
-    if account:
-        buckets['account'] = _cache_key('account', account)
-    counts = _count_attempts(buckets.values(), window)
+    buckets = _limiter.buckets(request, username)
+    counts = _count_attempts(buckets.values(), attempt_window_seconds())
     exceeded = [scope for scope, count in zip(buckets, counts, strict=True) if count > limit]
     if exceeded:
-        logger.warning('Admin sign-in attempt refused: %s limit reached.', ' and '.join(exceeded))
+        _limiter.refused(exceeded)
     return not exceeded
 
 

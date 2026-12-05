@@ -164,8 +164,11 @@ def test_logout_all_revokes_every_refresh_token_and_pending_sign_in(password_use
         assert refresh(token).status_code == 401
     code.refresh_from_db()
     assert code.expires_at <= timezone.now()
-    # Documented limit: the caller's access token lives until it expires.
-    assert bearer(first['access']).get(reverse('profile')).status_code == 200
+    # Access tokens end at once too, the caller's included (contract C-A 4).
+    for access in (first['access'], second['access'], rotated.data['access']):
+        ended = bearer(access).get(reverse('profile'))
+        assert ended.status_code == 401
+        assert ended.json()['code'] == 'session_revoked'
 
 
 @pytest.mark.django_db
@@ -564,12 +567,18 @@ def test_concurrent_unlinks_cannot_remove_every_login_method():
     first = issue_token_pair(user)['access']
     second = issue_token_pair(user)['access']
 
-    statuses = _run_concurrently(
-        lambda: unlink(bearer(first), 'google').status_code,
-        lambda: unlink(bearer(second), 'github').status_code,
+    responses = _run_concurrently(
+        lambda: unlink(bearer(first), 'google'),
+        lambda: unlink(bearer(second), 'github'),
     )
 
-    assert sorted(statuses) == [200, 409]
+    statuses = sorted(response.status_code for response in responses)
+    # The loser either reaches the last-method check (409) or, when the
+    # winner's unlink already ended every session, is refused as signed out.
+    assert statuses in ([200, 409], [200, 401])
+    if statuses == [200, 401]:
+        loser = next(response for response in responses if response.status_code == 401)
+        assert loser.json()['code'] == 'session_revoked'
     assert SocialIdentity.objects.filter(user=user).count() == 1
 
 

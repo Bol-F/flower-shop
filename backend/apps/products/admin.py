@@ -10,6 +10,7 @@ from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext
 
 from apps.common.admin_forms import AutoSlugAdminForm
+from apps.orders.business_day import BusinessTimeZoneAdminMixin
 
 from .models import Product
 from .stock import adjust_stock, resulting_stock
@@ -68,7 +69,7 @@ class StockLevelFilter(admin.SimpleListFilter):
 
 
 @admin.register(Product)
-class ProductAdmin(admin.ModelAdmin):
+class ProductAdmin(BusinessTimeZoneAdminMixin, admin.ModelAdmin):
     form = ProductAdminForm
     list_display = (
         'thumbnail',

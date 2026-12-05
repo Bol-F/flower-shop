@@ -4,6 +4,8 @@ from .views import (
     ChangePasswordView,
     CustomTokenObtainPairView,
     CustomTokenRefreshView,
+    EmailVerificationRequestView,
+    EmailVerifyView,
     LogoutAllView,
     LogoutView,
     OAuthCallbackView,
@@ -15,6 +17,7 @@ from .views import (
     OAuthUnlinkView,
     ProfileView,
     RegisterView,
+    SetPasswordView,
 )
 
 urlpatterns = [
@@ -25,6 +28,13 @@ urlpatterns = [
     path('logout-all/', LogoutAllView.as_view(), name='logout-all'),
     path('profile/', ProfileView.as_view(), name='profile'),
     path('profile/password/', ChangePasswordView.as_view(), name='profile-password'),
+    path('profile/password/set/', SetPasswordView.as_view(), name='profile-password-set'),
+    path('email/verify/', EmailVerifyView.as_view(), name='email-verify'),
+    path(
+        'email/verification/',
+        EmailVerificationRequestView.as_view(),
+        name='email-verification',
+    ),
     path('oauth/providers/', OAuthProvidersView.as_view(), name='oauth-providers'),
     path('oauth/exchange/', OAuthExchangeView.as_view(), name='oauth-exchange'),
     path(

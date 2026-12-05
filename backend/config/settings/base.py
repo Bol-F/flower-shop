@@ -31,6 +31,7 @@ env = environ.Env(
     EMAIL_TIMEOUT=(int, 10),
     DEFAULT_FROM_EMAIL=(str, ''),
     NOTIFICATIONS_ENABLED=(bool, True),
+    NOTIFICATIONS_ASYNC=(bool, False),
     EMAIL_NOTIFICATIONS_ENABLED=(bool, False),
     TELEGRAM_NOTIFICATIONS_ENABLED=(bool, False),
     TELEGRAM_BOT_TOKEN=(str, ''),
@@ -43,6 +44,10 @@ env = environ.Env(
     ORDER_DASHBOARD_CACHE_SECONDS=(int, 60),
     ADMIN_LOGIN_ATTEMPT_LIMIT=(int, 10),
     ADMIN_LOGIN_ATTEMPT_WINDOW_SECONDS=(int, 900),
+    LOGIN_ATTEMPT_LIMIT=(int, 10),
+    LOGIN_ATTEMPT_WINDOW_SECONDS=(int, 900),
+    REFRESH_TOKEN_REUSE_GRACE_SECONDS=(int, 30),
+    EMAIL_VERIFICATION_TTL_HOURS=(int, 48),
     FRONTEND_URL=(str, 'http://localhost:3000'),
     OAUTH_FRONTEND_CALLBACK_URL=(str, 'http://localhost:3000/auth/callback'),
     OAUTH_ATTEMPT_TTL_SECONDS=(int, 600),
@@ -136,6 +141,7 @@ MIDDLEWARE = [
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.locale.LocaleMiddleware',
+    'apps.common.middleware.ApiLanguageMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
@@ -249,7 +255,8 @@ REST_FRAMEWORK = {
     # throttles and the Payme allowlist both resolve the client address from it.
     'NUM_PROXIES': env('API_THROTTLE_PROXY_COUNT'),
     'DEFAULT_AUTHENTICATION_CLASSES': [
-        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        # simplejwt's JWTAuthentication plus immediate session revocation.
+        'apps.users.authentication.SessionJWTAuthentication',
     ],
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticatedOrReadOnly',
@@ -269,6 +276,9 @@ REST_FRAMEWORK = {
         'auth_oauth_start': '20/hour',
         'auth_oauth_callback': '30/hour',
         'auth_oauth_exchange': '10/minute',
+        'auth_email_verify': '30/hour',
+        'auth_email_verification': '3/hour',
+        'auth_email_verification_daily': '5/day',
         'support_message': '10/hour',
         'flower_assistant': '5/minute',
         'flower_assistant_daily': '50/day',
@@ -294,6 +304,8 @@ SIMPLE_JWT = {
 }
 
 CORS_ALLOWED_ORIGINS = env('CORS_ALLOWED_ORIGINS')
+# Let the frontend read how long a rate-limited sign-in must wait (429).
+CORS_EXPOSE_HEADERS = ['Retry-After']
 CSRF_TRUSTED_ORIGINS = env('CSRF_TRUSTED_ORIGINS')
 
 SESSION_COOKIE_HTTPONLY = True
@@ -315,6 +327,17 @@ PROXY_DIAGNOSTICS_LOGGING = env('PROXY_DIAGNOSTICS_LOGGING')
 # no older than OAUTH_LINK_REAUTH_SECONDS.
 AUTH_SESSION_MAX_AGE_DAYS = env('AUTH_SESSION_MAX_AGE_DAYS')
 OAUTH_LINK_REAUTH_SECONDS = env('OAUTH_LINK_REAUTH_SECONDS')
+# A replaced refresh token presented again within this many seconds is a
+# concurrent refresh (401 token_rotated, nothing revoked); later, it is reuse of
+# a copied token and its whole session ends (401 token_reused).
+REFRESH_TOKEN_REUSE_GRACE_SECONDS = env('REFRESH_TOKEN_REUSE_GRACE_SECONDS')
+# Failed API sign-ins allowed per client address and per account in each
+# window. Counted in the shared cache (Redis in production).
+LOGIN_ATTEMPT_LIMIT = env('LOGIN_ATTEMPT_LIMIT')
+LOGIN_ATTEMPT_WINDOW_SECONDS = env('LOGIN_ATTEMPT_WINDOW_SECONDS')
+# Hours an email verification link works (FRONTEND_URL/verify-email#token=...).
+# Links are only sent when DEFAULT_FROM_EMAIL and an email backend are set.
+EMAIL_VERIFICATION_TTL_HOURS = env('EMAIL_VERIFICATION_TTL_HOURS')
 
 EMAIL_HOST = env('EMAIL_HOST')
 EMAIL_PORT = env('EMAIL_PORT')
@@ -325,6 +348,9 @@ EMAIL_USE_TLS = env('EMAIL_USE_TLS')
 EMAIL_TIMEOUT = env('EMAIL_TIMEOUT')
 DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL')
 NOTIFICATIONS_ENABLED = env('NOTIFICATIONS_ENABLED')
+# Queue order notifications to the Celery worker after commit instead of
+# sending them in the request (needs a running worker and REDIS_URL).
+NOTIFICATIONS_ASYNC = env('NOTIFICATIONS_ASYNC')
 EMAIL_NOTIFICATIONS_ENABLED = env('EMAIL_NOTIFICATIONS_ENABLED')
 TELEGRAM_NOTIFICATIONS_ENABLED = env('TELEGRAM_NOTIFICATIONS_ENABLED')
 TELEGRAM_BOT_TOKEN = env('TELEGRAM_BOT_TOKEN')

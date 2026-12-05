@@ -1,5 +1,6 @@
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
+from django.utils.translation import gettext
 from rest_framework import serializers
 from rest_framework.exceptions import APIException
 
@@ -12,8 +13,20 @@ from .stock import locked_stock, resulting_stock
 
 
 class StockChanged(APIException):
+    """409 when the stock a staff member loaded is no longer current.
+
+    The body carries a machine-readable ``code``, a ``detail`` message, and the
+    same message under ``expected_stock`` for form-field display.
+    """
+
     status_code = 409
     default_code = 'stock_conflict'
+
+    def __init__(self, message: str):
+        super().__init__(
+            {'code': self.default_code, 'detail': message, 'expected_stock': [message]},
+            code=self.default_code,
+        )
 
 
 class ProductListSerializer(serializers.ModelSerializer):
@@ -139,12 +152,11 @@ class ProductDetailSerializer(AutoSlugModelSerializer):
             current_stock = locked_stock(instance.pk)
             if new_stock is not None and current_stock != expected_stock:
                 raise StockChanged(
-                    {
-                        'expected_stock': [
-                            f'Stock is now {current_stock}, not {expected_stock}: orders or '
-                            'cancellations changed it. Reload the product and try again.'
-                        ]
-                    }
+                    gettext(
+                        'Stock is now %(current)s, not %(expected)s: orders or '
+                        'cancellations changed it. Reload the product and try again.'
+                    )
+                    % {'current': current_stock, 'expected': expected_stock}
                 )
             if adjustment is not None:
                 try:

@@ -3,6 +3,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.users.models import (
+    AuthSession,
     OAuthExchangeCode,
     OAuthLinkExchangeCode,
     OAuthLoginAttempt,
@@ -10,7 +11,7 @@ from apps.users.models import (
 
 
 class Command(BaseCommand):
-    help = 'Delete expired OAuth attempts and one-time exchange codes.'
+    help = 'Delete expired OAuth attempts, one-time exchange codes and finished sign-in sessions.'
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -26,6 +27,9 @@ class Command(BaseCommand):
             ('login attempts', OAuthLoginAttempt.objects.filter(expires_at__lte=now)),
             ('login exchange codes', OAuthExchangeCode.objects.filter(expires_at__lte=now)),
             ('link exchange codes', OAuthLinkExchangeCode.objects.filter(expires_at__lte=now)),
+            # No token of these sessions can be accepted any more; tokens of a
+            # deleted session are refused, so deleting can never revive one.
+            ('sign-in sessions', AuthSession.objects.filter(expires_at__lte=now)),
         )
         counts = {label: queryset.count() for label, queryset in querysets}
         if not options['dry_run']:

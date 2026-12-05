@@ -471,7 +471,7 @@ class TestOrderCreation:
     ):
         api_client.force_authenticate(user=user)
         with patch(
-            'apps.orders.delivery_schedule.timezone.now',
+            'apps.orders.business_day.timezone.now',
             return_value=datetime(2026, 11, 16, 9, tzinfo=ZoneInfo('Asia/Tashkent')),
         ):
             response = api_client.post(
