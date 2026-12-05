@@ -30,11 +30,19 @@ Before the first production deploy:
 - Create a production superuser.
 - Set CORS and CSRF origins to the exact deployed domains.
 - Configure external media storage before relying on uploaded or seeded images.
-- Configure the production `REDIS_URL` with the shared Redis service and set
-  `API_THROTTLE_PROXY_COUNT` to the number of trusted forwarding hops that the
-  ingress actually uses. Verify requests through that ingress in staging.
+- Configure the production `REDIS_URL` with the shared Redis service.
+- Set `API_THROTTLE_PROXY_COUNT` to the number of proxies that append to
+  `X-Forwarded-For` in front of Daphne, measured in staging as described in
+  [Trusted proxy count](#trusted-proxy-count). Never start Daphne with
+  `--proxy-headers`.
 - Point the web service health check at `/health/ready/`. It returns `503` if
-  Django cannot reach the database or its configured cache.
+  Django cannot reach the database or its configured cache. `/health/` paths
+  are exempt from the HTTPS redirect, so a plain-HTTP platform probe reaches
+  the view instead of a `301`; the probe's `Host` must still be in
+  `ALLOWED_HOSTS` (Render's is added automatically).
+- Schedule `python manage.py release_expired_reservations` every 5 minutes
+  (see [Scheduled jobs](#scheduled-jobs)). Without it, stock reserved by
+  abandoned online checkouts is never returned.
 - Configure exactly one real provider (`payme` or `click`) and verify its test
   credentials/callbacks before accepting production traffic. Production
   settings reject the development test provider.
@@ -99,7 +107,11 @@ Recommended settings:
 | Python version | from `.python-version` |
 | Build command | `pip install -r requirements.txt && python manage.py collectstatic --noinput` |
 | Start command | `daphne -b 0.0.0.0 -p $PORT config.asgi:application` |
+| Health check path | `/health/ready/` |
 | Auto deploy | After CI checks pass, if available |
+
+Do not add `--proxy-headers` to the start command; see
+[Trusted proxy count](#trusted-proxy-count).
 
 Set this required production variable:
 
@@ -127,11 +139,71 @@ OAUTH_FRONTEND_CALLBACK_URL=https://<your-vercel-project>.vercel.app/auth/callba
 OAUTH_ATTEMPT_TTL_SECONDS=600
 OAUTH_EXCHANGE_TTL_SECONDS=60
 OAUTH_HTTP_TIMEOUT_SECONDS=10
+API_THROTTLE_PROXY_COUNT=1
 ```
 
 Provision Redis before starting the production API. The API uses it for
-shared throttling and its readiness check, including deployments with no
-Celery workers.
+shared throttling and its readiness check. A Celery worker is optional, but
+reservation expiry is not: schedule it as described in
+[Scheduled jobs](#scheduled-jobs).
+
+### Trusted proxy count
+
+On Render, Railway, or Fly, Daphne's TCP peer (`REMOTE_ADDR`) is the
+platform's proxy, not the visitor. Each proxy in front of Daphne appends the
+address it received the request from to `X-Forwarded-For`.
+`API_THROTTLE_PROXY_COUNT` is the number of those appending proxies. DRF
+throttles (sign-in, registration, token refresh, OAuth, checkout) and the
+Payme IP allowlist both use the entry that many positions from the right of
+that header, so entries a caller writes in front of the proxies' entries are
+ignored. With `0` (the default) they use `REMOTE_ADDR`.
+
+| Ingress in front of Daphne | Count |
+| --- | --- |
+| None: clients connect to Daphne directly (local development) | `0` |
+| Render web service on `*.onrender.com` or a Render-managed custom domain | `1`, confirm by measuring |
+| Each extra proxy that appends to the header (a proxying CDN such as Cloudflare with proxied DNS, your own load balancer) | add `1` |
+
+A count that is too small keys every visitor on a proxy address. One client
+can then use up the shared sign-in limit (5 per minute) or registration limit
+(3 per hour) for everyone, and every Payme callback is rejected. A count that
+is too large makes the app read an entry the caller supplied, so anyone can
+bypass the throttles or pose as a Paycom address. Measure it instead of
+guessing:
+
+1. On the staging service, set `PROXY_DIAGNOSTICS_LOGGING=true` and redeploy.
+2. From a machine whose public IP you know, send a request carrying a
+   made-up entry:
+
+   ```bash
+   curl -H 'X-Forwarded-For: 203.0.113.250' https://<staging-api-host>/health/ready/
+   ```
+
+3. Find the `Proxy diagnostics:` line in the service log. Count the entries
+   from your real public IP to the right end of `X-Forwarded-For`, inclusive.
+   `203.0.113.250, <your-ip>` means `1`; `203.0.113.250, <your-ip>, 10.0.0.7`
+   means `2`. If the forged entry is gone, the outermost proxy overwrites the
+   header, which is fine; count the same way. If your IP does not appear at
+   all, no proxy records the client; review the ingress before choosing a
+   count.
+4. Set `API_THROTTLE_PROXY_COUNT` to that number, set
+   `PROXY_DIAGNOSTICS_LOGGING=false`, and redeploy. Measure again after any
+   change to DNS proxying, CDN, or load balancers.
+
+Never start Daphne with `--proxy-headers`, and do not add middleware that
+copies `X-Forwarded-For` into `REMOTE_ADDR`. Daphne's option takes the
+left-most entry, which the caller controls, and applies it to the whole
+application: the Payme allowlist and every throttle would become spoofable.
+
+Production settings refuse to start when `PAYMENT_PROVIDER=payme`,
+`PAYME_ALLOWED_IPS` is not empty, `API_THROTTLE_PROXY_COUNT` is `0`, and a
+platform marker is set (`RENDER`, `RENDER_EXTERNAL_HOSTNAME`,
+`RAILWAY_ENVIRONMENT`, `RAILWAY_ENVIRONMENT_NAME`, or `FLY_APP_NAME`), because
+every Payme callback would be checked against the proxy address. If Paycom
+really connects to Daphne without any proxy, set
+`ALLOW_DIRECT_PAYME_INGRESS=true`; that override requires
+`API_THROTTLE_PROXY_COUNT=0`. Click deployments and hosts without those
+markers are not checked, so set the count yourself there.
 
 ### Optional Render Environment Variables
 
@@ -151,6 +223,15 @@ TELEGRAM_BOT_TOKEN=
 TELEGRAM_ADMIN_CHAT_ID=
 ```
 
+Order emails and Telegram messages are sent only after the order's database
+transaction commits, in the same request thread, so they never hold checkout
+locks and a rolled-back checkout is never announced. Each SMTP connection is
+bounded by `EMAIL_TIMEOUT` (see the limits below) and each Telegram call by a
+5-second timeout. A failed or slow notification is logged and recorded in the
+notification log, but never fails or rolls back the order. Because the logs
+are written after commit, the order-create response may list no
+notification logs.
+
 Payments:
 
 ```env
@@ -162,7 +243,20 @@ PAYME_MERCHANT_ID=<merchant-id>
 PAYME_LOGIN=Paycom
 PAYME_SECRET_KEY=<merchant-api-password>
 PAYME_CHECKOUT_URL=https://checkout.paycom.uz
+PAYME_ALLOWED_IPS=185.234.113.1,...,185.234.113.15
 ```
+
+Payme callbacks must pass Basic authentication and, when `DEBUG` is off and
+`PAYME_ALLOWED_IPS` is set, come from an allowed address. That address is
+resolved with `API_THROTTLE_PROXY_COUNT` (see
+[Trusted proxy count](#trusted-proxy-count)), not from the raw socket peer, so
+set and measure the count before the sandbox acceptance test. A callback whose
+`X-Forwarded-For` has fewer entries than the count is rejected, because a
+trusted proxy did not record the caller. Entries may be single addresses or
+CIDR ranges (written like `198.51.100.0/28`); IPv4-mapped IPv6 peers match
+their IPv4 entry, and invalid entries are logged and ignored. As a temporary
+measure only, an empty `PAYME_ALLOWED_IPS=` turns the IP check off and leaves
+Basic authentication as the sole control.
 
 `PAYMENT_UZS_PER_PRICE_UNIT` is published by the public capabilities endpoint
 for consistent customer UZS estimates. Changing it affects *new* attempts;
@@ -275,6 +369,53 @@ the canonical issuer to legacy identities. Legacy identities created through
 sign in through an existing local method and reconnect Microsoft from Profile,
 or an operator must verify the tenant and update the issuer before deployment.
 
+Session and mail limits (defaults shown):
+
+```env
+EMAIL_TIMEOUT=10
+AUTH_SESSION_MAX_AGE_DAYS=30
+OAUTH_LINK_REAUTH_SECONDS=600
+```
+
+`EMAIL_TIMEOUT` is the number of seconds an SMTP connection or send may block.
+`AUTH_SESSION_MAX_AGE_DAYS` is how long a sign-in can be extended by refresh
+token rotation before the user must sign in again.
+`OAUTH_LINK_REAUTH_SECONDS` is how recent the sign-in of an account without a
+password must be before it can link a social provider. Production rejects zero
+or negative values.
+
+Shop and admin limits (defaults shown):
+
+```env
+CART_MAX_ITEM_QUANTITY=10
+MAX_OPEN_CASH_ORDERS_PER_CUSTOMER=3
+ORDER_DASHBOARD_CACHE_SECONDS=60
+ADMIN_LOGIN_ATTEMPT_LIMIT=10
+ADMIN_LOGIN_ATTEMPT_WINDOW_SECONDS=900
+```
+
+| Variable | Meaning |
+| --- | --- |
+| `CART_MAX_ITEM_QUANTITY` | Most units of one bouquet a cart line may hold. The cart API, guest-cart merge, cart admin and checkout all enforce it, so one order cannot take a bouquet's whole stock off sale. |
+| `MAX_OPEN_CASH_ORDERS_PER_CUSTOMER` | Unpaid cash-on-delivery orders that may hold stock per customer at once (not yet delivered or cancelled). Further cash checkouts are refused with a `payment_method` error; card checkout stays available. |
+| `ORDER_DASHBOARD_CACHE_SECONDS` | Longest time the staff dashboard's order analytics are reused. Creating or saving an order normally refreshes them at once; the delivery queue and product lists are always live. If the cache is unreachable the dashboard computes them on every request. |
+| `ADMIN_LOGIN_ATTEMPT_LIMIT`, `ADMIN_LOGIN_ATTEMPT_WINDOW_SECONDS` | Django admin sign-in attempts (`/admin/login/` and its `/ru/` and `/uz/` variants) allowed per client address and, separately, per submitted account in each fixed window. Once either is spent, the form is refused without checking the password until the window ends. |
+
+The admin sign-in limit is counted in the default cache, so it holds across
+Daphne processes and instances only when they share one Redis (`REDIS_URL`,
+which production requires). The client address comes from the trusted proxy
+count, so set `API_THROTTLE_PROXY_COUNT` correctly or every visitor shares
+one budget. While Redis is unreachable the admin keeps working and each
+process counts attempts in its own memory instead, which logs
+`Admin sign-in limit cache unavailable` and allows up to the limit per process
+until Redis returns. Demo and development settings use a per-process memory
+cache, which is fine for a single process. Anyone who knows a staff email can
+keep that account's admin sign-in blocked by spending its budget; restrict
+`/admin/` by network or add two-factor sign-in if that matters for your shop.
+
+All five must be positive integers; production refuses to start on zero or
+negative values.
+
 Media/storage placeholders:
 
 ```env
@@ -292,7 +433,7 @@ Development stores media on the local filesystem. Production does not serve
 `/media/` from Django; use external media storage before relying on uploaded or
 seeded images.
 
-## 4. Production Migrations
+## 4. Production Migrations and Scheduled Jobs
 
 Run migrations after the first backend deploy and after every deploy that adds
 new migrations.
@@ -303,12 +444,58 @@ In Render Shell:
 python manage.py migrate
 ```
 
-Schedule the following maintenance command daily (for example with a Render
-Cron Job) so abandoned OAuth attempts and expired one-time codes are removed:
+### Scheduled jobs
+
+Checkout reserves stock as soon as an online (Payme or Click) order is
+created. When a customer abandons the hosted payment page, no provider
+callback arrives; only the reservation-expiry job returns that stock. It is
+required whenever online payments are enabled.
+
+| Job | Command | Schedule |
+| --- | --- | --- |
+| Reservation expiry | `python manage.py release_expired_reservations` | Every 5 minutes (`*/5 * * * *`) |
+| OAuth cleanup | `python manage.py purge_expired_oauth` | Daily |
+
+On Render, create a **Cron Job** for each command with root directory
+`backend`, build command `pip install -r requirements.txt`, and the same
+environment as the web service. Production settings validate their
+variables when the command starts, so the job needs the full set:
+`DJANGO_SETTINGS_MODULE`, `SECRET_KEY`, `DATABASE_URL`, `REDIS_URL`,
+`ALLOWED_HOSTS`, the CORS, CSRF, and frontend URLs, and the payment-provider
+variables. Keep the shared values in one Render Environment Group linked to
+the web service and every cron job so they cannot drift. Render cron jobs are
+billed per run and have no free plan. The demo blueprint (`render.yaml`) uses
+this layout: an environment group, the web service, and a 5-minute cron job.
+
+`release_expired_reservations` cancels online (card) orders that are still
+pending or confirmed, whose payment is pending, failed or refunded, and that
+have not changed for `PAYMENT_RESERVATION_TTL_MINUTES` (default 720). It
+returns their stock, records the cancellation in the order history, and
+prints `Released N expired reservation(s).` The refunded case releases
+pending or confirmed orders whose refund was recorded before refunds settled
+themselves. Cash-on-delivery orders are never expired. It re-checks every
+order under its row lock and is idempotent, so overlapping runs, Celery beat
+(`expire_unpaid_orders` runs the same function), checkout, and payment
+callbacks can run at the same time. Orders whose provider transaction is
+still in progress are skipped until the provider settles it; keep the
+operator procedure for callbacks that never arrive.
+
+**Review pending online orders before the first run.** It cancels every
+unpaid online order older than the TTL and releases its stock.
+
+The alternative is a Celery worker plus exactly one Celery beat process, both
+with production settings and the same `REDIS_URL` (for example two Render
+Background Workers):
 
 ```bash
-python manage.py purge_expired_oauth
+celery -A config worker --loglevel=info
+celery -A config beat --loglevel=info
 ```
+
+Beat uses the `django_celery_beat` database scheduler (its tables are created
+by `migrate`) and queues `expire_unpaid_orders` every 15 minutes. It does
+nothing unless a worker consumes from the same Redis. Never run two beat
+processes. Running beat and the cron job together is safe but redundant.
 
 Create a production superuser:
 
@@ -419,6 +606,22 @@ Fix:
 ```env
 ALLOWED_HOSTS=<your-render-service>.onrender.com
 ```
+
+### Every visitor gets HTTP 429 on sign-in or registration
+
+Cause: `API_THROTTLE_PROXY_COUNT` is `0` (or too small) behind a proxy, so all
+visitors share the proxy's rate-limit bucket.
+
+Fix: measure and set the count as described in
+[Trusted proxy count](#trusted-proxy-count).
+
+### `ImproperlyConfigured: PAYME_ALLOWED_IPS is enabled behind a platform proxy`
+
+Cause: Payme with its IP allowlist on a PaaS while `API_THROTTLE_PROXY_COUNT`
+is `0`. Every Payme callback would be rejected.
+
+Fix: set the measured `API_THROTTLE_PROXY_COUNT`. Do not work around it with
+`ALLOW_DIRECT_PAYME_INGRESS=true` unless Paycom connects to Daphne directly.
 
 ### Browser CORS error
 

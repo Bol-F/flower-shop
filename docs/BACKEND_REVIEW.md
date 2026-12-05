@@ -60,11 +60,42 @@ using a workspace temp directory after a Windows permission error. Ruff,
 ESLint, Prettier, the frontend production build, and the migration check also
 passed.
 
+### December 5, 2026 follow-up
+
+Security findings from this round are listed in the
+[security review](SECURITY.md#december-2026-review) as S-06 to S-14.
+
+| Area | Change |
+| --- | --- |
+| Sessions | `POST /api/auth/logout/` and `/logout-all/` revoke refresh tokens. A password change returns a new token pair. Refresh tokens carry `auth_time`, and refresh past `AUTH_SESSION_MAX_AGE_DAYS` returns `session_expired`. |
+| OAuth | Sign-in is bound to the starting tab by `client_challenge` and `client_verifier`. Linking and the new unlink endpoint need the password or a recent sign-in. Superusers can delete a social identity in Django admin, which ends that account's sessions. |
+| Admin sign-in | Attempts are limited per client address and per account in the shared cache. |
+| Payme | The IP allowlist uses the trusted-proxy client address. Each callback is one transaction; unexpected errors roll back and return `-32400`. Replays of inactive or timed-out transactions return `-31008`. |
+| Refunds | A refunded order is cancelled and restocked before fulfillment, or flagged with `refund_stock_review` for a staff decision during fulfillment. Loyalty awards are reversed once. |
+| Loyalty | Points require an order that is both delivered and paid. Balances are read-only in Django admin. |
+| Limits | Cart lines are capped by `CART_MAX_ITEM_QUANTITY`; open unpaid cash orders by `MAX_OPEN_CASH_ORDERS_PER_CUSTOMER`. Repeat order clamps lines and reports `adjusted`. System checks `cart.E001` and `orders.E001` reject values below 1. |
+| Fulfillment | Staff can cancel an unpaid or refunded order in fulfillment with a required reason and stock decision. Status changes and cancellations write `OrderEvent` rows with actor and note. Notifications are sent after commit. |
+| Stock | API stock writes are compare-and-set (`expected_stock`, `409` on mismatch) or relative (`stock_adjustment`). Admin stock is changed only by relative adjustment. `seed_demo` keeps existing rows unless `--reset`. |
+| Reservations | `release_expired_reservations` runs the reservation sweep without a Celery worker and records each expiry in the order history. |
+| Staff reads | The order list accepts status, payment, date, zone, city, and courier filters. Order indexes back the list, the delivery queue, and the dashboard cache key; dashboard analytics are cached. The support API adds an unread count and stable message ordering. |
+| Reviews | Bodies are limited to 2000 characters. The summary returns the 10 newest reviews; older pages come from `/reviews/?page=N`. |
+
+No test counts are recorded for this round in this document.
+
 ## Deployment and limits of the original hardening release
 
 Existing JWTs require a fresh sign-in after password binding is deployed.
 Migration 0011 stops on ambiguous email identities without changing accounts.
 Migration 0012 intentionally does not reopen API access on rollback.
+
+The December 5 follow-up adds migrations `users.0015`, `orders.0013`,
+`reviews.0003` and `0004`, and `contact.0004`. `reviews.0003` truncates review
+bodies longer than 2000 characters before `0004` adds the database limit.
+OAuth sign-ins in progress during the deploy must be started again. Refresh
+tokens issued before `auth_time` keep working without extending their expiry,
+so those sessions end within 7 days. Schedule `release_expired_reservations`
+before relying on online payments; see the
+[deployment guide](DEPLOYMENT.md#scheduled-jobs).
 
 Real payment providers still require merchant sandbox acceptance, settlement
 reconciliation and refund procedures before live collection. The demo remains

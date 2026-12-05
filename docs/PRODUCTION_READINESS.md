@@ -1,14 +1,273 @@
 # Production engineering checklist
 
-Baseline commit `461170e`. Delivery branch `feat/production-architecture`.
+Delivery branch `feat/production-architecture`. The first pass started from
+`461170e`. The December 5 pass started from `0439cc0`.
 
-**Assessment: DEVELOPMENT READY.** The local stack exercises real checkout,
-test payment, inventory, fulfillment rules, and order access. Staging acceptance
-requires the intended TLS and proxy configuration, managed Redis, migration
-verification against representative data, and merchant and OAuth credentials for
-sandbox use. Live settlement and refund procedures require their own sign-off.
+**Assessment: STAGING READY.** Every local gate passes on the final tree:
+- both backend suites;
+- Django's deployment checks with synthetic production-shaped settings;
+- the frontend checks and production build;
+- browser runs against the development server and the compiled build.
+
+The December 5 audit confirmed 69 findings, 16 of them P0, in:
+- payments, stock and refunds;
+- sign-in and sessions;
+- staff support.
+
+All 69 were fixed, and each fix has a regression test. The branch can go to a
+staging environment for acceptance.
+
+It is not yet a production candidate, for two reasons:
+- The proxy chain, managed Redis, provider sandboxes and migration rollout can
+  only be checked in staging.
+- Some risks are still open (see [Deferred work](#deferred-work)), including
+  unverified registration email and JWTs kept in `localStorage`.
+
+Live settlement and refunds need their own sign-off.
 
 ## Milestones
+
+- [x] Inventory the available skills and agent guidelines, and record the baseline on SQLite, PostgreSQL and the frontend.
+- [x] Audit ten areas:
+  - payments, checkout, order lifecycle;
+  - sign-in, authorization;
+  - performance;
+  - frontend state, frontend architecture;
+  - UI and accessibility;
+  - SEO and infrastructure.
+
+  Each finding was checked independently: 69 confirmed, 6 rejected.
+- [x] Fix P0:
+  - the Payme allowlist behind a proxy;
+  - stale stock written back by admin and API edits (overselling);
+  - refunds that left orders live and stock reserved;
+  - a reservation-expiry job that never ran in production;
+  - OAuth account-link takeover and OAuth login CSRF;
+  - sign-out without server-side revocation;
+  - the staff inbox replying to the wrong customer;
+  - support messages shown across accounts.
+- [x] Fix P1:
+  - order state transitions;
+  - loyalty points only for delivered and paid orders;
+  - notifications after commit;
+  - cart line and open cash-order caps;
+  - admin query counts, order indexes and dashboard caching;
+  - cart and wishlist sync between tabs and accounts;
+  - splitting the staff workspace out of the shopper bundle.
+- [x] Fix P2:
+  - remove storefront claims the backend cannot support, and the sample-product fallback;
+  - accessible ratings and review input;
+  - review pagination;
+  - footer routes.
+- [x] Fix P3:
+  - the production start-up guard for the proxy count;
+  - the reservation cron job;
+  - documentation.
+- [x] Run browser checks against the development server and the compiled build at seven widths.
+- [x] Profile the API on PostgreSQL before and after, using the same data and code paths.
+- [ ] Validate the production proxy chain, managed Redis, and migration rollout in staging.
+- [ ] Run merchant and identity provider sandbox acceptance with the target service configuration.
+- [ ] Run a production-like load exercise and collect field Web Vitals once there is representative traffic.
+
+## Verification on December 5, 2026
+
+The baseline column was recorded at `0439cc0` before any change. The final
+column was run on the final working tree.
+
+| Check | Baseline at `0439cc0` | Final tree |
+| --- | --- | --- |
+| `pytest` on SQLite | 587 passed, 7 skipped, 3 errors. The errors came from the sandbox's blocked temporary directory, not the code. | 944 passed, 20 skipped |
+| `pytest --ds=config.settings.test_postgres` on PostgreSQL 18.4 | 593 passed, 1 skipped, the same 3 environment errors | 963 passed, 1 skipped |
+| `ruff check .` and `ruff format --check .` | Passed | Passed. 210 files formatted. |
+| `manage.py check` and `makemigrations --check --dry-run` | Passed | Passed. No pending model changes. |
+| `check --deploy --settings=config.settings.production --fail-level WARNING` | Not run | Passed with synthetic production-shaped settings and zero issues |
+| `tsc --noEmit`, ESLint with `--max-warnings=0`, Prettier | Passed | Passed |
+| `npm test` (Vitest) | 132 tests in 15 files | 433 tests in 32 files |
+| `npm run build` | Passed | Passed with Next.js 16.4.5 |
+| `npm run test:e2e` against the development server | Not run | Passed |
+| `npm run test:e2e:production` against the compiled build | Not run | Passed |
+| `npm audit --audit-level=high` | Not run | 0 vulnerabilities |
+| `pip-audit --path` on the backend environment | Not run | No known vulnerabilities in the installed backend environment |
+| Bandit | Not run | 1 high: the MD5 signature the Click protocol requires. 1 medium: the assistant HTTP call, which has a bounded timeout. 7 low. Reviewed in the [security review](SECURITY.md). |
+| mypy | N/A | N/A. The backend has no configured mypy check. |
+| Provider sandbox, real ingress and managed Redis | BLOCKED | BLOCKED pending staging configuration and credentials |
+
+New migrations:
+- `orders.0013`: the order audit trail and list indexes;
+- `users.0015`: the OAuth client challenge;
+- `reviews.0003` and `reviews.0004`: they truncate oversized review bodies,
+  then add the length limit and newest-first index;
+- `contact.0004`: stable message order and the unread index.
+
+They ran against isolated SQLite and PostgreSQL test databases. Any new
+private tables follow the existing RLS and grant policy.
+
+The order indexes use plain `CREATE INDEX`, which blocks writes to `orders`
+while it builds. Before production, run that migration in a quiet window or
+convert it to `CREATE INDEX CONCURRENTLY`. `reviews.0003` shortens any
+existing review body over 2,000 characters, and that cannot be undone.
+
+## Measured changes, December 5
+
+### Method
+
+The same profiling test ran in two trees: a clean worktree at `0439cc0` and the
+final tree. Both used the same PostgreSQL 18.4 server and the same synthetic
+data, at 1 and 24 rows per collection.
+
+- Each endpoint was called once to warm up, then timed over five calls.
+- Requests went through Django in-process, so latency includes response
+  rendering but not the network.
+- Checkout runs were rolled back after each call.
+- The pair ran twice, in opposite order. SQL counts matched exactly, and every
+  median stayed within 1 ms between runs.
+- Medians below are from the first run.
+
+### Results
+
+| Endpoint | SQL before (1 / 24 rows) | SQL after (1 / 24 rows) | Median before, 24 rows | Median after, 24 rows |
+| --- | ---: | ---: | ---: | ---: |
+| Catalog | 2 / 2 | 2 / 2 | 8.66 ms | 7.87 ms |
+| Product detail | 2 / 2 | 2 / 2 | 8.12 ms | 7.73 ms |
+| Cart | 3 / 3 | 3 / 3 | 6.78 ms | 6.59 ms |
+| Order history | 4 / 4 | 4 / 4 | 20.42 ms | 21.33 ms |
+| Staff dashboard, first view | 13 / 13 | 12 / 12 | 31.85 ms | 33.89 ms |
+| Staff dashboard, repeat view | 13 / 13 | 7 / 7 | 31.32 ms | 25.83 ms |
+| Staff inventory API | 2 / 2 | 2 / 2 | 6.81 ms | 6.61 ms |
+| Staff support API | 2 / 2 | 2 / 2 | 3.69 ms | 3.57 ms |
+| Django admin order list | 13 / 36 | 12 / 12 | 66.08 ms | 45.24 ms |
+| Cash checkout | 20 / 20 | 20 / 20 | 22.66 ms | 23.17 ms |
+| All emitted JavaScript chunks, raw | 1,006,054 bytes in 23 files (December 3 figure) | 1,062,806 bytes in 24 files (+56,752 bytes, +5.6%) | | |
+| Lighthouse, field LCP, INP, CLS | N/A | N/A | | |
+
+### What changed
+
+- **Django admin order list:** it no longer issues a query per row; 24 orders
+  went from 36 queries to 12.
+- **Staff dashboard:**
+  - A repeat view reuses cached analytics until an order changes, which takes
+    7 queries instead of 13.
+  - The first view is about 2 ms slower in this sample because it also writes
+    the cache.
+- **Other endpoints:** query counts did not change. Their latency differences
+  are within about 1 ms, which is local noise.
+- **Order indexes:** they do not change these counts. Their use is covered by
+  PostgreSQL `EXPLAIN` tests in `apps/orders/test_orders_core_dashboard.py`.
+
+### JavaScript total
+
+The JavaScript total counts every route, including the staff workspace and
+checkout code, which are now loaded only when they are opened. It measures the
+whole build output, not one page's transfer size. The baseline figure is the
+one recorded at the end of the December 3 pass. `0439cc0` was not rebuilt
+separately.
+
+## Browser evidence, December 5
+
+Chrome via Playwright drove the real Next.js and Django servers with a
+disposable SQLite fixture and the test payment provider. All other origins were
+blocked. The same smoke test passed against:
+- the development server;
+- the compiled production build.
+
+The smoke test covers:
+- keyboard focus and Escape in the cart dialog;
+- live catalog search and category filter;
+- password sign-in, cart quantity and delivery details;
+- invalid promo feedback;
+- a test card payment and order history;
+- a 100% promotion with no payment and no external redirect;
+- order isolation between customers;
+- the staff dashboard;
+- the staff support inbox and the customer access boundary.
+
+Document width matched the viewport at 320, 375, 390, 768, 1024, 1440 and
+1920 px. Axe (WCAG 2.0, 2.1 and 2.2 A and AA tags) reported zero violations on
+the homepage and in checkout. This is partial WCAG coverage. The
+[screenshots](SCREENSHOTS.md) are this run's captures from the compiled build.
+
+## Deferred work
+
+None of these blocks a staging deployment. Each needs a decision before real
+customers.
+
+### Security
+- **Unverified registration email.** Registration does not confirm the email
+  address, so an address can be claimed by someone else (email squatting).
+- **Refresh-token reuse.** Reuse is refused but does not revoke the rest of
+  the session.
+- **Access tokens.** They stay valid until expiry, up to 60 minutes after sign-out.
+- **Token storage.** JWTs live in `localStorage`; an HttpOnly cookie session is
+  recommended.
+- **API login limit.** The API login has no per-account attempt limit; Django
+  admin does.
+- **Provider unlink.** It does not expire pending account-link codes.
+- **Registration city.** Registration does not validate the city; a profile
+  update does.
+
+### Payments and orders
+- Customers are not notified of refunds.
+- Click has no refund callback.
+- A Payme transaction times out only when Payme calls again, which is how the
+  protocol works. The reservation sweep releases stock on its own schedule:
+  every 5 minutes as a cron job, or every 15 minutes through Celery beat.
+- The 409 stock conflict response has no machine-readable `code`.
+- Notifications are sent in the request after commit. Moving them to a Celery
+  task would take them off the request path.
+- Some "today" figures outside the dashboard still use the UTC date instead of
+  the Tashkent business day.
+
+### Frontend and content
+- The staff order screen filters at most 100 loaded orders in the browser. The
+  API already supports server-side filters.
+- Language and currency can flash before hydration, and the static `html lang`
+  attribute stays English.
+- New backend validation messages are English only; Russian and Uzbek
+  catalogs need entries.
+- Staff accounts that use only OAuth have no "set a password first" flow for
+  linking.
+- Copy polish:
+  - the header says "Login" while the form says "Sign in";
+  - the help button label is set in capitals.
+- Optional: the footer Help link could open the support chat, and the support
+  pollers could share one timer.
+
+### Operations
+- The order index migration needs a quiet window or `CREATE INDEX CONCURRENTLY`
+  on a large table.
+- The checks listed as BLOCKED above need staging credentials and
+  infrastructure.
+
+## Skills and guidelines applied, December 5
+
+The audit agents recorded the files they read. The table lists only guidance
+that was actually opened in this pass.
+
+| Guidance | Read for | How it was applied |
+| --- | --- | --- |
+| `frontend/AGENTS.md` and the installed Next.js 16.4 docs (`loading`, `error`, `connection`, `image`) | Frontend architecture | The installed version's file conventions were checked before changing loading, error and image behavior. |
+| Security Best Practices, Django reference | Payments, sign-in, authorization | <ul><li>Forwarded headers and webhook bodies are untrusted.</li><li>Payment callbacks need authentication, idempotency and row locks.</li><li>The real production entrypoints were reviewed, not test settings.</li></ul> |
+| Security Threat Model | Sign-in | Mapped the OAuth link, login CSRF and session revocation paths. |
+| Stripe Best Practices | Payments | Used only as general payment rules: provider notifications are the source of truth, and the return page only reads status. Stripe stays disabled. |
+| Supabase Postgres Best Practices, with its N+1, missing and composite index, foreign-key index, pagination and `EXPLAIN` references | Checkout, performance | <ul><li>Removed the admin N+1.</li><li>Added order indexes with `EXPLAIN` tests.</li><li>Kept list pagination bounded.</li></ul> |
+| React Best Practices | Frontend state and architecture | <ul><li>Kept the staff code out of the shopper bundle.</li><li>Avoided duplicate fetches.</li><li>Fixed hydration-order and cross-tab state.</li></ul> |
+| Frontend App Builder and Frontend Testing Debugging | UI and accessibility | <ul><li>Audited the rendered pages.</li><li>Replaced unsupported claims.</li><li>Checked focus, labels and widths in the browser.</li></ul> |
+| Vercel Deployments/CICD and Verification | SEO and infrastructure | Traced the build, health checks and deployment configuration end to end. |
+| Workflow authoring (Claude Code) | Orchestration | Ran the audit, implementation and review as one workflow, with an independent check of every finding and every fix. |
+| Frontend Design (Claude Code) | Design direction | Kept the editorial botanical palette and type, and removed decoration that implied unsupported service claims. |
+| Built-in browser (Claude Code) | Browser QA | Ran local servers and checked rendered states. |
+
+The audit agent for each area read that area's guidance. React Best Practices,
+Security Best Practices and Frontend App Builder were also read directly
+before the audit. Other installed skills were listed but not opened, and are
+not claimed here.
+
+## December 3 pass
+
+The assessment at the end of that pass was DEVELOPMENT READY. The figures
+below are that pass's own measurements, kept for comparison.
+
+### Milestones
 
 - [x] Record the local baseline on SQLite, PostgreSQL, and the locked frontend build.
 - [x] Implement checkout replay, zero-total settlement, loyalty adjustments, and database protections.
@@ -17,12 +276,13 @@ sandbox use. Live settlement and refund procedures require their own sign-off.
 - [x] Profile API queries before and after the dashboard optimization.
 - [x] Reproduce stale cart submissions, check the reviewed cart in the checkout transaction, and measure checkout at one and 24 lines.
 - [x] Refine the storefront and run browser checks at the requested widths.
+- [x] Reproduce the first-click failure during account cart hydration and cover the product card with a delayed-response test.
 - [x] Add public metadata, readiness checks, and local and CI verification commands.
 - [ ] Validate the production proxy chain, managed Redis, and migration rollout in staging.
 - [ ] Run merchant and identity provider sandbox acceptance with the target service configuration.
 - [ ] Run a production-like load exercise and collect field Web Vitals once there is representative traffic.
 
-## Baseline
+### Baseline
 
 | Check | Result |
 | --- | --- |
@@ -35,7 +295,7 @@ sandbox use. Live settlement and refund procedures require their own sign-off.
 | Baseline browser | Chrome opened the homepage. The document grew to 354px at a 320px viewport. Other tested widths did not overflow. The first run used bundled products because the test origin was missing from local CORS settings. |
 | Dependency audit | The npm production graph reported one critical and two high package findings before updates. Package findings are distinct from verified application reachability. |
 
-### PostgreSQL profile
+#### PostgreSQL profile
 
 Synthetic local data, authenticated in-process Django API requests, five warm
 trials per endpoint. Latency includes response rendering and excludes network.
@@ -52,7 +312,7 @@ Order history used the default 12-order page. The dashboard used a 10-order queu
 | Staff support API | 2 | 2 | 3.46 ms |
 | Cash checkout | 18 | 18 | 20.68 ms |
 
-### Measured changes
+#### Measured changes
 
 Same local PostgreSQL profile with 24 rows and the same endpoint conditions.
 The database planned the combined dashboard overview as one aggregate over
@@ -72,6 +332,7 @@ one scan of the synthetic orders table. No index was added from this sample.
 | Staff inventory API median | 6.25 ms | 6.67 ms | +0.42 ms |
 | Staff support API median | 3.46 ms | 3.36 ms | −0.10 ms |
 | Cash checkout API median, 24 lines | 20.68 ms | 60.43 ms | +39.75 ms in the paired local run |
+| All emitted JavaScript chunks, raw | 987,793 bytes in 20 files | 1,006,054 bytes in 23 files | +18,261 bytes (+1.85%) |
 | Lighthouse mobile, development server | N/A | 77/100, LCP 2.25 s, CLS 0.006, TBT 1,004 ms | Single diagnostic run |
 | Field LCP, INP, CLS | N/A | N/A | No field telemetry |
 
@@ -80,11 +341,14 @@ production latency. Checkout was profiled separately using rolled-back cash
 orders, disabled notifications and five warm trials. Its median increased even
 as the SQL count fell. Staging checkout latency remains an open release check.
 The query budgets for checkout and the dashboard have regression coverage.
+The chunk totals include every route and the deferred checkout and map code.
+They measure the entire build artifact. Initial-page transfer depends on the
+chunks actually requested and HTTP compression.
 Lighthouse 13.7.0 flagged slow host CPU calibration. Its development-server
 result includes development JavaScript and does not establish production
 Web Vitals.
 
-## Browser evidence
+### Browser evidence
 
 Chrome via Playwright connected the actual Next.js and Django servers with
 synthetic local data. The Browser plugin was absent. The smoke test exercises
@@ -95,6 +359,11 @@ dashboard. A customer sees the staff access restriction, while the synthetic
 staff user can sign into the support inbox. The suite also checks keyboard
 focus, Escape, and focus restoration. It restricts browser requests to the
 local storefront and API.
+
+In a cold browser session, a product could appear before the signed-in cart
+was ready. Add to cart now waits for that account's selections to load.
+The confirmation uses the quantity actually added, including when stock limits
+a request. The cart drawer counts individual bouquets in its summary.
 
 Document width matched the viewport at 320, 375, 390, 768, 1024, 1440, and
 1920px. Axe reported zero violations on the homepage and checkout states
@@ -108,7 +377,7 @@ The local sitemap exposed eight seeded products. A product page returned a
 canonical URL and Product JSON-LD. The account page returned `noindex`.
 The private routes must remain crawlable for crawlers to read that directive.
 
-## Verification on December 3, 2026
+### Verification on December 3, 2026
 
 | Check | Result |
 | --- | --- |
@@ -132,7 +401,7 @@ The four migrations are `marketplace.0003`, `orders.0012`, `users.0013` and
 balance, and private database protections. They were exercised against isolated
 databases. Deployment and remote Git publication remain separate release steps.
 
-## Skills applied
+### Skills applied
 
 | Guidance | Domain | Implementation |
 | --- | --- | --- |

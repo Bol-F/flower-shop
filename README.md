@@ -22,23 +22,35 @@ adjustments.
 
 - Catalog browsing, search, and filters across all API pages for the selected
   city. Product details and cart synchronization stay backed by the Django API.
+  When the API cannot be reached, the catalog and product pages show an error
+  with a retry button; they never show bundled sample products.
 - Delivery zones, map coordinates, recipient details, gift notes, promos,
   courier assignment, order history, and fulfillment timelines. Checkout uses
   the city's default delivery fee when no zone is selected and applies the
   city's free delivery threshold in either case.
+- Cart lines capped at `CART_MAX_ITEM_QUANTITY` units and open unpaid cash
+  orders capped at `MAX_OPEN_CASH_ORDERS_PER_CUSTOMER` per customer, because
+  checkout reserves stock for every order.
 - Email/password JWT login and backend-owned OAuth authorization-code flows for
   Google, GitHub, and Microsoft. OAuth uses browser-session-bound state, PKCE
   S256, OIDC nonce, signed-token verification, short-lived one-time exchange
-  codes, and stable provider issuer/subject identifiers.
-- Authenticated provider linking in Profile. Existing accounts are never linked
-  by email alone, including verified provider emails. Sign in to the original
-  account and connect the provider explicitly.
+  codes bound to the starting browser tab, and stable provider issuer/subject
+  identifiers.
+- Sign-out that revokes the refresh token, sign-out on every device, and
+  sessions that end `AUTH_SESSION_MAX_AGE_DAYS` after sign-in however often
+  they refresh. A password change returns a new token pair and ends every
+  other session.
+- Authenticated provider linking and unlinking in Profile, confirmed by the
+  current password or, for accounts without one, a recent sign-in. Existing
+  accounts are never linked by email alone, including verified provider emails.
+  Sign in to the original account and connect the provider explicitly.
 - Idempotent payment initialization and persisted `PaymentAttempt` and
   append-only `PaymentEvent` records.
 - Payme JSON-RPC methods: `CheckPerformTransaction`, `CreateTransaction`,
   `PerformTransaction`, `CancelTransaction`, `CheckTransaction`, and
   `GetStatement`, with Basic authentication and an optional production IP
-  allowlist.
+  allowlist checked against the client address resolved through the trusted
+  proxy count.
 - Click prepare/complete callbacks with constant-time MD5 signature comparison,
   amount/action/service validation, duplicate handling, and cancellation.
 - Provider-hosted checkout redirects. The browser return page only polls the
@@ -47,10 +59,19 @@ adjustments.
 - One-time inventory release for cancelled unpaid provider orders, payment
   notifications after committed provider transitions, and staff-readable audit
   history. Manual payment mutations are restricted to authenticated staff and
-  cash orders.
+  cash orders and require a reason.
+- A refund policy: refunds before fulfillment cancel the order and return its
+  stock; refunds during fulfillment are flagged for a staff decision. Staff can
+  cancel a refunded or unpaid order in fulfillment with a reason and a stock
+  decision. Every status change and cancellation is recorded in the order
+  history with its source and, when a person acted, that user.
+- Stock that staff change only by relative adjustment or compare-and-set, so
+  edits never overwrite concurrent checkout reservations.
 - Customer support, reviews, loyalty points, and Django admin operations.
   Staff need `orders.view_notificationlog` to read internal notification logs.
   The staff dashboard ranks customers by revenue from paid, non-cancelled orders.
+  Loyalty points are earned by orders that are both delivered and paid. Django
+  admin sign-in attempts are limited per client address and per account.
 - Optional read-only Gemini flower advice with explicit opt-in Tavily web
   search, server-side keys, authenticated requests, and per-user rate limits.
   Disabled by default; see the deployment guide before enabling it.
@@ -74,18 +95,32 @@ Important modules:
   expiring OAuth state/exchange records. Account-link codes remain pending until
   the initiating JWT user confirms them. Provider access/refresh tokens are not
   persisted.
+- `backend/apps/users/tokens.py` issues refresh tokens with the `auth_time`
+  claim used for the session age limit and the step-up before linking.
+- `backend/apps/common/client_ip.py` resolves the client address through the
+  trusted proxy count; `backend/apps/common/admin_login.py` limits Django
+  admin sign-in attempts.
 - `backend/apps/orders/payments.py` owns provider selection, idempotent payment
-  creation, legal state transitions, audit events, and inventory release.
+  creation, legal state transitions, audit events, inventory release, and the
+  refund policy.
 - `backend/apps/orders/services.py` creates orders in one database transaction.
-  It locks the cart and product rows, verifies stock, and calculates the final
-  price from the current catalog, delivery rules, and promotion.
+  It locks the cart and product rows, verifies stock and limits, and calculates
+  the final price from the current catalog, delivery rules, and promotion.
+- `backend/apps/orders/fulfillment.py` holds the status and cancellation rules
+  shared by the staff API and Django admin, and records the order history.
+- `backend/apps/orders/tasks.py` releases expired online reservations, for the
+  `release_expired_reservations` command and the Celery beat task.
+- `backend/apps/products/stock.py` applies staff stock changes under a row lock.
 - `backend/apps/orders/payment_webhooks.py` implements the Payme Merchant API
   and Click Shop API callback protocols.
 - `backend/apps/orders/payment_providers/` creates hosted provider checkout
   URLs. Stripe remains an explicit, disabled placeholder.
 - `frontend/lib/api.ts` is the typed API client. The header opens
-  `frontend/components/checkout/CartDrawer.tsx`, which owns checkout.
-  The OAuth callback and payment return routes handle their respective redirects.
+  `frontend/components/checkout/CartDrawer.tsx`, which composes the checkout
+  modules in the same folder. `frontend/components/ProfileSettings.tsx` shows
+  the account pages in `components/account/` or, for staff, loads
+  `components/staff/` on demand. The OAuth callback and payment return routes
+  handle their respective redirects.
 
 ## Prerequisites
 
@@ -115,6 +150,9 @@ and Django admin at `http://localhost:8000/admin/`.
 
 `seed_demo` installs the sample catalog, images, delivery zones, and promotions.
 It does not create login accounts, orders, reviews, or support conversations.
+Rows that already exist keep their stock, price, availability, and staff edits.
+`python manage.py seed_demo --reset` overwrites them with the seed values and
+ignores stock reserved by open orders, so never use it on a shop taking orders.
 Register your own customer account through the storefront. For local admin
 access, run `python manage.py createsuperuser` against the intended development
 database and choose private credentials. Use Django admin to provision ordinary
@@ -139,10 +177,16 @@ docker compose up --build celery
 The Compose worker uses `backend/.env` and the same Docker PostgreSQL database;
 check the configured database before starting it. Use Docker or WSL/Linux for
 Celery rather than native Windows, which Celery does not officially support.
-The optional `celery-beat` service schedules daily support summaries and checks
-abandoned online-payment reservations every 15 minutes. **Starting beat can
-cancel existing unpaid orders and release their reserved stock**; only run it
-against the database where those scheduled changes are intended.
+The `celery-beat` service schedules daily support summaries and checks
+abandoned online-payment reservations every 15 minutes. It is optional for
+local development. Production must release expired reservations: run
+`python manage.py release_expired_reservations` every 5 minutes (the Render
+cron job in `render.yaml` does this) or run one Celery beat process with a
+worker. Without either, stock reserved by abandoned online checkouts is never
+returned. See [Scheduled jobs](docs/DEPLOYMENT.md#scheduled-jobs).
+**Starting beat or running the command can cancel existing unpaid orders and
+release their reserved stock**; only run them against the database where those
+changes are intended.
 
 Support messages are saved even when optional notification delivery is down.
 The authenticated support inbox remains the source of truth. The backend's
@@ -272,7 +316,12 @@ https://api.example.com/api/orders/payments/payme/webhook/
 Configure Basic authentication to match `PAYME_LOGIN` and
 `PAYME_SECRET_KEY`. The hosted checkout account field is `payment_id`. Keep the
 official Paycom address range in `PAYME_ALLOWED_IPS`; production checks both IP
-and credentials. Sandbox and production credentials must be kept separate.
+and credentials. Entries may be addresses or CIDR networks. The caller's
+address is read through `API_THROTTLE_PROXY_COUNT`, so set that count for your
+proxy chain; production refuses to start with an allowlist and a count of `0`
+behind Render, Railway, or Fly unless `ALLOW_DIRECT_PAYME_INGRESS=true` (see
+[Trusted proxy count](docs/DEPLOYMENT.md#trusted-proxy-count)). Sandbox and
+production credentials must be kept separate.
 
 ### Click
 
@@ -322,6 +371,10 @@ is accidentally supplied.
 6. Duplicate callbacks return deterministic provider responses and do not
    create duplicate payment events. Cancelling an unpaid order releases stock
    once.
+7. An online order left unpaid for `PAYMENT_RESERVATION_TTL_MINUTES` (default
+   720) is cancelled by the scheduled reservation job and its stock returned.
+8. A refund settles the order under the policy in
+   [business rules](docs/BUSINESS_RULES.md#refunds).
 
 ## Environment variables
 
@@ -333,9 +386,17 @@ are:
   `FRONTEND_URL`.
 - OAuth: provider client ID/secret/redirect URI plus
   `OAUTH_FRONTEND_CALLBACK_URL`.
+- Sessions: `AUTH_SESSION_MAX_AGE_DAYS` (default 30) and
+  `OAUTH_LINK_REAUTH_SECONDS` (default 600).
+- Client addresses: `API_THROTTLE_PROXY_COUNT`, `PROXY_DIAGNOSTICS_LOGGING`,
+  and `ALLOW_DIRECT_PAYME_INGRESS`.
 - Payments: shared `PAYMENT_*` settings plus the chosen Payme or Click group.
-- Notifications: SMTP and Telegram settings; missing optional channels do not
-  block checkout.
+- Shop and admin limits: `CART_MAX_ITEM_QUANTITY` (default 10),
+  `MAX_OPEN_CASH_ORDERS_PER_CUSTOMER` (default 3),
+  `ORDER_DASHBOARD_CACHE_SECONDS` (default 60), `ADMIN_LOGIN_ATTEMPT_LIMIT`
+  (default 10), and `ADMIN_LOGIN_ATTEMPT_WINDOW_SECONDS` (default 900).
+- Notifications: SMTP and Telegram settings, including `EMAIL_TIMEOUT`
+  (default 10 seconds); missing optional channels do not block checkout.
 
 ## Development environment and formatting
 
@@ -396,6 +457,15 @@ screens require credentials supplied by the project owner.
   exchange codes are random, hashed at rest, expiring, and consumed under a
   database lock. PKCE verifier and nonce are cleared after the callback attempt;
   `python manage.py purge_expired_oauth` removes abandoned expired records.
+- The sign-in exchange also requires a verifier held by the browser tab that
+  started sign-in, so a code cannot sign another browser in. A wrong verifier
+  consumes the code.
+- Linking or unlinking a provider needs the current password or, for accounts
+  without one, a recent sign-in. Unlinking ends every other session.
+- Sign-out revokes the refresh token on the server. Sign-out everywhere revokes
+  every refresh token of the account.
+- Django admin sign-in attempts are limited per client address and per
+  account (`ADMIN_LOGIN_ATTEMPT_LIMIT` per `ADMIN_LOGIN_ATTEMPT_WINDOW_SECONDS`).
 - OIDC signatures use a strict RS256 allowlist and provider JWKS. Audience,
   expiry, nonce, issuer, and subject are required.
 - Provider tokens are used only for the immediate backend profile request and
@@ -435,9 +505,14 @@ payment, frontend, and API URL.
 - The frontend still stores JWTs in `localStorage`. This is susceptible to
   token theft if an XSS flaw reaches the origin. Migrating to a same-origin,
   HttpOnly-cookie session/BFF is recommended before handling real customers.
+- Sign-out and provider unlink revoke refresh tokens only; an access token
+  already issued stays valid until it expires, at most 60 minutes later.
+  Reuse of a rotated refresh token is refused but does not end the session.
+- Registration does not verify email ownership. See the
+  [security review](docs/SECURITY.md#residual-risks) for remaining risks.
 - One payment provider is enabled per backend deployment.
 - Programmatic provider refunds are not initiated by this app; Payme reversal
-  callbacks are recorded, while Click refunds remain an operational provider
-  workflow.
+  callbacks are recorded and settle the order, while Click refunds remain an
+  operational provider workflow.
 - Stripe has no checkout/webhook implementation and is rejected in production.
 - Uploaded production media still needs an external storage integration.

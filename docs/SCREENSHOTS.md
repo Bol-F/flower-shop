@@ -1,5 +1,22 @@
 # Product screenshots
 
+## December storefront review
+
+| View | Baseline at `461170e` | Updated storefront |
+| --- | --- | --- |
+| Desktop homepage | [Before](screenshots/review-before-desktop.png) | [After](screenshots/review-desktop.png) |
+| Mobile homepage | [Before](screenshots/review-before-mobile.png) | [After](screenshots/review-mobile.png) |
+| Mobile checkout | — | [Two bouquets, delivery details, and delivery zone](screenshots/review-checkout.png) |
+
+The baseline used the bundled demo catalog. The updated views were captured
+by `npm run test:e2e:production` (desktop at 1440 × 980, mobile at 390 × 900)
+against the compiled build, the synthetic Django catalog, and a disposable
+customer account. The address and phone in the checkout view are synthetic
+fixture values. The [verification report](PRODUCTION_READINESS.md) gives the
+viewport and accessibility results for the same flow.
+
+## Earlier demo gallery
+
 These are actual browser captures of the seeded local demo, not mockups. The
 catalog uses demo products and the paid order uses the **test** provider; no
 real card or customer data appears in these images. Captures were taken at

@@ -20,9 +20,17 @@ explicit production value, the client uses its own origin; it does not guess an
 unencrypted port-8000 API. Every `NEXT_PUBLIC_*` value is visible to browsers,
 so never place a secret in one.
 
-When Django is unavailable, the catalog shows bundled **demo** products with
-an offline warning. Account, cart sync, checkout, and real payment flows still
-require the API.
+When Django is unavailable, the catalog and product pages say so and offer
+**Try again**. They never show bundled sample products as stock; `lib/data.ts`
+only supplies artwork palettes and category tints for API products. A product
+page renders on the server with one credential-free lookup that waits at most
+3 seconds. A product the API reports missing becomes a 404 page; an outage or
+timeout hands the page to the browser, which shows its own loading or retry
+state. Account, cart sync, checkout, and payment flows require the API.
+
+Storefront copy only states what the API provides. There is no aggregate
+rating banner, delivery-time estimate, or photo-before-delivery or freshness
+promise.
 
 The live storefront loads every product page for the selected city so search,
 filters, sorting, and the product count cover the full catalog. **Show more**
@@ -37,6 +45,11 @@ go back and reopen checkout to retry.
 The header lazy loads the cart drawer, which uses a native dialog for keyboard
 focus. An unchanged checkout retries with the same ID while the drawer is open.
 A zero-total order shows **No payment required** and skips hosted payment.
+Django enforces the per-line quantity cap (`CART_MAX_ITEM_QUANTITY`) and the
+open unpaid cash order cap (`MAX_OPEN_CASH_ORDERS_PER_CUSTOMER`). When the
+server refuses a cart change, the storefront shows its message and reloads the
+cart. A refused checkout shows the server's message and marks the field it
+names, for example the payment method for the cash order cap.
 See the [storefront design notes](../docs/DESIGN_SYSTEM.md) for the palette,
 typography, and responsive layout.
 
@@ -88,9 +101,30 @@ listener afterward. Both browser modes restrict requests to the fixture API
 and storefront. Use a fresh fixture database for each independent run so the
 expected stock is available.
 
-The main integration points are `lib/api.ts` (HTTP and authentication),
-`lib/catalog.ts` (product mapping), `lib/store.tsx` (preferences and queued
-cart writes), and `components/checkout/CartDrawer.tsx` (checkout).
+The main integration points are:
+
+- `lib/api.ts`: HTTP, authentication, and `apiErrorMessage`, which turns API
+  error bodies into display text. Requests send the interface language as
+  `Accept-Language`. `logout()` clears local tokens at once, then revokes the
+  refresh token on the server best effort, giving up after about 5 seconds.
+  `logoutEverywhere()` revokes every session and keeps the local session if
+  that request fails. OAuth sign-in keeps its verifier in the starting tab's
+  `sessionStorage` and sends it with the exchange.
+- `lib/catalog.ts`: product mapping from API responses.
+- `lib/store.tsx`: preferences, queued cart writes, and sign-out.
+- `components/checkout/`: `CartDrawer.tsx` composes `CartLines`,
+  `DeliveryDetails`, `RecipientDetails`, `PaymentMethodPicker`,
+  `PromoCodeField`, `OrderSummary`, `EmptyCart`, and `OrderConfirmation`.
+  `useCheckoutOptions.ts` loads delivery pricing and payment options,
+  `useDeliverySchedule.ts` keeps the date and slot valid, `usePromoCode.ts`
+  validates promotions, `useCheckoutSubmission.ts` creates the order and
+  payment, and `checkoutErrors.ts` maps API errors to fields.
+- `components/ProfileSettings.tsx`: shows `components/account/AuthCard` to
+  signed-out visitors and `components/account/CustomerProfile` to customers.
+  Staff get `components/staff/StaffWorkspace`, loaded with `next/dynamic` only
+  for staff accounts.
+- `app/product/[id]/product-lookup.ts`: the bounded server-side product lookup.
+
 Payment options and the UZS conversion rate come from
 `/api/orders/payment-methods/`. Django checks the reviewed cart contents
 and total before reserving stock. The payment attempt supplies the charge amount.
