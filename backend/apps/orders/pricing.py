@@ -13,6 +13,15 @@ def uzs_to_price_units(amount: Decimal) -> Decimal:
     return (amount / UZS_PER_PRICE_UNIT).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
 
 
+def price_units_to_uzs(amount: Decimal, rate: Decimal) -> Decimal:
+    """Convert a base-unit amount to UZS exactly as payments charge it.
+
+    Shared by the payment amount and the amounts shown in notifications, so a
+    customer is never told a different total from the one they pay.
+    """
+    return (amount * rate).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+
+
 FIXED_CITY_DELIVERY_FEE = uzs_to_price_units(FIXED_CITY_DELIVERY_FEE_UZS)
 OUTER_CITY_DELIVERY_FEE = uzs_to_price_units(OUTER_CITY_DELIVERY_FEE_UZS)
 FREE_DELIVERY_MIN_AMOUNT = uzs_to_price_units(FREE_DELIVERY_MIN_AMOUNT_UZS)

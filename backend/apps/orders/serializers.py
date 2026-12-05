@@ -349,11 +349,9 @@ class UpdateOrderStatusSerializer(serializers.ModelSerializer):
 
 class UpdatePaymentStatusSerializer(serializers.Serializer):
     payment_status = serializers.ChoiceField(choices=Order.PaymentStatus.choices)
-    reason = serializers.CharField(
-        max_length=500,
-        required=False,
-        default='Manual cash adjustment by authenticated staff.',
-    )
+    # Every manual cash adjustment is audited with the staff member's own
+    # reason: required, and blank or whitespace-only is rejected.
+    reason = serializers.CharField(max_length=500)
     payment_provider = serializers.CharField(required=False, write_only=True)
     payment_reference = serializers.CharField(required=False, write_only=True)
 

@@ -1,3 +1,4 @@
+import base64
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -27,6 +28,29 @@ from .serializers import ChangePasswordSerializer, RegisterSerializer, UserProfi
 
 OLD_PASSWORD = 'StrongOriginalPass123!'
 NEW_PASSWORD = 'FreshDifferentPass456!'
+CLIENT_VERIFIER = base64.urlsafe_b64encode(b'a' * 32).rstrip(b'=').decode('ascii')
+CLIENT_CHALLENGE = (
+    base64.urlsafe_b64encode(hashlib.sha256(CLIENT_VERIFIER.encode('ascii')).digest())
+    .rstrip(b'=')
+    .decode('ascii')
+)
+
+
+def pending_login_code(user, raw_code):
+    return OAuthExchangeCode.objects.create(
+        user=user,
+        token_digest=hashlib.sha256(raw_code.encode()).hexdigest(),
+        client_challenge=CLIENT_CHALLENGE,
+        expires_at=timezone.now() + timedelta(minutes=5),
+    )
+
+
+def redeem_login_code(raw_code):
+    return APIClient().post(
+        reverse('oauth-exchange'),
+        {'code': raw_code, 'client_verifier': CLIENT_VERIFIER},
+        format='json',
+    )
 
 
 @pytest.fixture
@@ -57,7 +81,7 @@ def test_password_change_revokes_previously_issued_jwt(security_user, credential
     )
     assert login.status_code == 200
     client.credentials(HTTP_AUTHORIZATION=f'Bearer {login.data["access"]}')
-    assert password_change(client).status_code == 204
+    assert password_change(client).status_code == 200
     if credential == 'access':
         response = client.get(reverse('profile'))
     else:
@@ -81,11 +105,7 @@ def test_password_change_revokes_previously_issued_jwt(security_user, credential
 def test_password_change_invalidates_pending_oauth_credentials(security_user):
     raw_code = 'pending-oauth-code'
     expiry = timezone.now() + timedelta(minutes=5)
-    exchange = OAuthExchangeCode.objects.create(
-        user=security_user,
-        token_digest=hashlib.sha256(raw_code.encode()).hexdigest(),
-        expires_at=expiry,
-    )
+    exchange = pending_login_code(security_user, raw_code)
     link = OAuthLinkExchangeCode.objects.create(
         linking_user=security_user,
         provider='github',
@@ -105,10 +125,10 @@ def test_password_change_invalidates_pending_oauth_credentials(security_user):
     )
     client = APIClient()
     client.force_authenticate(security_user)
-    assert password_change(client).status_code == 204
-    client.force_authenticate(None)
-    response = client.post(reverse('oauth-exchange'), {'code': raw_code}, format='json')
+    assert password_change(client).status_code == 200
+    response = redeem_login_code(raw_code)
     assert response.status_code == 400
+    assert response.data['code'] == 'invalid_exchange'
     for pending in (exchange, link, attempt):
         pending.refresh_from_db()
         assert pending.expires_at <= timezone.now()
@@ -224,31 +244,24 @@ def test_admin_password_change_revokes_existing_jwt(security_user, credential):
 @pytest.mark.django_db
 def test_admin_password_change_revokes_pending_oauth_login_code(security_user):
     raw_code = 'pending-before-admin-reset'
-    OAuthExchangeCode.objects.create(
-        user=security_user,
-        token_digest=hashlib.sha256(raw_code.encode()).hexdigest(),
-        expires_at=timezone.now() + timedelta(minutes=5),
-    )
+    pending_login_code(security_user, raw_code)
     security_user.set_password(NEW_PASSWORD)
     security_user.save(update_fields=['password'])
-    response = APIClient().post(reverse('oauth-exchange'), {'code': raw_code}, format='json')
+    response = redeem_login_code(raw_code)
     assert response.status_code == 400
+    assert response.data['code'] == 'invalid_exchange'
 
 
 @pytest.mark.django_db
 def test_saving_other_fields_does_not_revoke_password_credentials(security_user):
     raw_code = 'still-valid-after-profile-save'
-    OAuthExchangeCode.objects.create(
-        user=security_user,
-        token_digest=hashlib.sha256(raw_code.encode()).hexdigest(),
-        expires_at=timezone.now() + timedelta(minutes=5),
-    )
+    pending_login_code(security_user, raw_code)
     security_user.set_password('ThisPasswordMustNotBeSaved789!')
     security_user.bio = 'Only update this field.'
     security_user.save(update_fields=['bio'])
     persisted = User.objects.get(pk=security_user.pk)
     assert persisted.check_password(OLD_PASSWORD)
-    response = APIClient().post(reverse('oauth-exchange'), {'code': raw_code}, format='json')
+    response = redeem_login_code(raw_code)
     assert response.status_code == 200
 
 
@@ -329,7 +342,7 @@ def test_password_change_preserves_whitespace_in_password(security_user):
         },
         format='json',
     )
-    assert response.status_code == 204
+    assert response.status_code == 200
     security_user.refresh_from_db()
     assert security_user.check_password(password)
     assert not security_user.check_password(password.strip())
@@ -402,7 +415,7 @@ def test_password_change_during_oauth_link_callback_cancels_link(security_user):
     change_client.force_authenticate(security_user)
 
     def change_password_before_provider_responds(*args):
-        assert password_change(change_client).status_code == 204
+        assert password_change(change_client).status_code == 200
         return ProviderIdentity(
             subject='unlinked-provider-user',
             issuer='https://github.com',
@@ -411,7 +424,11 @@ def test_password_change_during_oauth_link_callback_cancels_link(security_user):
         )
 
     with override_settings(OAUTH_PROVIDERS=config):
-        start = client.post(reverse('oauth-link-start', args=['github']))
+        start = client.post(
+            reverse('oauth-link-start', args=['github']),
+            {'password': OLD_PASSWORD},
+            format='json',
+        )
         assert start.status_code == 200
         state = parse_qs(urlparse(start.data['authorization_url']).query)['state'][0]
         client.force_authenticate(None)

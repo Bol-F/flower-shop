@@ -1,15 +1,28 @@
 import hashlib
+import ipaddress
 import json
+import logging
 from collections.abc import Mapping
+from datetime import datetime, time, timedelta
 from decimal import Decimal
 
 from django.conf import settings
+from django.core.cache import cache
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
-from django.db.models import Count, DecimalField, ExpressionWrapper, F, Prefetch, Q, Sum, Value
+from django.db.models import (
+    Count,
+    DecimalField,
+    ExpressionWrapper,
+    F,
+    Max,
+    Prefetch,
+    Q,
+    Sum,
+    Value,
+)
 from django.db.models.functions import Coalesce, TruncDate
 from django.shortcuts import get_object_or_404
-from django.utils import timezone
 from rest_framework import generics, permissions, serializers, status
 from rest_framework.parsers import FormParser
 from rest_framework.response import Response
@@ -17,6 +30,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from apps.cart.services import get_cart_for_update
+from apps.common.client_ip import get_client_ip, trusted_proxy_count
 from apps.common.permissions import (
     HasStaffModelPermissions,
     IsOwnerOrAdmin,
@@ -27,8 +41,17 @@ from apps.marketplace.services import repeat_order_to_cart
 from apps.products.models import Product
 
 from . import notifications, services
-from .fulfillment import assign_order_courier, change_order_status
-from .models import DeliveryZone, Order, OrderItem, PaymentAttempt
+from .delivery_schedule import DELIVERY_TIME_ZONE, delivery_now
+from .filters import OrderFilter
+from .fulfillment import assign_order_courier, cancel_order, change_order_status
+from .models import (
+    ACTIVE_FULFILLMENT_STATUSES,
+    DeliveryZone,
+    Order,
+    OrderEvent,
+    OrderItem,
+    PaymentAttempt,
+)
 from .payment_providers import get_payment_provider
 from .payment_webhooks import (
     click_response,
@@ -37,7 +60,6 @@ from .payment_webhooks import (
 )
 from .payments import (
     available_payment_methods,
-    cancel_unpaid_order,
     initialize_payment,
     pay_test_order,
     update_payment_status,
@@ -52,6 +74,11 @@ from .serializers import (
     UpdateOrderStatusSerializer,
     UpdatePaymentStatusSerializer,
 )
+
+logger = logging.getLogger(__name__)
+
+DASHBOARD_ANALYTICS_CACHE_SECONDS = 60
+_DASHBOARD_ANALYTICS_CACHE_PREFIX = 'orders:dashboard-analytics:v1'
 
 
 def order_queryset(user=None):
@@ -91,6 +118,8 @@ class DeliveryZoneListView(generics.ListAPIView):
 class OrderListView(generics.ListAPIView):
     serializer_class = OrderSerializer
     permission_classes = [permissions.IsAuthenticated]
+    # Server-side filters let staff reach any order, not only the newest pages.
+    filterset_class = OrderFilter
 
     def get_queryset(self):
         user = self.request.user
@@ -162,7 +191,22 @@ class OrderDetailView(generics.RetrieveAPIView):
     queryset = order_queryset()
 
 
+class CancelOrderRequestSerializer(serializers.Serializer):
+    reason = serializers.CharField(max_length=500, required=False, allow_blank=True, default='')
+    # Only consulted for staff cancelling an order already in fulfillment, where
+    # the choice is mandatory. None (not False) when omitted, also for form posts.
+    restock = serializers.BooleanField(required=False, allow_null=True, default=None)
+
+
 class CancelOrderView(APIView):
+    """Customers cancel before fulfillment; staff may also close a started order.
+
+    Staff with ``orders.change_order`` can cancel an order that is preparing or
+    with the courier when its payment is not ``paid`` (refunded, or a failed
+    delivery), giving ``reason`` and ``restock``. Every cancellation is recorded
+    in the order history with its actor.
+    """
+
     permission_classes = [permissions.IsAuthenticated, IsOwnerOrAdmin]
     staff_permissions = ('orders.change_order',)
     throttle_classes = [ScopedRateThrottle]
@@ -171,12 +215,15 @@ class CancelOrderView(APIView):
     def post(self, request, pk):
         order = get_object_or_404(order_queryset(), pk=pk)
         self.check_object_permissions(request, order)
-        order = cancel_unpaid_order(
+        serializer = CancelOrderRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        as_staff = staff_has_model_permissions(request.user, *self.staff_permissions)
+        order = cancel_order(
             order,
+            source=OrderEvent.Source.ADMIN if as_staff else OrderEvent.Source.CUSTOMER,
             actor=request.user,
-            message='Cancelled by the customer.'
-            if not request.user.is_staff
-            else 'Cancelled by staff.',
+            reason=serializer.validated_data['reason'],
+            restock=serializer.validated_data['restock'],
         )
         return Response(serialize_order(request, order_queryset().get(pk=order.pk)))
 
@@ -194,7 +241,12 @@ class UpdateOrderStatusView(generics.UpdateAPIView):
         serializer.is_valid(raise_exception=True)
         if 'status' not in serializer.validated_data:
             return Response({'status': 'A status is required.'}, status=status.HTTP_400_BAD_REQUEST)
-        change_order_status(order, serializer.validated_data['status'])
+        change_order_status(
+            order,
+            serializer.validated_data['status'],
+            actor=request.user,
+            source=OrderEvent.Source.ADMIN,
+        )
         order = order_queryset().get(pk=order.pk)
         return Response(serialize_order(request, order))
 
@@ -304,10 +356,52 @@ class PaymeWebhookView(APIView):
         authorization = request.META.get('HTTP_AUTHORIZATION', '')
         if not payme_authenticated(authorization):
             return Response(payme_error(request_id, -32504, 'Authentication failed.'))
-        if not settings.DEBUG and settings.PAYME_ALLOWED_IPS:
-            if request.META.get('REMOTE_ADDR') not in settings.PAYME_ALLOWED_IPS:
-                return Response(payme_error(request_id, -32504, 'Authentication failed.'))
+        if not settings.DEBUG and settings.PAYME_ALLOWED_IPS and not payme_source_allowed(request):
+            return Response(payme_error(request_id, -32504, 'Authentication failed.'))
         return Response(provider.handle_webhook(payload))
+
+
+def payme_source_allowed(request) -> bool:
+    """Whether the caller, resolved through the trusted proxies, is a Paycom address.
+
+    The address comes from ``get_client_ip``: the X-Forwarded-For entry that the
+    outermost trusted proxy appended (``API_THROTTLE_PROXY_COUNT`` from the
+    right), or the socket peer when no proxy is configured. A chain shorter than
+    the proxy count means a trusted hop did not append, leaving only
+    caller-supplied entries, so the request is rejected rather than falling back
+    to one of them. Allowlist entries may be addresses or CIDR networks.
+    """
+    proxies = trusted_proxy_count()
+    if proxies:
+        chain = [
+            hop for hop in request.META.get('HTTP_X_FORWARDED_FOR', '').split(',') if hop.strip()
+        ]
+        if len(chain) < proxies:
+            return False
+    address = _parse_ip_address(get_client_ip(request))
+    if address is None:
+        return False
+    return any(address in network for network in _payme_allowed_networks())
+
+
+def _parse_ip_address(value):
+    try:
+        address = ipaddress.ip_address((value or '').strip())
+    except ValueError:
+        return None
+    if address.version == 6 and address.ipv4_mapped:
+        return address.ipv4_mapped
+    return address
+
+
+def _payme_allowed_networks():
+    networks = []
+    for entry in settings.PAYME_ALLOWED_IPS:
+        try:
+            networks.append(ipaddress.ip_network(str(entry).strip(), strict=False))
+        except ValueError:
+            logger.warning('Ignoring invalid PAYME_ALLOWED_IPS entry %r.', entry)
+    return networks
 
 
 class ClickWebhookBaseView(APIView):
@@ -366,29 +460,13 @@ class AdminDashboardView(APIView):
     staff_permissions = ('orders.view_order', 'products.view_product')
 
     def get(self, request):
-        today = timezone.localdate()
-        month_start = today.replace(day=1)
-        active_orders = Order.objects.exclude(status=Order.Status.CANCELLED)
-        paid = Q(payment_status=Order.PaymentStatus.PAID)
-        paid_orders = active_orders.filter(paid)
-        overview = active_orders.aggregate(
-            today_orders=Count('pk', filter=Q(created_at__date=today)),
-            pending_orders=Count('pk', filter=Q(status=Order.Status.PENDING)),
-            confirmed_orders=Count('pk', filter=Q(status=Order.Status.CONFIRMED)),
-            preparing_orders=Count('pk', filter=Q(status=Order.Status.PREPARING)),
-            delivered_orders=Count('pk', filter=Q(status=Order.Status.DELIVERED)),
-            total_revenue_today=Sum('total_price', filter=paid & Q(paid_at__date=today)),
-            total_revenue_month=Sum('total_price', filter=paid & Q(paid_at__date__gte=month_start)),
-        )
-        for key in ('total_revenue_today', 'total_revenue_month'):
-            overview[key] = _money(overview[key])
+        # The shop's business day, the same Asia/Tashkent calendar as delivery
+        # dates and the admin's overdue filter, not the server's UTC date.
+        analytics = dashboard_analytics(delivery_now().date())
+        # Live on every poll: the queue's serialization depends on the viewer's
+        # permissions, and the product lists change without touching orders.
         delivery_queue = order_queryset(request.user).filter(
-            status__in=[
-                Order.Status.PENDING,
-                Order.Status.CONFIRMED,
-                Order.Status.PREPARING,
-                Order.Status.COURIER_PICKED_UP,
-            ]
+            status__in=ACTIVE_FULFILLMENT_STATUSES
         )[:10]
         low_stock_products = Product.objects.filter(
             is_available=True,
@@ -402,95 +480,193 @@ class AdminDashboardView(APIView):
         unavailable_products = Product.objects.filter(
             is_available=False,
         ).order_by('name')[:10]
-        best_selling = (
-            OrderItem.objects.filter(order__in=paid_orders)
-            .values('product_name')
-            .annotate(
-                quantity_sold=Sum('quantity'),
-                revenue=Sum(
-                    ExpressionWrapper(
-                        F('product_price') * F('quantity'),
-                        output_field=DecimalField(max_digits=12, decimal_places=2),
-                    )
-                ),
-            )
-            .order_by('-quantity_sold')[:10]
-        )
-        revenue_by_day = (
-            paid_orders.annotate(day=TruncDate('paid_at'))
-            .values('day')
-            .annotate(
-                revenue=Coalesce(
-                    Sum('total_price'),
-                    Value(Decimal('0.00'), output_field=DecimalField()),
-                ),
-                orders=Count('id'),
-            )
-            .order_by('-day')[:14]
-        )
-        orders_by_status = active_orders.values('status').annotate(count=Count('id'))
-        payment_status_summary = active_orders.values('payment_status').annotate(count=Count('id'))
-        city_order_summary = (
-            active_orders.values('city__name').annotate(count=Count('id')).order_by('-count')[:10]
-        )
-        top_customers = (
-            paid_orders.values('user__email', 'user__username')
-            .annotate(
-                orders=Count('id'),
-                revenue=Coalesce(
-                    Sum('total_price'),
-                    Value(Decimal('0.00'), output_field=DecimalField()),
-                ),
-            )
-            .order_by('-revenue', 'user__email')[:10]
-        )
 
         data = {
-            **overview,
+            **analytics['overview'],
             'low_stock_products': [_product_summary(product) for product in low_stock_products],
             'out_of_stock_products': [
                 _product_summary(product) for product in out_of_stock_products
             ],
             'unavailable_products': [_product_summary(product) for product in unavailable_products],
-            'best_selling_products': [
-                {
-                    'product_name': item['product_name'],
-                    'quantity_sold': item['quantity_sold'] or 0,
-                    'revenue': _money(item['revenue']),
-                }
-                for item in best_selling
-            ],
-            'revenue_by_day': [
-                {
-                    'date': item['day'].isoformat() if item['day'] else None,
-                    'revenue': _money(item['revenue']),
-                    'orders': item['orders'],
-                }
-                for item in revenue_by_day
-            ],
-            'orders_by_status': [
-                {'status': item['status'], 'count': item['count']} for item in orders_by_status
-            ],
-            'payment_status_summary': [
-                {'payment_status': item['payment_status'], 'count': item['count']}
-                for item in payment_status_summary
-            ],
-            'city_order_summary': [
-                {'city': item['city__name'] or 'Unassigned', 'count': item['count']}
-                for item in city_order_summary
-            ],
-            'top_customers': [
-                {
-                    'email': item['user__email'],
-                    'username': item['user__username'],
-                    'orders': item['orders'],
-                    'revenue': _money(item['revenue']),
-                }
-                for item in top_customers
-            ],
+            'best_selling_products': analytics['best_selling_products'],
+            'revenue_by_day': analytics['revenue_by_day'],
+            'orders_by_status': analytics['orders_by_status'],
+            'payment_status_summary': analytics['payment_status_summary'],
+            'city_order_summary': analytics['city_order_summary'],
+            'top_customers': analytics['top_customers'],
             'delivery_queue': serialize_order(request, delivery_queue, many=True),
         }
         return Response(data)
+
+
+def dashboard_analytics(today) -> dict:
+    """Order analytics for the staff dashboard, reused until any order changes.
+
+    The cache key combines the business date with the newest order id and the
+    latest ``updated_at``. Both are index-backed MAX lookups, so a poll that
+    finds nothing new costs one cheap query instead of several full-table
+    aggregates, while a created or saved order normally yields a new key at
+    once. Changes that move neither marker (writes that bypass ``save()``, or a
+    transaction committing after a later one) show up within the cache
+    timeout. The analytics are computed after the key, so a cached value is
+    never older than its key. Only global figures are cached, nothing that
+    depends on the viewer.
+    """
+    marker = Order.objects.aggregate(last_id=Max('id'), last_change=Max('updated_at'))
+    last_change = marker['last_change']
+    key = ':'.join(
+        (
+            _DASHBOARD_ANALYTICS_CACHE_PREFIX,
+            today.isoformat(),
+            str(marker['last_id'] or 0),
+            last_change.isoformat() if last_change else '-',
+        )
+    )
+    analytics = _cache_get(key)
+    if analytics is None:
+        analytics = _compute_dashboard_analytics(today)
+        timeout = getattr(
+            settings, 'ORDER_DASHBOARD_CACHE_SECONDS', DASHBOARD_ANALYTICS_CACHE_SECONDS
+        )
+        _cache_set(key, analytics, timeout)
+    return analytics
+
+
+def _business_day_start(day):
+    return datetime.combine(day, time.min, tzinfo=DELIVERY_TIME_ZONE)
+
+
+def _compute_dashboard_analytics(today) -> dict:
+    # Explicit Asia/Tashkent boundaries: ``__date`` lookups would use the
+    # server's TIME_ZONE (UTC) and put 00:00-05:00 local orders on the wrong day.
+    today_start = _business_day_start(today)
+    tomorrow_start = _business_day_start(today + timedelta(days=1))
+    month_start = _business_day_start(today.replace(day=1))
+    created_today = Q(created_at__gte=today_start, created_at__lt=tomorrow_start)
+    paid_today = Q(paid_at__gte=today_start, paid_at__lt=tomorrow_start)
+    active_orders = Order.objects.exclude(status=Order.Status.CANCELLED)
+    paid = Q(payment_status=Order.PaymentStatus.PAID)
+    paid_orders = active_orders.filter(paid)
+    statuses = [value for value in Order.Status.values if value != Order.Status.CANCELLED]
+    payment_statuses = list(Order.PaymentStatus.values)
+    # One scan for the headline figures and both status breakdowns.
+    totals = active_orders.aggregate(
+        today_orders=Count('pk', filter=created_today),
+        total_revenue_today=Sum('total_price', filter=paid & paid_today),
+        total_revenue_month=Sum('total_price', filter=paid & Q(paid_at__gte=month_start)),
+        **{f'count_status_{value}': Count('pk', filter=Q(status=value)) for value in statuses},
+        **{
+            f'count_payment_{value}': Count('pk', filter=Q(payment_status=value))
+            for value in payment_statuses
+        },
+    )
+    best_selling = (
+        OrderItem.objects.filter(order__in=paid_orders)
+        .values('product_name')
+        .annotate(
+            quantity_sold=Sum('quantity'),
+            revenue=Sum(
+                ExpressionWrapper(
+                    F('product_price') * F('quantity'),
+                    output_field=DecimalField(max_digits=12, decimal_places=2),
+                )
+            ),
+        )
+        .order_by('-quantity_sold')[:10]
+    )
+    revenue_by_day = (
+        paid_orders.annotate(day=TruncDate('paid_at', tzinfo=DELIVERY_TIME_ZONE))
+        .values('day')
+        .annotate(
+            revenue=Coalesce(
+                Sum('total_price'),
+                Value(Decimal('0.00'), output_field=DecimalField()),
+            ),
+            orders=Count('id'),
+        )
+        .order_by('-day')[:14]
+    )
+    city_order_summary = (
+        active_orders.values('city__name').annotate(count=Count('id')).order_by('-count')[:10]
+    )
+    top_customers = (
+        paid_orders.values('user__email', 'user__username')
+        .annotate(
+            orders=Count('id'),
+            revenue=Coalesce(
+                Sum('total_price'),
+                Value(Decimal('0.00'), output_field=DecimalField()),
+            ),
+        )
+        .order_by('-revenue', 'user__email')[:10]
+    )
+    status_counts = {value: totals[f'count_status_{value}'] for value in statuses}
+    payment_counts = {value: totals[f'count_payment_{value}'] for value in payment_statuses}
+    return {
+        'overview': {
+            'today_orders': totals['today_orders'],
+            'pending_orders': status_counts[Order.Status.PENDING],
+            'confirmed_orders': status_counts[Order.Status.CONFIRMED],
+            'preparing_orders': status_counts[Order.Status.PREPARING],
+            'delivered_orders': status_counts[Order.Status.DELIVERED],
+            'total_revenue_today': _money(totals['total_revenue_today']),
+            'total_revenue_month': _money(totals['total_revenue_month']),
+        },
+        'best_selling_products': [
+            {
+                'product_name': item['product_name'],
+                'quantity_sold': item['quantity_sold'] or 0,
+                'revenue': _money(item['revenue']),
+            }
+            for item in best_selling
+        ],
+        'revenue_by_day': [
+            {
+                'date': item['day'].isoformat() if item['day'] else None,
+                'revenue': _money(item['revenue']),
+                'orders': item['orders'],
+            }
+            for item in revenue_by_day
+        ],
+        # Like a GROUP BY, list only the values that occur.
+        'orders_by_status': [
+            {'status': value, 'count': count} for value, count in status_counts.items() if count
+        ],
+        'payment_status_summary': [
+            {'payment_status': value, 'count': count}
+            for value, count in payment_counts.items()
+            if count
+        ],
+        'city_order_summary': [
+            {'city': item['city__name'] or 'Unassigned', 'count': item['count']}
+            for item in city_order_summary
+        ],
+        'top_customers': [
+            {
+                'email': item['user__email'],
+                'username': item['user__username'],
+                'orders': item['orders'],
+                'revenue': _money(item['revenue']),
+            }
+            for item in top_customers
+        ],
+    }
+
+
+def _cache_get(key):
+    # The dashboard must keep working when the shared cache is unreachable.
+    try:
+        return cache.get(key)
+    except Exception:
+        logger.warning('Dashboard analytics cache read failed; computing live.', exc_info=True)
+        return None
+
+
+def _cache_set(key, value, timeout) -> None:
+    try:
+        cache.set(key, value, timeout)
+    except Exception:
+        logger.warning('Dashboard analytics cache write failed.', exc_info=True)
 
 
 def _product_summary(product):

@@ -6,6 +6,7 @@ from django.db.models import F, Q
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from apps.cart.limits import max_item_quantity
 from apps.cart.serializers import CartSerializer
 from apps.cart.services import add_item_to_cart, get_cart_for_response, get_cart_for_update
 from apps.orders.models import Order
@@ -110,9 +111,11 @@ def award_loyalty_points_if_eligible(order: Order) -> Order:
     user_field = Order._meta.get_field('user')
     if user_field.is_cached(order):
         user_field.delete_cached_value(order)
+    # Points need both a delivery and a recorded payment. A cash order earns
+    # when staff record the cash as paid, never while it is merely unpaid.
     if (
         persisted.status != Order.Status.DELIVERED
-        or persisted.payment_status not in [Order.PaymentStatus.PAID, Order.PaymentStatus.UNPAID]
+        or persisted.payment_status != Order.PaymentStatus.PAID
         or persisted.loyalty_points_earned
         or persisted.total_price <= 0
     ):
@@ -162,17 +165,27 @@ def repeat_order_to_cart(order: Order, user) -> dict:
     quantities = dict(cart.items.values_list('product_id', 'quantity'))
     items = list(order.items.all())
     product_ids = {item.product_id for item in items if item.product_id}
+    # Same lock as checkout: serializes stock reads without blocking cart inserts.
     products = (
-        Product.objects.select_for_update().filter(pk__in=product_ids).order_by('pk').in_bulk()
+        Product.objects.select_for_update(no_key=True)
+        .filter(pk__in=product_ids)
+        .order_by('pk')
+        .in_bulk()
     )
     available_ids = set(
         Product.objects.storefront().filter(pk__in=product_ids).values_list('pk', flat=True)
     )
+    line_limit = max_item_quantity()
     added = []
+    adjusted = []
     skipped = []
     for item in items:
         product = products.get(item.product_id)
-        remaining = max(product.stock - quantities.get(product.pk, 0), 0) if product else 0
+        # A cart line may hold neither more than the stock nor more than the
+        # per-line cap, so clamp to both instead of letting the cart reject it.
+        remaining = (
+            max(min(product.stock, line_limit) - quantities.get(product.pk, 0), 0) if product else 0
+        )
         if not product or product.pk not in available_ids or not remaining:
             skipped.append(item.product_name)
             continue
@@ -180,9 +193,12 @@ def repeat_order_to_cart(order: Order, user) -> dict:
         add_item_to_cart(user, product.id, quantity)
         quantities[product.pk] = quantities.get(product.pk, 0) + quantity
         added.append({'product': product.name, 'quantity': quantity})
+        if quantity < item.quantity:
+            adjusted.append(product.name)
 
     return {
         'cart': CartSerializer(get_cart_for_response(user)).data,
         'added': added,
+        'adjusted': adjusted,
         'skipped': skipped,
     }

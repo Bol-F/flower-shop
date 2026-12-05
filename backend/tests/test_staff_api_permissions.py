@@ -77,6 +77,9 @@ def write_resource(client, resource, method, product, category):
     payload = {'name': 'New entry' if method == 'post' else obj.name, 'description': 'Updated'}
     if resource == 'product':
         payload.update(price='30.00', stock=7, category_id=category.pk)
+        if method != 'post':
+            # Stock edits are compare-and-set against the value the editor loaded.
+            payload['expected_stock'] = product.stock
     return getattr(client, method)(url, payload, format='json')
 
 
@@ -160,7 +163,9 @@ class TestCatalogModelPermissions:
         product.save(update_fields=['is_available'])
         client.force_authenticate(grant(staff, 'products.view_product', 'products.change_product'))
         response = client.patch(
-            reverse('product-detail', kwargs={'slug': product.slug}), {'stock': 8}, format='json'
+            reverse('product-detail', kwargs={'slug': product.slug}),
+            {'stock': 8, 'expected_stock': 5},
+            format='json',
         )
         assert response.status_code == 200
         product.refresh_from_db()

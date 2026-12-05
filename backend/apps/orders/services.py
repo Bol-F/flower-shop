@@ -4,6 +4,7 @@ from django.conf import settings
 from django.db import transaction
 from rest_framework.exceptions import APIException, ValidationError
 
+from apps.cart.limits import exceeds_item_quantity_limit, item_quantity_limit_message
 from apps.cart.services import get_cart_for_update
 from apps.marketplace.services import (
     mark_promo_used,
@@ -12,8 +13,8 @@ from apps.marketplace.services import (
 )
 from apps.products.models import Product
 
-from . import notifications
 from .models import DeliveryZone, Order, OrderEvent, OrderItem
+from .notification_services import notify_order_created_on_commit
 from .payments import (
     initial_payment_provider,
     initial_payment_reference,
@@ -22,6 +23,19 @@ from .payments import (
     validate_payment_method,
 )
 from .pricing import calculate_delivery_fee
+
+DEFAULT_MAX_OPEN_CASH_ORDERS_PER_CUSTOMER = 3
+
+
+def max_open_cash_orders_per_customer() -> int:
+    """Configured cap on a customer's open unpaid cash orders (system check orders.E001)."""
+    return int(
+        getattr(
+            settings,
+            'MAX_OPEN_CASH_ORDERS_PER_CUSTOMER',
+            DEFAULT_MAX_OPEN_CASH_ORDERS_PER_CUSTOMER,
+        )
+    )
 
 
 class CheckoutQuoteChanged(APIException):
@@ -63,10 +77,13 @@ def create_order_from_cart(
         raise ValidationError('Your cart is empty.')
 
     product_ids = [item.product_id for item in cart_items]
+    # NO KEY UPDATE still serializes stock changes between checkouts, but it
+    # does not conflict with the KEY SHARE lock that other customers' cart-item
+    # inserts take on the product through their foreign key.
     products = (
         Product.objects.storefront()
         .select_related('vendor')
-        .select_for_update(of=('self',))
+        .select_for_update(no_key=True, of=('self',))
         .order_by('pk')
         .in_bulk(product_ids)
     )
@@ -81,6 +98,8 @@ def create_order_from_cart(
             raise ValidationError({'quantity': 'Every cart item must have a positive quantity.'})
         if item.quantity > product.stock:
             raise ValidationError(f'Only {product.stock} item(s) available for "{product.name}".')
+        if exceeds_item_quantity_limit(item.quantity):
+            raise ValidationError({'quantity': [item_quantity_limit_message(product.name)]})
 
     # Use the locked rows as the single price/stock snapshot.  The cart rows
     # were loaded before the locks were acquired and may contain stale product
@@ -88,11 +107,12 @@ def create_order_from_cart(
     subtotal = sum(products[item.product_id].price * item.quantity for item in cart_items)
     city = resolve_city(city_slug, user)
     if delivery_zone is not None:
-        # Serializer instances can be stale by the time checkout acquires its
-        # locks. The current zone determines eligibility, fee and confirmation.
+        # Serializer instances can be stale; re-read the current zone for
+        # eligibility, fee and confirmation. It is deliberately not locked: every
+        # checkout in a zone shares this row, and the new order's foreign key
+        # already stops a concurrent delete of the zone.
         delivery_zone = (
-            DeliveryZone.objects.select_for_update(of=('self',))
-            .select_related('city')
+            DeliveryZone.objects.select_related('city')
             .filter(pk=delivery_zone.pk, is_active=True)
             .first()
         )
@@ -142,11 +162,13 @@ def create_order_from_cart(
     )
     validate_payment_method(payment_method)
     total = max(subtotal + delivery_fee - discount_amount, Decimal('0.00'))
+    no_payment = total == 0
+    if payment_method == Order.PaymentMethod.CASH and not no_payment:
+        _ensure_open_cash_order_capacity(user)
     if checkout_quote is not None:
         quantities = {products[item.product_id].slug: item.quantity for item in cart_items}
         if quantities != checkout_quote['items'] or total != checkout_quote['total']:
             raise CheckoutQuoteChanged()
-    no_payment = total == 0
 
     order = Order.objects.create(
         user=user,
@@ -197,7 +219,6 @@ def create_order_from_cart(
         products[item.product_id].stock -= item.quantity
     Product.objects.bulk_update(list(products.values()), ['stock'])
 
-    mark_promo_used(promo)
     # Checkout already holds this cart's lock until the outer transaction commits.
     cart.items.all().delete()
     if no_payment:
@@ -209,6 +230,39 @@ def create_order_from_cart(
             idempotency_key=f'checkout-{order.id}-{settings.PAYMENT_PROVIDER}',
         )
         order.refresh_from_db()
-    notifications.notify_order_created(order)
+    # Every checkout using this promo code waits on its counter row, so take
+    # that lock as late as possible.
+    mark_promo_used(promo)
+    notify_order_created_on_commit(order)
 
     return order
+
+
+def _ensure_open_cash_order_capacity(user) -> None:
+    """Cap how much stock one customer can hold with unpaid cash orders.
+
+    Card payments expire with their reservation; cash-on-delivery orders hold
+    stock until staff deliver or cancel them. Callers hold the customer's cart
+    lock, which serializes that customer's checkouts, so the count cannot race.
+    """
+    limit = max_open_cash_orders_per_customer()
+    open_orders = (
+        Order.objects.filter(
+            user=user,
+            payment_method=Order.PaymentMethod.CASH,
+            payment_status=Order.PaymentStatus.UNPAID,
+            inventory_released_at__isnull=True,
+        )
+        .exclude(status__in=(Order.Status.DELIVERED, Order.Status.CANCELLED))
+        .count()
+    )
+    if open_orders >= limit:
+        raise ValidationError(
+            {
+                'payment_method': [
+                    f'You can have at most {limit} unpaid cash-on-delivery orders in '
+                    'progress. Wait until one is delivered or cancelled, or choose '
+                    'another payment method.'
+                ]
+            }
+        )

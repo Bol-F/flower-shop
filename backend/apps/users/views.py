@@ -5,6 +5,7 @@ from datetime import timedelta
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from django.conf import settings
+from django.contrib.auth.hashers import check_password
 from django.db import transaction
 from django.shortcuts import redirect
 from django.utils import timezone
@@ -12,27 +13,42 @@ from rest_framework import generics, permissions, status
 from rest_framework.exceptions import Throttled
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
-from rest_framework_simplejwt.tokens import RefreshToken
-from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
+from rest_framework_simplejwt.views import (
+    TokenBlacklistView,
+    TokenObtainPairView,
+    TokenRefreshView,
+)
 
-from .models import OAuthExchangeCode, OAuthLinkExchangeCode, OAuthLoginAttempt, User
+from .models import (
+    OAuthExchangeCode,
+    OAuthLinkExchangeCode,
+    OAuthLoginAttempt,
+    SocialIdentity,
+    User,
+)
 from .oauth import (
     OAuthError,
     ProviderIdentity,
+    client_verifier_matches,
     configured_providers,
     consume_login_attempt,
     create_login_attempt,
     exchange_provider_code,
     resolve_social_user,
+    valid_client_challenge,
 )
 from .serializers import (
     ChangePasswordSerializer,
     CustomTokenObtainPairSerializer,
     CustomTokenRefreshSerializer,
+    LogoutSerializer,
     OAuthExchangeSerializer,
+    OAuthLoginExchangeSerializer,
     RegisterSerializer,
+    StepUpSerializer,
     UserProfileSerializer,
 )
+from .tokens import issue_token_pair, recently_authenticated, token_auth_time
 
 logger = logging.getLogger(__name__)
 OAUTH_SESSION_KEY = 'oauth_login_attempts'
@@ -88,6 +104,27 @@ class CustomTokenRefreshView(OAuthNoStoreMixin, TokenRefreshView):
     throttle_scope = 'auth_refresh'
 
 
+class LogoutView(OAuthNoStoreMixin, TokenBlacklistView):
+    """Revoke one refresh token. Possession of the token is the proof."""
+
+    serializer_class = LogoutSerializer
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth_refresh'
+
+
+class LogoutAllView(OAuthNoStoreMixin, generics.GenericAPIView):
+    permission_classes = [permissions.IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth_refresh'
+
+    @transaction.atomic
+    def post(self, request):
+        user = User.objects.select_for_update().filter(pk=request.user.pk).first()
+        if user is not None:
+            user.revoke_sessions()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
 class ProfileView(OAuthNoStoreMixin, generics.RetrieveUpdateAPIView):
     serializer_class = UserProfileSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -105,8 +142,34 @@ class ChangePasswordView(OAuthNoStoreMixin, generics.GenericAPIView):
     def post(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        serializer.save()
-        return Response(status=status.HTTP_204_NO_CONTENT)
+        with transaction.atomic():
+            # Saving revokes every earlier credential; mint the caller's new
+            # pair afterwards so it carries the new password binding.
+            user = serializer.save()
+            tokens = issue_token_pair(user)
+        return Response(tokens)
+
+
+def _reauthentication_failure(user) -> Response:
+    detail = (
+        'Confirm your current password to continue.'
+        if user.has_usable_password()
+        else 'Please sign in again to continue.'
+    )
+    return Response(
+        {'code': 'reauthentication_required', 'detail': detail},
+        status=status.HTTP_403_FORBIDDEN,
+    )
+
+
+def _step_up_satisfied(user, password: str, token) -> bool:
+    """Require proof beyond a bearer token before changing sign-in methods."""
+
+    if user.has_usable_password():
+        # The hasher function never upgrades the stored hash. Saving an
+        # upgraded hash here would revoke every session of the account.
+        return bool(password) and check_password(password, user.password)
+    return recently_authenticated(token)
 
 
 def _frontend_callback(**params):
@@ -218,6 +281,7 @@ class OAuthStartView(OAuthBrowserRedirectMixin, generics.GenericAPIView):
             attempt, _, authorization_url = create_login_attempt(
                 provider,
                 next_path=request.query_params.get('next', '/profile'),
+                client_challenge=request.query_params.get('client_challenge'),
             )
             _remember_oauth_attempt(request, attempt)
         except OAuthError as exc:
@@ -231,6 +295,14 @@ class OAuthLinkStartView(OAuthNoStoreMixin, generics.GenericAPIView):
     throttle_scope = 'auth_oauth_start'
 
     def post(self, request, provider):
+        serializer = StepUpSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        if not _step_up_satisfied(
+            request.user,
+            serializer.validated_data.get('password', ''),
+            request.auth,
+        ):
+            return _reauthentication_failure(request.user)
         try:
             _, _, authorization_url = create_login_attempt(
                 provider,
@@ -240,6 +312,53 @@ class OAuthLinkStartView(OAuthNoStoreMixin, generics.GenericAPIView):
         except OAuthError as exc:
             return Response({'code': exc.code, 'detail': exc.message}, status=400)
         return Response({'authorization_url': authorization_url})
+
+
+class OAuthUnlinkView(OAuthNoStoreMixin, generics.GenericAPIView):
+    permission_classes = [permissions.IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth_password'
+
+    @transaction.atomic
+    def delete(self, request, provider):
+        serializer = StepUpSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        password = serializer.validated_data.get('password', '')
+        # Account first, then its credentials: serializes with linking, refresh
+        # and password changes so the last-method check cannot be raced.
+        user = User.objects.select_for_update().filter(pk=request.user.pk).first()
+        if user is None or not user.is_active or user.password != request.user.password:
+            return Response(
+                {'code': 'session_expired', 'detail': 'Please sign in again.'},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+        if not _step_up_satisfied(user, password, request.auth):
+            return _reauthentication_failure(user)
+        identity = (
+            SocialIdentity.objects.select_for_update().filter(user=user, provider=provider).first()
+        )
+        if identity is None:
+            return Response(
+                {'code': 'not_linked', 'detail': 'This provider is not connected.'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        if (
+            not user.has_usable_password()
+            and not SocialIdentity.objects.filter(user=user).exclude(pk=identity.pk).exists()
+        ):
+            return Response(
+                {
+                    'code': 'last_login_method',
+                    'detail': 'Connect another sign-in method before removing this one.',
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+        identity.delete()
+        # End every session and pending sign-in the removed identity may have
+        # created, then keep this caller signed in with a fresh pair.
+        user.revoke_sessions()
+        auth_time = None if user.has_usable_password() else token_auth_time(request.auth)
+        return Response(issue_token_pair(user, auth_time=auth_time))
 
 
 class OAuthCallbackView(OAuthBrowserRedirectMixin, generics.GenericAPIView):
@@ -259,6 +378,13 @@ class OAuthCallbackView(OAuthBrowserRedirectMixin, generics.GenericAPIView):
             if attempt.linking_user_id is None:
                 _forget_oauth_attempt(request, state)
             try:
+                if attempt.linking_user_id is None and not valid_client_challenge(
+                    attempt.client_challenge
+                ):
+                    raise OAuthError(
+                        'invalid_request',
+                        'This sign-in request could not be verified. Please start sign-in again.',
+                    )
                 if request.query_params.get('error'):
                     raise OAuthError('cancelled', 'Sign-in was cancelled.')
                 identity = exchange_provider_code(
@@ -299,17 +425,34 @@ class OAuthCallbackView(OAuthBrowserRedirectMixin, generics.GenericAPIView):
             raw_code = secrets.token_urlsafe(48)
             with transaction.atomic():
                 current_user = User.objects.select_for_update().get(pk=user.pk)
-                if not current_user.is_active or current_user.password != user.password:
+                still_linked = SocialIdentity.objects.filter(
+                    user=current_user,
+                    provider=provider,
+                    issuer=identity.issuer,
+                    subject=identity.subject,
+                ).exists()
+                if (
+                    not current_user.is_active
+                    or current_user.password != user.password
+                    or not still_linked
+                ):
                     raise OAuthError(
                         'expired', 'This sign-in request has expired. Please try again.'
                     )
                 OAuthExchangeCode.objects.create(
                     user=current_user,
                     token_digest=_state_digest(raw_code),
+                    client_challenge=attempt.client_challenge,
                     expires_at=timezone.now()
                     + timedelta(seconds=settings.OAUTH_EXCHANGE_TTL_SECONDS),
                 )
-            return redirect(_frontend_callback_fragment(code=raw_code, next=attempt.next_path))
+            return redirect(
+                _frontend_callback_fragment(
+                    code=raw_code,
+                    next=attempt.next_path,
+                    client_challenge=attempt.client_challenge,
+                )
+            )
         except OAuthError as exc:
             return redirect(_oauth_error_url(exc, attempt))
         except Exception:
@@ -332,9 +475,10 @@ class OAuthExchangeView(OAuthNoStoreMixin, generics.GenericAPIView):
 
     @transaction.atomic
     def post(self, request):
-        serializer = OAuthExchangeSerializer(data=request.data)
+        serializer = OAuthLoginExchangeSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         raw_code = serializer.validated_data['code']
+        client_verifier = serializer.validated_data.get('client_verifier')
         digest = _state_digest(raw_code)
         # Keep the account -> credential lock order consistent with password
         # changes. Locking a joined credential first can deadlock revocation.
@@ -364,18 +508,28 @@ class OAuthExchangeView(OAuthNoStoreMixin, generics.GenericAPIView):
                 {'code': 'invalid_exchange', 'detail': 'This sign-in code is invalid or expired.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        # Consume first: a wrong verifier must not leave the code redeemable.
         exchange.used_at = timezone.now()
         exchange.save(update_fields=('used_at',))
+        if not client_verifier_matches(client_verifier, exchange.client_challenge):
+            return Response(
+                {
+                    'code': 'invalid_verifier',
+                    'detail': (
+                        'This sign-in was started in a different browser or tab. '
+                        'Please start sign-in again.'
+                    ),
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         if not exchange.user.is_active:
             return Response(
                 {'code': 'account_inactive', 'detail': 'This account is not available.'},
                 status=status.HTTP_403_FORBIDDEN,
             )
-        refresh = RefreshToken.for_user(exchange.user)
         return Response(
             {
-                'access': str(refresh.access_token),
-                'refresh': str(refresh),
+                **issue_token_pair(exchange.user),
                 'user': UserProfileSerializer(exchange.user).data,
             }
         )

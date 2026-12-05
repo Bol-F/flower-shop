@@ -63,6 +63,9 @@ PROVIDER_ENDPOINTS = {
 GOOGLE_ISSUER = 'https://accounts.google.com'
 GITHUB_ISSUER = 'https://github.com'
 MICROSOFT_CONSUMER_TENANT_ID = '9188040d-6c67-4c5b-b112-36a304b66dad'
+# base64url(SHA-256(verifier)) without padding, created by the browser tab.
+CLIENT_CHALLENGE_RE = re.compile(r'[A-Za-z0-9_-]{43}')
+MAX_CLIENT_VERIFIER_LENGTH = 128
 
 
 def _sha256(value: str) -> str:
@@ -72,6 +75,25 @@ def _sha256(value: str) -> str:
 def _pkce_challenge(verifier: str) -> str:
     digest = hashlib.sha256(verifier.encode('ascii')).digest()
     return base64.urlsafe_b64encode(digest).rstrip(b'=').decode('ascii')
+
+
+def valid_client_challenge(value) -> bool:
+    return isinstance(value, str) and CLIENT_CHALLENGE_RE.fullmatch(value) is not None
+
+
+def client_verifier_matches(verifier, challenge: str) -> bool:
+    """Prove the exchange comes from the browser tab that started sign-in."""
+
+    if (
+        not valid_client_challenge(challenge)
+        or not isinstance(verifier, str)
+        or not verifier
+        or len(verifier) > MAX_CLIENT_VERIFIER_LENGTH
+    ):
+        return False
+    digest = hashlib.sha256(verifier.encode('utf-8')).digest()
+    computed = base64.urlsafe_b64encode(digest).rstrip(b'=').decode('ascii')
+    return hmac.compare_digest(computed, challenge)
 
 
 def provider_config(provider: str) -> dict:
@@ -156,13 +178,28 @@ def safe_next_path(value: str | None, default: str = '/profile') -> str:
 
 
 @transaction.atomic
-def create_login_attempt(provider: str, *, next_path: str = '', linking_user=None):
+def create_login_attempt(
+    provider: str,
+    *,
+    next_path: str = '',
+    linking_user=None,
+    client_challenge: str | None = None,
+):
     config = provider_config(provider)
     if linking_user is not None:
         current_user = User.objects.select_for_update().get(pk=linking_user.pk)
         if not current_user.is_active or current_user.password != linking_user.password:
             raise OAuthError('session_expired', 'Please sign in again before linking an account.')
         linking_user = current_user
+        # Link codes are bound to the authenticated user instead.
+        client_challenge = ''
+    elif not valid_client_challenge(client_challenge):
+        # Without a browser-held verifier, the login code could be redeemed by
+        # any browser the attacker sends it to (login CSRF).
+        raise OAuthError(
+            'invalid_request',
+            'This sign-in request could not be verified. Please start sign-in again.',
+        )
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(64)
     nonce = secrets.token_urlsafe(32)
@@ -173,6 +210,7 @@ def create_login_attempt(provider: str, *, next_path: str = '', linking_user=Non
         nonce=nonce,
         next_path=safe_next_path(next_path),
         linking_user=linking_user,
+        client_challenge=client_challenge,
         expires_at=timezone.now() + timedelta(seconds=settings.OAUTH_ATTEMPT_TTL_SECONDS),
     )
     return attempt, state, _authorization_url(provider, config, state, verifier, nonce)
@@ -422,11 +460,17 @@ def resolve_social_user(provider: str, identity: ProviderIdentity, *, linking_us
         raise OAuthError('invalid_profile', 'The provider profile has no stable identifier.')
     if len(identity.subject) > 255 or len(identity.issuer) > 255 or len(identity.email) > 254:
         raise OAuthError('invalid_profile', 'The provider profile contains invalid identity data.')
-    identities = (
-        SocialIdentity.objects.select_for_update()
-        .select_related('user')
-        .filter(provider=provider, subject=identity.subject)
-    )
+    candidates = SocialIdentity.objects.filter(provider=provider, subject=identity.subject)
+    # Lock accounts before their identities, the order unlink, refresh and
+    # password changes use. Locking an identity first could deadlock them.
+    owner_ids = set(candidates.values_list('user_id', flat=True))
+    if linking_user is not None:
+        owner_ids.add(linking_user.pk)
+    locked_users = {
+        user.pk: user
+        for user in User.objects.select_for_update().filter(pk__in=owner_ids).order_by('pk')
+    }
+    identities = candidates.select_for_update()
     existing_identity = identities.filter(issuer=identity.issuer).first()
     if existing_identity is None and identity.issuer:
         # A blank legacy issuer is ambiguous. It may only be upgraded while
@@ -443,15 +487,20 @@ def resolve_social_user(provider: str, identity: ProviderIdentity, *, linking_us
     if existing_identity:
         if linking_user and existing_identity.user_id != linking_user.id:
             raise OAuthError('identity_in_use', 'This provider account is linked elsewhere.')
-        if not existing_identity.user.is_active:
+        owner = locked_users.get(existing_identity.user_id)
+        if owner is None:
+            # The identity was unlinked and relinked to another account after
+            # the owners were locked. Nothing was changed; the user can retry.
+            raise OAuthError('expired', 'This sign-in request has expired. Please try again.')
+        if not owner.is_active:
             raise OAuthError('account_inactive', 'This account is not available.')
         existing_identity.issuer = identity.issuer
         existing_identity.email = identity.email
         existing_identity.email_verified = identity.email_verified
         existing_identity.save(update_fields=('issuer', 'email', 'email_verified', 'updated_at'))
-        existing_identity.user.last_login = timezone.now()
-        existing_identity.user.save(update_fields=('last_login',))
-        return existing_identity.user
+        owner.last_login = timezone.now()
+        owner.save(update_fields=('last_login',))
+        return owner
 
     user = linking_user
     if user is not None and not user.is_active:
@@ -462,16 +511,17 @@ def resolve_social_user(provider: str, identity: ProviderIdentity, *, linking_us
                 'email_required',
                 'A usable email address is required to create an account.',
             )
-        user = User.objects.filter(email__iexact=identity.email).first()
-        if user:
-            raise OAuthError(
-                'account_exists',
-                'Sign in with your existing account, then connect this provider in Profile.',
-            )
+        # Check verification before collisions so an unverified provider email
+        # cannot be used to probe which addresses have local accounts.
         if not identity.email_verified:
             raise OAuthError(
                 'verified_email_required',
                 'Sign in with email first, then connect this provider in Profile.',
+            )
+        if User.objects.filter(email__iexact=identity.email).exists():
+            raise OAuthError(
+                'account_exists',
+                'Sign in with your existing account, then connect this provider in Profile.',
             )
         user = User(
             email=identity.email,

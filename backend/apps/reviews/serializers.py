@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from .models import Review
+from .models import REVIEW_BODY_MAX_LENGTH, Review
 
 
 class ReviewSerializer(serializers.ModelSerializer):
@@ -26,4 +26,10 @@ class ReviewWriteSerializer(serializers.ModelSerializer):
     class Meta:
         model = Review
         fields = ['rating', 'body']
-        extra_kwargs = {'body': {'required': False, 'allow_blank': True}}
+        extra_kwargs = {
+            'body': {
+                'required': False,
+                'allow_blank': True,
+                'max_length': REVIEW_BODY_MAX_LENGTH,
+            }
+        }

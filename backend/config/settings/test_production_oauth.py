@@ -15,6 +15,14 @@ VALID_PRODUCTION_ENV = {
     'CORS_ALLOWED_ORIGINS': 'https://shop.example.com',
     'CSRF_TRUSTED_ORIGINS': 'https://api.example.com',
     'RENDER_EXTERNAL_HOSTNAME': '',
+    # Keep imports independent of the machine running the tests: no PaaS
+    # proxy markers and the default direct (zero-hop) topology.
+    'RENDER': '',
+    'RAILWAY_ENVIRONMENT': '',
+    'RAILWAY_ENVIRONMENT_NAME': '',
+    'FLY_APP_NAME': '',
+    'API_THROTTLE_PROXY_COUNT': '0',
+    'ALLOW_DIRECT_PAYME_INGRESS': 'false',
     'DATABASE_URL': '',
     'PAYMENT_PROVIDER': 'payme',
     'PAYMENT_TEST_MODE_ENABLED': 'false',

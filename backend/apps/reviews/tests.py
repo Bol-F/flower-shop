@@ -42,6 +42,7 @@ class TestSummary:
         assert response.data['rating_count'] == 0
         assert response.data['my_review'] is None
         assert response.data['reviews'] == []
+        assert response.data['reviews_next_page'] is None
 
     def test_average_and_count_aggregate(self, api_client, user, other_user):
         Review.objects.create(product=PRODUCT, user=user, rating=5, body='Lovely')

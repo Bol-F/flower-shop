@@ -1,15 +1,7 @@
-services:
-  - type: web
-    name: flower-shop-api-demo
-    runtime: python
-    plan: free
-    region: oregon
-    branch: main
-    rootDir: backend
-    autoDeployTrigger: "off"
-    buildCommand: python -m pip install --upgrade 'pip>=26.2' && python -m pip install -r requirements.txt && python manage.py collectstatic --noinput
-    startCommand: python manage.py migrate --noinput && python manage.py seed_demo && daphne -b 0.0.0.0 -p $PORT config.asgi:application
-    healthCheckPath: /health/ready/
+# Portfolio demo blueprint: test payments only (docs/DEMO_DEPLOYMENT.md).
+# The production topology is described in docs/DEPLOYMENT.md.
+envVarGroups:
+  - name: flower-shop-demo-settings
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.10
@@ -17,10 +9,6 @@ services:
         value: config.settings.demo
       - key: FLOWER_DEMO_MODE
         value: acknowledged-test-payments
-      - key: SECRET_KEY
-        generateValue: true
-      - key: DATABASE_URL
-        sync: false
       - key: ALLOWED_HOSTS
         value: flower-shop-api-demo.onrender.com
       - key: CORS_ALLOWED_ORIGINS
@@ -43,3 +31,57 @@ services:
         value: "false"
       - key: TELEGRAM_NOTIFICATIONS_ENABLED
         value: "false"
+      # Render's proxy appends the visitor's address to X-Forwarded-For, so
+      # throttles key on the visitor instead of the proxy. Re-measure it
+      # (docs/DEPLOYMENT.md, "Trusted proxy count") before changing the ingress,
+      # for example by adding a proxying CDN or custom load balancer.
+      - key: API_THROTTLE_PROXY_COUNT
+        value: "1"
+
+services:
+  - type: web
+    name: flower-shop-api-demo
+    runtime: python
+    plan: free
+    region: oregon
+    branch: main
+    rootDir: backend
+    autoDeployTrigger: "off"
+    buildCommand: python -m pip install --upgrade 'pip>=26.2' && python -m pip install -r requirements.txt && python manage.py collectstatic --noinput
+    # Do not add daphne --proxy-headers: it trusts the client-controlled,
+    # left-most X-Forwarded-For entry. Client IPs come from the proxy count.
+    startCommand: python manage.py migrate --noinput && python manage.py seed_demo && daphne -b 0.0.0.0 -p $PORT config.asgi:application
+    healthCheckPath: /health/ready/
+    envVars:
+      - fromGroup: flower-shop-demo-settings
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+
+  # Releases stock held by unpaid online orders older than
+  # PAYMENT_RESERVATION_TTL_MINUTES. Render cron jobs are billed per run
+  # (no free plan); the command is idempotent and safe to run alongside beat.
+  - type: cron
+    name: flower-shop-release-reservations-demo
+    runtime: python
+    plan: starter
+    region: oregon
+    branch: main
+    rootDir: backend
+    autoDeployTrigger: "off"
+    schedule: "*/5 * * * *"
+    buildCommand: python -m pip install --upgrade 'pip>=26.2' && python -m pip install -r requirements.txt
+    startCommand: python manage.py release_expired_reservations
+    envVars:
+      - fromGroup: flower-shop-demo-settings
+      - key: SECRET_KEY
+        fromService:
+          type: web
+          name: flower-shop-api-demo
+          envVarKey: SECRET_KEY
+      - key: DATABASE_URL
+        fromService:
+          type: web
+          name: flower-shop-api-demo
+          envVarKey: DATABASE_URL

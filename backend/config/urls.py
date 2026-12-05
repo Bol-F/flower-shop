@@ -6,8 +6,11 @@ from django.conf.urls.static import static
 from django.contrib import admin
 from django.utils.translation import gettext_lazy as _
 
+from apps.common.admin_login import ThrottledAdminAuthenticationForm
+
 from .health import readiness
 
+admin.site.login_form = ThrottledAdminAuthenticationForm
 admin.site.site_header = _('Bloom & Petal administration')
 admin.site.site_title = _('Bloom & Petal admin')
 admin.site.index_title = _('Dashboard')

@@ -7,6 +7,7 @@ from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.validators import URLValidator
 
 from .base import *
+from .ingress import validate_payme_ingress
 
 
 def _is_local_hostname(hostname: str) -> bool:
@@ -140,6 +141,17 @@ if missing_payment_settings:
     raise ImproperlyConfigured(
         f'Missing {PAYMENT_PROVIDER} settings: {", ".join(missing_payment_settings)}.'
     )
+
+# The Payme allowlist compares the client resolved through the trusted proxy
+# count. Behind a PaaS proxy a count of 0 would reject every Paycom callback.
+ALLOW_DIRECT_PAYME_INGRESS = env.bool('ALLOW_DIRECT_PAYME_INGRESS', default=False)
+validate_payme_ingress(
+    payment_provider=PAYMENT_PROVIDER,
+    payme_allowed_ips=PAYME_ALLOWED_IPS,
+    proxy_count=REST_FRAMEWORK['NUM_PROXIES'],
+    allow_direct_ingress=ALLOW_DIRECT_PAYME_INGRESS,
+)
+
 frontend_url = _production_url(FRONTEND_URL, 'FRONTEND_URL', origin_only=True)
 if FRONTEND_URL not in CORS_ALLOWED_ORIGINS:
     raise ImproperlyConfigured('CORS_ALLOWED_ORIGINS must include the exact FRONTEND_URL origin.')
@@ -193,6 +205,14 @@ for setting_name, value in (
     ('OAUTH_EXCHANGE_TTL_SECONDS', OAUTH_EXCHANGE_TTL_SECONDS),
     ('OAUTH_HTTP_TIMEOUT_SECONDS', OAUTH_HTTP_TIMEOUT_SECONDS),
     ('PAYMENT_RESERVATION_TTL_MINUTES', PAYMENT_RESERVATION_TTL_MINUTES),
+    ('AUTH_SESSION_MAX_AGE_DAYS', AUTH_SESSION_MAX_AGE_DAYS),
+    ('OAUTH_LINK_REAUTH_SECONDS', OAUTH_LINK_REAUTH_SECONDS),
+    ('EMAIL_TIMEOUT', EMAIL_TIMEOUT),
+    ('CART_MAX_ITEM_QUANTITY', CART_MAX_ITEM_QUANTITY),
+    ('MAX_OPEN_CASH_ORDERS_PER_CUSTOMER', MAX_OPEN_CASH_ORDERS_PER_CUSTOMER),
+    ('ORDER_DASHBOARD_CACHE_SECONDS', ORDER_DASHBOARD_CACHE_SECONDS),
+    ('ADMIN_LOGIN_ATTEMPT_LIMIT', ADMIN_LOGIN_ATTEMPT_LIMIT),
+    ('ADMIN_LOGIN_ATTEMPT_WINDOW_SECONDS', ADMIN_LOGIN_ATTEMPT_WINDOW_SECONDS),
 ):
     if value <= 0:
         raise ImproperlyConfigured(f'{setting_name} must be greater than zero.')
@@ -214,7 +234,10 @@ STORAGES = {
     },
 }
 
-# Behind a PaaS reverse proxy (Render / Railway / Fly), trust its TLS header
+# Behind a PaaS reverse proxy (Render / Railway / Fly), trust its TLS header.
+# Health probes stay reachable over plain HTTP via base.SECURE_REDIRECT_EXEMPT.
+# Never start Daphne with --proxy-headers: it trusts the left-most,
+# client-controlled X-Forwarded-For entry and rewrites REMOTE_ADDR app-wide.
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 SECURE_SSL_REDIRECT = True
 SESSION_COOKIE_SECURE = True

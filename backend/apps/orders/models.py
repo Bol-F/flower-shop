@@ -9,6 +9,10 @@ from django.utils.translation import gettext_lazy as _
 
 from apps.products.models import Product
 
+# Orders the staff delivery queue shows. The partial index below is defined over
+# exactly these values so the queue query can use it; change both together.
+ACTIVE_FULFILLMENT_STATUSES = ('pending', 'confirmed', 'preparing', 'courier_picked_up')
+
 
 class Order(models.Model):
     class Status(models.TextChoices):
@@ -180,7 +184,20 @@ class Order(models.Model):
     class Meta:
         verbose_name = _('Order')
         verbose_name_plural = _('Orders')
-        ordering = ['-created_at']
+        # The id tiebreaker keeps offset pagination stable for equal timestamps.
+        ordering = ['-created_at', '-id']
+        indexes = [
+            # Staff order list and admin changelist: newest first, paginated.
+            models.Index(fields=['-created_at', '-id'], name='order_created_desc_idx'),
+            # Dashboard delivery queue: newest active orders, LIMIT 10.
+            models.Index(
+                fields=['-created_at', '-id'],
+                condition=models.Q(status__in=ACTIVE_FULFILLMENT_STATUSES),
+                name='order_active_queue_idx',
+            ),
+            # Dashboard analytics cache fingerprint (MAX) and the reservation sweep.
+            models.Index(fields=['updated_at'], name='order_updated_at_idx'),
+        ]
         constraints = [
             models.UniqueConstraint(fields=('user', 'checkout_id'), name='order_user_checkout_id'),
             models.CheckConstraint(
@@ -203,17 +220,72 @@ class Order(models.Model):
 
 
 class OrderEvent(models.Model):
+    """Append-only order history: what changed, from which state, by whom and why."""
+
     class Kind(models.TextChoices):
         NO_PAYMENT_REQUIRED = 'no_payment_required', _('No payment required')
+        STATUS_CHANGED = 'status_changed', _('Status changed')
+        CANCELLED = 'cancelled', _('Cancelled')
+
+    class Source(models.TextChoices):
+        CUSTOMER = 'customer', _('Customer')
+        ADMIN = 'admin', _('Staff')
+        SYSTEM = 'system', _('System')
+        PROVIDER = 'provider', _('Payment provider')
 
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name='order_events')
     kind = models.CharField(max_length=32, choices=Kind.choices)
+    source = models.CharField(max_length=20, choices=Source.choices, default=Source.SYSTEM)
+    status_from = models.CharField(max_length=20, blank=True, default='')
+    status_to = models.CharField(max_length=20, blank=True, default='')
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='order_events',
+    )
+    note = models.CharField(max_length=500, blank=True, default='')
+    metadata = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
+        ordering = ('created_at', 'id')
         constraints = [
-            models.UniqueConstraint(fields=('order', 'kind'), name='order_event_one_per_kind'),
+            models.UniqueConstraint(
+                fields=('order', 'kind'),
+                condition=models.Q(kind='no_payment_required'),
+                name='order_event_one_no_payment',
+            ),
         ]
+
+    def __str__(self):
+        return f'{self.order_id}:{self.kind}'
+
+    @classmethod
+    def record(
+        cls,
+        order: Order,
+        kind: str,
+        *,
+        source: str,
+        actor=None,
+        status_from: str = '',
+        status_to: str = '',
+        note: str = '',
+        metadata: dict | None = None,
+    ) -> 'OrderEvent':
+        """Write one audit row; callers do so inside the transaction that made the change."""
+        return cls.objects.create(
+            order=order,
+            kind=kind,
+            source=source,
+            actor=actor if getattr(actor, 'is_authenticated', False) else None,
+            status_from=status_from,
+            status_to=status_to,
+            note=(note or '').strip()[:500],
+            metadata=metadata or {},
+        )
 
 
 class DeliveryZone(models.Model):

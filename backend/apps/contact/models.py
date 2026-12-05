@@ -19,9 +19,18 @@ class UserMessage(models.Model):
     created_at = models.DateTimeField(_('created at'), auto_now_add=True)
 
     class Meta:
-        ordering = ['-created_at']
+        ordering = ['-created_at', '-id']
         verbose_name = _('User message')
         verbose_name_plural = _('User messages')
+        indexes = [
+            models.Index(fields=['-created_at', '-id'], name='contact_msg_newest_idx'),
+            # Serves the staff unread-count badge, which is polled.
+            models.Index(
+                fields=['created_at'],
+                condition=models.Q(is_from_admin=False, is_read=False),
+                name='contact_msg_unread_idx',
+            ),
+        ]
 
     def __str__(self):
         return f'[{self.user.email}] {self.subject}'

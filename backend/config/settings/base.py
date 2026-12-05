@@ -28,6 +28,7 @@ env = environ.Env(
     EMAIL_HOST_USER=(str, ''),
     EMAIL_HOST_PASSWORD=(str, ''),
     EMAIL_USE_TLS=(bool, True),
+    EMAIL_TIMEOUT=(int, 10),
     DEFAULT_FROM_EMAIL=(str, ''),
     NOTIFICATIONS_ENABLED=(bool, True),
     EMAIL_NOTIFICATIONS_ENABLED=(bool, False),
@@ -37,11 +38,19 @@ env = environ.Env(
     PAYMENT_PROVIDER=(str, 'test'),
     PAYMENT_TEST_MODE_ENABLED=(bool, False),
     PAYMENT_RESERVATION_TTL_MINUTES=(int, 720),
+    CART_MAX_ITEM_QUANTITY=(int, 10),
+    MAX_OPEN_CASH_ORDERS_PER_CUSTOMER=(int, 3),
+    ORDER_DASHBOARD_CACHE_SECONDS=(int, 60),
+    ADMIN_LOGIN_ATTEMPT_LIMIT=(int, 10),
+    ADMIN_LOGIN_ATTEMPT_WINDOW_SECONDS=(int, 900),
     FRONTEND_URL=(str, 'http://localhost:3000'),
     OAUTH_FRONTEND_CALLBACK_URL=(str, 'http://localhost:3000/auth/callback'),
     OAUTH_ATTEMPT_TTL_SECONDS=(int, 600),
     OAUTH_EXCHANGE_TTL_SECONDS=(int, 60),
     OAUTH_HTTP_TIMEOUT_SECONDS=(int, 10),
+    OAUTH_LINK_REAUTH_SECONDS=(int, 600),
+    AUTH_SESSION_MAX_AGE_DAYS=(int, 30),
+    PROXY_DIAGNOSTICS_LOGGING=(bool, False),
     GOOGLE_OAUTH_CLIENT_ID=(str, ''),
     GOOGLE_OAUTH_CLIENT_SECRET=(str, ''),
     GOOGLE_OAUTH_REDIRECT_URI=(str, 'http://localhost:8000/api/auth/oauth/google/callback/'),
@@ -236,6 +245,8 @@ MEDIA_ROOT = BASE_DIR / 'media'
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 REST_FRAMEWORK = {
+    # Reverse proxies that append to X-Forwarded-For in front of Daphne. DRF
+    # throttles and the Payme allowlist both resolve the client address from it.
     'NUM_PROXIES': env('API_THROTTLE_PROXY_COUNT'),
     'DEFAULT_AUTHENTICATION_CLASSES': [
         'rest_framework_simplejwt.authentication.JWTAuthentication',
@@ -290,12 +301,28 @@ SESSION_COOKIE_SAMESITE = 'Lax'
 CSRF_COOKIE_HTTPONLY = True
 CSRF_COOKIE_SAMESITE = 'Lax'
 SECURE_REFERRER_POLICY = 'same-origin'
+# Platform health probes call the instance over plain HTTP. When a settings
+# module enables SECURE_SSL_REDIRECT, they must still reach the readiness view
+# (and see its 503) instead of an unconditional 301 to HTTPS.
+SECURE_REDIRECT_EXEMPT = [r'^health/']
+
+# Temporary aid for measuring API_THROTTLE_PROXY_COUNT: logs the forwarding
+# chain seen by /health/ready/. Leave disabled outside that measurement.
+PROXY_DIAGNOSTICS_LOGGING = env('PROXY_DIAGNOSTICS_LOGGING')
+
+# Sessions must sign in again after this many days, even while refresh tokens
+# keep rotating. Linking a social identity without a password requires a sign-in
+# no older than OAUTH_LINK_REAUTH_SECONDS.
+AUTH_SESSION_MAX_AGE_DAYS = env('AUTH_SESSION_MAX_AGE_DAYS')
+OAUTH_LINK_REAUTH_SECONDS = env('OAUTH_LINK_REAUTH_SECONDS')
 
 EMAIL_HOST = env('EMAIL_HOST')
 EMAIL_PORT = env('EMAIL_PORT')
 EMAIL_HOST_USER = env('EMAIL_HOST_USER')
 EMAIL_HOST_PASSWORD = env('EMAIL_HOST_PASSWORD')
 EMAIL_USE_TLS = env('EMAIL_USE_TLS')
+# Seconds before a blocking SMTP connect/send gives up instead of hanging a worker.
+EMAIL_TIMEOUT = env('EMAIL_TIMEOUT')
 DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL')
 NOTIFICATIONS_ENABLED = env('NOTIFICATIONS_ENABLED')
 EMAIL_NOTIFICATIONS_ENABLED = env('EMAIL_NOTIFICATIONS_ENABLED')
@@ -305,6 +332,17 @@ TELEGRAM_ADMIN_CHAT_ID = env('TELEGRAM_ADMIN_CHAT_ID')
 PAYMENT_PROVIDER = env('PAYMENT_PROVIDER').strip().lower()
 PAYMENT_TEST_MODE_ENABLED = env('PAYMENT_TEST_MODE_ENABLED')
 PAYMENT_RESERVATION_TTL_MINUTES = env('PAYMENT_RESERVATION_TTL_MINUTES')
+# Most units of one bouquet a single cart line (and so one order line) may hold.
+CART_MAX_ITEM_QUANTITY = env('CART_MAX_ITEM_QUANTITY')
+# Unpaid cash-on-delivery orders that may hold stock per customer at once.
+MAX_OPEN_CASH_ORDERS_PER_CUSTOMER = env('MAX_OPEN_CASH_ORDERS_PER_CUSTOMER')
+# Seconds the staff dashboard's order analytics stay cached (any saved order
+# refreshes them sooner).
+ORDER_DASHBOARD_CACHE_SECONDS = env('ORDER_DASHBOARD_CACHE_SECONDS')
+# Django admin sign-in attempts allowed per client address and per account in
+# each window. Counted in the shared cache (Redis in production).
+ADMIN_LOGIN_ATTEMPT_LIMIT = env('ADMIN_LOGIN_ATTEMPT_LIMIT')
+ADMIN_LOGIN_ATTEMPT_WINDOW_SECONDS = env('ADMIN_LOGIN_ATTEMPT_WINDOW_SECONDS')
 FRONTEND_URL = env('FRONTEND_URL').rstrip('/')
 OAUTH_FRONTEND_CALLBACK_URL = env('OAUTH_FRONTEND_CALLBACK_URL')
 OAUTH_ATTEMPT_TTL_SECONDS = env('OAUTH_ATTEMPT_TTL_SECONDS')

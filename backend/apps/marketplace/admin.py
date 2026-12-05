@@ -118,6 +118,22 @@ class PromoCodeAdmin(admin.ModelAdmin):
     readonly_fields = ('used_count', 'created_at')
     list_per_page = 25
 
+    def save_model(self, request, obj, form, change):
+        if not change:
+            super().save_model(request, obj, form, change)
+            return
+        # Write only what the editor changed. A full-row save would also write
+        # back the used_count read when this form or changelist row loaded and
+        # undo checkouts that redeemed the code meanwhile.
+        concrete_fields = {
+            field.name for field in PromoCode._meta.concrete_fields if not field.primary_key
+        }
+        changed_fields = (set(form.changed_data) & concrete_fields) - set(
+            self.get_readonly_fields(request, obj)
+        )
+        if changed_fields:
+            obj.save(update_fields=changed_fields)
+
     @admin.display(description=_('Usability'))
     def availability_badge(self, obj):
         now = timezone.now()

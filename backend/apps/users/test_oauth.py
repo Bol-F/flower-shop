@@ -15,6 +15,7 @@ from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
+from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 from joserfc import jwt
 from joserfc.jwk import RSAKey
 
@@ -33,6 +34,7 @@ from .oauth import (
     create_login_attempt,
     resolve_social_user,
 )
+from .tokens import AUTH_TIME_CLAIM
 
 OAUTH_SETTINGS = {
     provider: {
@@ -45,8 +47,22 @@ OAUTH_SETTINGS = {
 }
 
 
-def _start(client: APIClient, provider: str):
-    response = client.get(reverse('oauth-start', args=[provider]))
+def _client_challenge(verifier: str) -> str:
+    digest = hashlib.sha256(verifier.encode('ascii')).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b'=').decode('ascii')
+
+
+# The browser tab keeps the verifier (sessionStorage); only its hash travels.
+CLIENT_VERIFIER = base64.urlsafe_b64encode(b'v' * 32).rstrip(b'=').decode('ascii')
+CLIENT_CHALLENGE = _client_challenge(CLIENT_VERIFIER)
+LINK_PASSWORD = 'safe-password'
+
+
+def _start(client: APIClient, provider: str, challenge: str = CLIENT_CHALLENGE):
+    response = client.get(
+        reverse('oauth-start', args=[provider]),
+        {'client_challenge': challenge},
+    )
     assert response.status_code == 302
     query = parse_qs(urlparse(response['Location']).query)
     return query['state'][0]
@@ -54,6 +70,14 @@ def _start(client: APIClient, provider: str):
 
 def _callback_fragment(response):
     return parse_qs(urlparse(response['Location']).fragment)
+
+
+def _exchange(client: APIClient, code: str, verifier: str = CLIENT_VERIFIER):
+    return client.post(
+        reverse('oauth-exchange'),
+        {'code': code, 'client_verifier': verifier},
+        format='json',
+    )
 
 
 @pytest.mark.django_db
@@ -70,7 +94,9 @@ class TestOAuthFlow:
             if linking
             else None
         )
-        attempt, state, _ = create_login_attempt('google', linking_user=user)
+        attempt, state, _ = create_login_attempt(
+            'google', linking_user=user, client_challenge=CLIENT_CHALLENGE
+        )
         postgres = PostgreSQLDatabaseWrapper(
             {
                 'ENGINE': 'django.db.backends.postgresql',
@@ -125,11 +151,8 @@ class TestOAuthFlow:
                 {'state': state, 'code': 'valid-code'},
             )
         callback_query = _callback_fragment(callback)
-        exchange = client.post(
-            reverse('oauth-exchange'),
-            {'code': callback_query['code'][0]},
-            format='json',
-        )
+        assert callback_query['client_challenge'] == [CLIENT_CHALLENGE]
+        exchange = _exchange(client, callback_query['code'][0])
         assert exchange.status_code == 200
         assert exchange.data['access']
         assert exchange.data['refresh']
@@ -176,7 +199,7 @@ class TestOAuthFlow:
         assert token_post.call_args.kwargs['data']['code_verifier'] == attempt.code_verifier
         assert token_post.call_args.kwargs['data']['client_secret'] == 'google-secret'
         assert keys_get.call_args.args == ('https://www.googleapis.com/oauth2/v3/certs',)
-        exchange = client.post(reverse('oauth-exchange'), {'code': code}, format='json')
+        exchange = _exchange(client, code)
         assert exchange.status_code == 200
         assert exchange['Cache-Control'] == 'no-store'
         assert exchange.data['user']['email'] == 'local-google@example.test'
@@ -194,7 +217,10 @@ class TestOAuthFlow:
     @pytest.mark.parametrize('unverified_primary', (False, True))
     def test_github_http_contract_registers_with_private_verified_email(self, unverified_primary):
         client = APIClient()
-        start = client.get(reverse('oauth-start', args=['github']))
+        start = client.get(
+            reverse('oauth-start', args=['github']),
+            {'client_challenge': CLIENT_CHALLENGE},
+        )
         authorization = parse_qs(urlparse(start['Location']).query)
         assert set(authorization['scope'][0].split()) == {'read:user', 'user:email'}
         assert authorization['code_challenge_method'] == ['S256']
@@ -272,11 +298,7 @@ class TestOAuthFlow:
             ),
         ]
         assert callback.status_code == 302
-        exchange = client.post(
-            reverse('oauth-exchange'),
-            {'code': _callback_fragment(callback)['code'][0]},
-            format='json',
-        )
+        exchange = _exchange(client, _callback_fragment(callback)['code'][0])
         assert exchange.status_code == 200
         assert exchange.data['user']['email'] == 'private@example.test'
         assert exchange.data['user']['username'] == 'github-flower-friend'
@@ -414,7 +436,7 @@ class TestOAuthFlow:
         assert User.objects.filter(email='john@example.com').count() == 1
         assert not SocialIdentity.objects.filter(subject='google-john').exists()
 
-    def test_unverified_collision_requires_authenticated_linking(self):
+    def test_unverified_collision_does_not_reveal_the_existing_account(self):
         User.objects.create_user(
             username='john', email='john@example.com', password='safe-password'
         )
@@ -430,7 +452,10 @@ class TestOAuthFlow:
                 reverse('oauth-callback', args=['microsoft']),
                 {'state': state, 'code': 'valid-code'},
             )
-        assert 'error=account_exists' in response['Location']
+        # Same answer as for an unused address: unverified provider emails
+        # must not reveal which addresses already have local accounts.
+        assert 'error=verified_email_required' in response['Location']
+        assert 'account_exists' not in response['Location']
         assert not SocialIdentity.objects.exists()
 
     def test_authenticated_user_can_link_unverified_provider_identity(self):
@@ -439,7 +464,11 @@ class TestOAuthFlow:
         )
         client = APIClient()
         client.force_authenticate(user=user)
-        start = client.post(reverse('oauth-link-start', args=['microsoft']), {}, format='json')
+        start = client.post(
+            reverse('oauth-link-start', args=['microsoft']),
+            {'password': LINK_PASSWORD},
+            format='json',
+        )
         state = parse_qs(urlparse(start.data['authorization_url']).query)['state'][0]
         identity = ProviderIdentity(
             subject='microsoft-john',
@@ -528,14 +557,8 @@ class TestOAuthFlow:
             )
         assert 'error=invalid_state' in duplicate['Location']
         raw_code = _callback_fragment(first)['code'][0]
-        assert (
-            client.post(reverse('oauth-exchange'), {'code': raw_code}, format='json').status_code
-            == 200
-        )
-        assert (
-            client.post(reverse('oauth-exchange'), {'code': raw_code}, format='json').status_code
-            == 400
-        )
+        assert _exchange(client, raw_code).status_code == 200
+        assert _exchange(client, raw_code).status_code == 400
         attempt = OAuthLoginAttempt.objects.get()
         assert attempt.used_at is not None
         assert attempt.code_verifier == ''
@@ -626,7 +649,7 @@ class TestOAuthFlow:
             )
         raw_code = _callback_fragment(callback)['code'][0]
         OAuthExchangeCode.objects.update(expires_at=timezone.now() - timedelta(seconds=1))
-        response = client.post(reverse('oauth-exchange'), {'code': raw_code}, format='json')
+        response = _exchange(client, raw_code)
         assert response.status_code == 400
         assert response.data['code'] == 'invalid_exchange'
 
@@ -647,13 +670,10 @@ class TestOAuthFlow:
         user = User.objects.get(email=identity.email)
         user.is_active = False
         user.save(update_fields=('is_active',))
-        response = client.post(reverse('oauth-exchange'), {'code': raw_code}, format='json')
+        response = _exchange(client, raw_code)
         assert response.status_code == 403
         assert response.data['code'] == 'account_inactive'
-        assert (
-            client.post(reverse('oauth-exchange'), {'code': raw_code}, format='json').status_code
-            == 400
-        )
+        assert _exchange(client, raw_code).status_code == 400
 
     def test_link_exchange_requires_the_user_that_started_it_and_is_one_time(self):
         owner = User.objects.create_user(
@@ -664,7 +684,11 @@ class TestOAuthFlow:
         )
         owner_client = APIClient()
         owner_client.force_authenticate(user=owner)
-        start = owner_client.post(reverse('oauth-link-start', args=['github']), {}, format='json')
+        start = owner_client.post(
+            reverse('oauth-link-start', args=['github']),
+            {'password': LINK_PASSWORD},
+            format='json',
+        )
         state = parse_qs(urlparse(start.data['authorization_url']).query)['state'][0]
         identity = ProviderIdentity(
             subject='github-owner',
@@ -712,7 +736,11 @@ class TestOAuthFlow:
         )
         client = APIClient()
         client.force_authenticate(user=user)
-        start = client.post(reverse('oauth-link-start', args=['google']), {}, format='json')
+        start = client.post(
+            reverse('oauth-link-start', args=['google']),
+            {'password': LINK_PASSWORD},
+            format='json',
+        )
         state = parse_qs(urlparse(start.data['authorization_url']).query)['state'][0]
         identity = ProviderIdentity(
             subject='google-link-expired',
@@ -746,7 +774,11 @@ class TestOAuthFlow:
         )
         client = APIClient()
         client.force_authenticate(user=user)
-        start = client.post(reverse('oauth-link-start', args=['google']), {}, format='json')
+        start = client.post(
+            reverse('oauth-link-start', args=['google']),
+            {'password': LINK_PASSWORD},
+            format='json',
+        )
         state = parse_qs(urlparse(start.data['authorization_url']).query)['state'][0]
         identity = ProviderIdentity(
             subject='different-google-subject',
@@ -784,7 +816,7 @@ class TestOAuthFlow:
         client = APIClient()
         response = client.get(
             reverse('oauth-start', args=['google']),
-            {'next': unsafe_next},
+            {'next': unsafe_next, 'client_challenge': CLIENT_CHALLENGE},
         )
         assert response.status_code == 302
         assert OAuthLoginAttempt.objects.get().next_path == '/profile'
@@ -793,7 +825,7 @@ class TestOAuthFlow:
         client = APIClient()
         response = client.get(
             reverse('oauth-start', args=['google']),
-            {'next': '/orders?status=pending'},
+            {'next': '/orders?status=pending', 'client_challenge': CLIENT_CHALLENGE},
         )
         assert response['Cache-Control'] == 'no-store'
         assert response['Referrer-Policy'] == 'no-referrer'
@@ -811,10 +843,15 @@ class TestOAuthFlow:
         assert attempt.state_digest == hashlib.sha256(state.encode()).hexdigest()
         assert state not in attempt.state_digest
         assert attempt.next_path == '/orders?status=pending'
+        assert attempt.client_challenge == CLIENT_CHALLENGE
+        assert CLIENT_VERIFIER not in response['Location']
 
     @override_settings(SESSION_COOKIE_SECURE=True)
     def test_start_session_cookie_is_http_only_lax_and_secure(self):
-        response = APIClient().get(reverse('oauth-start', args=['google']))
+        response = APIClient().get(
+            reverse('oauth-start', args=['google']),
+            {'client_challenge': CLIENT_CHALLENGE},
+        )
         cookie = response.cookies[settings.SESSION_COOKIE_NAME]
         assert cookie['httponly'] is True
         assert cookie['samesite'] == 'Lax'
@@ -910,6 +947,163 @@ class TestOAuthFlow:
             SocialIdentity.objects.filter(provider='microsoft', subject='pairwise-subject').count()
             == 2
         )
+
+    def _login_code(self, client, subject='google-bound', challenge=CLIENT_CHALLENGE):
+        state = _start(client, 'google', challenge)
+        identity = ProviderIdentity(
+            subject=subject,
+            issuer='https://accounts.google.com',
+            email=f'{subject}@example.com',
+            email_verified=True,
+        )
+        with patch('apps.users.views.exchange_provider_code', return_value=identity):
+            callback = client.get(
+                reverse('oauth-callback', args=['google']),
+                {'state': state, 'code': 'valid-code'},
+            )
+        fragment = _callback_fragment(callback)
+        assert fragment['client_challenge'] == [challenge]
+        return fragment['code'][0]
+
+    @pytest.mark.parametrize(
+        'challenge',
+        (
+            None,
+            '',
+            CLIENT_CHALLENGE[:-1],
+            CLIENT_CHALLENGE + 'A',
+            CLIENT_CHALLENGE[:-1] + '=',
+            CLIENT_CHALLENGE[:-1] + '+',
+        ),
+    )
+    def test_login_start_requires_a_client_challenge(self, challenge):
+        params = {} if challenge is None else {'client_challenge': challenge}
+        response = APIClient().get(reverse('oauth-start', args=['google']), params)
+        assert response.status_code == 302
+        location = urlparse(response['Location'])
+        assert location.path == '/auth/callback'
+        assert parse_qs(location.query)['error'] == ['invalid_request']
+        assert response['Cache-Control'] == 'no-store'
+        assert not OAuthLoginAttempt.objects.exists()
+
+    def test_exchange_code_keeps_the_initiating_challenge(self):
+        code = self._login_code(APIClient())
+        assert OAuthExchangeCode.objects.get().client_challenge == CLIENT_CHALLENGE
+        assert CLIENT_VERIFIER not in code
+
+    def test_login_code_cannot_be_redeemed_by_another_browser(self):
+        # The attacker finishes sign-in in their own browser and sends the
+        # victim to /auth/callback#code=...; the victim's tab holds a
+        # different verifier (or none) and must not be signed in.
+        attacker_verifier = base64.urlsafe_b64encode(b'x' * 32).rstrip(b'=').decode('ascii')
+        code = self._login_code(APIClient(), challenge=_client_challenge(attacker_verifier))
+        victim = _exchange(APIClient(), code, verifier=CLIENT_VERIFIER)
+        assert victim.status_code == 400
+        assert victim.data['code'] == 'invalid_verifier'
+        assert 'access' not in victim.data
+        assert OAuthExchangeCode.objects.get().used_at is not None
+        # Single use: even the right verifier cannot redeem it afterwards.
+        assert _exchange(APIClient(), code, verifier=attacker_verifier).status_code == 400
+
+    @pytest.mark.parametrize(
+        'body',
+        (
+            {},
+            {'client_verifier': ''},
+            {'client_verifier': 'wrong-verifier'},
+            {'client_verifier': CLIENT_VERIFIER + 'A' * 200},
+            {'client_verifier': CLIENT_CHALLENGE},
+            # Values that are not strings are mismatches too, not field errors
+            # that would leave the code redeemable.
+            {'client_verifier': None},
+            {'client_verifier': True},
+            {'client_verifier': [CLIENT_VERIFIER]},
+            {'client_verifier': {'verifier': CLIENT_VERIFIER}},
+        ),
+    )
+    def test_missing_or_wrong_verifier_consumes_the_code(self, body):
+        client = APIClient()
+        code = self._login_code(client)
+        response = client.post(reverse('oauth-exchange'), {'code': code, **body}, format='json')
+        assert response.status_code == 400
+        assert response.data['code'] == 'invalid_verifier'
+        assert response['Cache-Control'] == 'no-store'
+        retry = _exchange(client, code)
+        assert retry.status_code == 400
+        assert retry.data['code'] == 'invalid_exchange'
+
+    def test_oauth_sign_in_starts_a_session_with_auth_time(self):
+        before = int(timezone.now().timestamp())
+        exchange = _exchange(APIClient(), self._login_code(APIClient()))
+        assert exchange.status_code == 200
+        auth_time = RefreshToken(exchange.data['refresh'])[AUTH_TIME_CLAIM]
+        assert before <= auth_time <= int(timezone.now().timestamp())
+        assert AccessToken(exchange.data['access'])[AUTH_TIME_CLAIM] == auth_time
+        assert exchange.data['user']['has_password'] is False
+
+    def test_attempt_without_challenge_cannot_finish_sign_in(self):
+        # Attempts created before browser binding existed carry no challenge.
+        client = APIClient()
+        state = _start(client, 'google')
+        OAuthLoginAttempt.objects.update(client_challenge='')
+        with patch('apps.users.views.exchange_provider_code') as provider:
+            response = client.get(
+                reverse('oauth-callback', args=['google']),
+                {'state': state, 'code': 'valid-code'},
+            )
+        assert 'error=invalid_request' in response['Location']
+        assert 'code=' not in urlparse(response['Location']).fragment
+        provider.assert_not_called()
+        assert not OAuthExchangeCode.objects.exists()
+        attempt = OAuthLoginAttempt.objects.get()
+        assert attempt.code_verifier == attempt.nonce == ''
+
+    def test_identity_unlinked_during_callback_issues_no_login_code(self):
+        user = User.objects.create_user('unlinked', 'unlinked@example.com', 'safe-password')
+        SocialIdentity.objects.create(
+            user=user,
+            provider='google',
+            issuer='https://accounts.google.com',
+            subject='google-unlinked',
+            email=user.email,
+            email_verified=True,
+        )
+        identity = ProviderIdentity(
+            subject='google-unlinked',
+            issuer='https://accounts.google.com',
+            email=user.email,
+            email_verified=True,
+        )
+
+        def resolve_then_unlink(*args, **kwargs):
+            resolved = resolve_social_user(*args, **kwargs)
+            SocialIdentity.objects.filter(user=user).delete()
+            return resolved
+
+        client = APIClient()
+        state = _start(client, 'google')
+        with (
+            patch('apps.users.views.exchange_provider_code', return_value=identity),
+            patch('apps.users.views.resolve_social_user', side_effect=resolve_then_unlink),
+        ):
+            response = client.get(
+                reverse('oauth-callback', args=['google']),
+                {'state': state, 'code': 'valid-code'},
+            )
+        assert 'error=expired' in response['Location']
+        assert not OAuthExchangeCode.objects.exists()
+
+    def test_link_start_ignores_client_challenge(self):
+        user = User.objects.create_user('link-bound', 'link-bound@example.com', LINK_PASSWORD)
+        client = APIClient()
+        client.force_authenticate(user)
+        response = client.post(
+            reverse('oauth-link-start', args=['google']),
+            {'password': LINK_PASSWORD, 'client_challenge': CLIENT_CHALLENGE},
+            format='json',
+        )
+        assert response.status_code == 200
+        assert OAuthLoginAttempt.objects.get().client_challenge == ''
 
 
 def _oidc_claims(**overrides):

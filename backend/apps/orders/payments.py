@@ -1,4 +1,29 @@
-from decimal import ROUND_HALF_UP, Decimal
+"""Payment attempts, order payment state and the refund lifecycle.
+
+Refund policy. A refund is a confirmed provider cancellation of a performed
+(paid) transaction, or a staff cash adjustment from paid to refunded. Once the
+order's authoritative payment is refunded, :func:`settle_refunded_order` runs
+in the same transaction as the payment change:
+
+* Fulfilment not started (pending or confirmed): the order is cancelled and its
+  reserved stock is returned exactly once, guarded by ``inventory_released_at``.
+* Fulfilment started (preparing, courier picked up, or the legacy processing
+  and shipped stages): the goods may already be cut or out for delivery, so
+  stock is not returned automatically and the reservation stays open. The
+  order keeps its stage with payment ``refunded``, which flags it for staff,
+  and a ``refund_stock_review`` payment event records the stage and items.
+  Such an order can neither advance (fulfilment needs a paid order) nor be paid
+  again; staff close it with the staff cancellation and decide there whether
+  the items return to stock.
+* Delivered or already cancelled orders keep their status and stock.
+
+In every case a loyalty award is reversed once through the ledger. Promotion
+usage is never restored. Repeated callbacks or adjustments are idempotent:
+the payment state machine admits a single paid-to-refunded change, and the
+settlement re-checks the locked order before changing anything.
+"""
+
+from decimal import Decimal
 
 from django.conf import settings
 from django.db import transaction
@@ -8,9 +33,10 @@ from rest_framework.exceptions import ValidationError
 from apps.marketplace.services import award_loyalty_points_if_eligible, reverse_order_loyalty
 from apps.products.models import Product
 
-from .models import Order, PaymentAttempt, PaymentEvent
+from .models import Order, OrderEvent, PaymentAttempt, PaymentEvent
 from .payment_providers import get_payment_provider
 from .payment_providers.test_provider import TestPaymentProvider
+from .pricing import price_units_to_uzs
 
 CASH_PAYMENT_PROVIDER = 'cash'
 TEST_PAYMENT_PROVIDER = TestPaymentProvider.provider_name
@@ -20,6 +46,16 @@ ACTIVE_PAYMENT_STATUSES = {
     PaymentAttempt.Status.PENDING,
     PaymentAttempt.Status.PROCESSING,
 }
+REFUND_RESTOCK_STATUSES = frozenset({Order.Status.PENDING, Order.Status.CONFIRMED})
+REFUND_REVIEW_STATUSES = frozenset(
+    {
+        Order.Status.PREPARING,
+        Order.Status.COURIER_PICKED_UP,
+        Order.Status.PROCESSING,
+        Order.Status.SHIPPED,
+    }
+)
+REFUND_STOCK_REVIEW_EVENT = 'refund_stock_review'
 
 PAYMENT_METHOD_DEFAULTS = {
     Order.PaymentMethod.CASH: {
@@ -99,7 +135,7 @@ def calculate_payment_amount(order: Order) -> Decimal:
     rate = Decimal(str(settings.PAYMENT_UZS_PER_PRICE_UNIT))
     if rate <= 0:
         raise ValidationError({'payment_amount': 'Payment conversion rate must be positive.'})
-    amount = (order.total_price * rate).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+    amount = price_units_to_uzs(order.total_price, rate)
     if amount <= 0:
         raise ValidationError({'payment_amount': 'Payment amount must be positive.'})
     return amount
@@ -164,6 +200,8 @@ def initialize_payment(
         raise ValidationError({'order': 'This order reservation has expired.'})
     if order.payment_status == Order.PaymentStatus.PAID:
         raise ValidationError({'payment_status': 'This order is already paid.'})
+    if order.payment_status == Order.PaymentStatus.REFUNDED:
+        raise ValidationError({'payment_status': 'A refunded order cannot be paid again.'})
 
     provider_name = (provider_name or settings.PAYMENT_PROVIDER).strip().lower()
     if provider_name not in SUPPORTED_REAL_PROVIDERS | {TEST_PAYMENT_PROVIDER}:
@@ -364,11 +402,7 @@ def transition_payment(
         order.paid_at = authoritative.paid_at
         order_fields.append('paid_at')
     order.save(update_fields=order_fields)
-    if order.payment_status == Order.PaymentStatus.REFUNDED:
-        reverse_order_loyalty(order)
-    elif (
-        order.payment_status == Order.PaymentStatus.PAID and order.status == Order.Status.DELIVERED
-    ):
+    if order.payment_status == Order.PaymentStatus.PAID and order.status == Order.Status.DELIVERED:
         award_loyalty_points_if_eligible(order)
 
     PaymentEvent.objects.create(
@@ -382,6 +416,8 @@ def transition_payment(
         metadata=metadata or {},
         actor=actor,
     )
+    if order.payment_status == Order.PaymentStatus.REFUNDED:
+        settle_refunded_order(order, payment=authoritative, source=source, actor=actor)
     if source == PaymentEvent.Source.PROVIDER and next_status != current:
         order_id = order.id
 
@@ -395,10 +431,11 @@ def transition_payment(
 
 
 @transaction.atomic
-def release_inventory_for_cancelled_order(order: Order) -> None:
+def release_inventory_for_cancelled_order(order: Order) -> bool:
+    """Cancel the order and return its reserved stock; False if nothing was released."""
     order = Order.objects.select_for_update().get(pk=order.pk)
     if order.inventory_released_at is not None or order.payment_status == Order.PaymentStatus.PAID:
-        return
+        return False
     items = list(order.items.all())
     product_ids = [item.product_id for item in items if item.product_id]
     products = Product.objects.select_for_update().order_by('pk').in_bulk(product_ids)
@@ -412,6 +449,89 @@ def release_inventory_for_cancelled_order(order: Order) -> None:
     order.inventory_released_at = timezone.now()
     order.save(update_fields=('status', 'inventory_released_at', 'updated_at'))
     reverse_order_loyalty(order)
+    return True
+
+
+@transaction.atomic
+def release_and_record_cancellation(order: Order, *, source: str, note: str, actor=None) -> bool:
+    """Release the reservation and add the cancellation to the order history.
+
+    For cancellations decided by payment events rather than by a person through
+    ``fulfillment.cancel_order``; the history row has the same shape.
+    """
+    order = Order.objects.select_for_update().get(pk=order.pk)
+    previous_status = order.status
+    if not release_inventory_for_cancelled_order(order):
+        return False
+    if previous_status != Order.Status.CANCELLED:
+        OrderEvent.record(
+            order,
+            OrderEvent.Kind.CANCELLED,
+            source=source,
+            actor=actor,
+            status_from=previous_status,
+            status_to=Order.Status.CANCELLED,
+            note=note,
+            metadata={'restocked': True},
+        )
+    return True
+
+
+@transaction.atomic
+def settle_refunded_order(
+    order: Order,
+    *,
+    payment: PaymentAttempt,
+    source: str = PaymentEvent.Source.SYSTEM,
+    actor=None,
+) -> Order:
+    """Apply the module's refund policy to an order whose payment is refunded.
+
+    ``payment`` is the refunded authoritative attempt; a staff review flag is
+    recorded against it. ``source`` and ``actor`` describe who recorded the
+    refund, for the order history. Safe to call repeatedly.
+    """
+    order = Order.objects.select_for_update().get(pk=order.pk)
+    if order.payment_status != Order.PaymentStatus.REFUNDED:
+        return order
+    if order.inventory_released_at is None:
+        if order.status in REFUND_RESTOCK_STATUSES:
+            release_and_record_cancellation(
+                order,
+                source=source,
+                actor=actor,
+                note='Payment refunded before fulfilment started.',
+            )
+        elif order.status in REFUND_REVIEW_STATUSES:
+            _flag_refund_for_stock_review(order, payment)
+    reverse_order_loyalty(order)
+    return Order.objects.get(pk=order.pk)
+
+
+def _flag_refund_for_stock_review(order: Order, payment: PaymentAttempt) -> None:
+    items = [
+        {
+            'product_id': item.product_id,
+            'product_name': item.product_name,
+            'quantity': item.quantity,
+        }
+        for item in order.items.order_by('pk')
+    ]
+    PaymentEvent.objects.get_or_create(
+        payment=payment,
+        external_event_id=f'{REFUND_STOCK_REVIEW_EVENT}:{order.pk}',
+        defaults={
+            'source': PaymentEvent.Source.SYSTEM,
+            'event_type': REFUND_STOCK_REVIEW_EVENT,
+            'status_from': payment.status,
+            'status_to': payment.status,
+            'message': (
+                f'Refunded while the order was "{order.status}". Stock was not returned. '
+                'Cancel the order and choose whether the items return to stock.'
+            ),
+            'metadata': {'order_status': order.status, 'items': items},
+        },
+    )
 
 
 @transaction.atomic

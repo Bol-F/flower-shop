@@ -1,6 +1,8 @@
 from typing import ClassVar
 
+from django import forms
 from django.contrib import admin, messages
+from django.db import models, transaction
 from django.db.models import F
 from django.utils import timezone
 from django.utils.html import format_html
@@ -10,6 +12,38 @@ from django.utils.translation import ngettext
 from apps.common.admin_forms import AutoSlugAdminForm
 
 from .models import Product
+from .stock import adjust_stock, resulting_stock
+
+
+class ProductAdminForm(AutoSlugAdminForm):
+    """Existing products change stock by a relative adjustment, never an absolute value.
+
+    An absolute stock posted from a page opened earlier would resurrect units that
+    checkout reserved (or drop units a cancellation released) in the meantime.
+    """
+
+    stock_adjustment = forms.IntegerField(
+        label=_('Stock adjustment'),
+        required=False,
+        help_text=_(
+            'Units to add (for example 10) or remove (for example -3). It is applied to '
+            'the stock at the moment you save, so orders and cancellations made while '
+            'this page was open are kept.'
+        ),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance._state.adding:
+            # New products set their initial stock directly.
+            self.fields.pop('stock_adjustment', None)
+
+    def clean_stock_adjustment(self):
+        adjustment = self.cleaned_data.get('stock_adjustment') or 0
+        # On submit the admin locks the row in get_object, so this is the value
+        # the adjustment will be applied to.
+        resulting_stock(self.instance.stock, adjustment)
+        return adjustment
 
 
 class StockLevelFilter(admin.SimpleListFilter):
@@ -35,7 +69,7 @@ class StockLevelFilter(admin.SimpleListFilter):
 
 @admin.register(Product)
 class ProductAdmin(admin.ModelAdmin):
-    form = AutoSlugAdminForm
+    form = ProductAdminForm
     list_display = (
         'thumbnail',
         'name',
@@ -51,7 +85,8 @@ class ProductAdmin(admin.ModelAdmin):
     search_help_text = _('Find flowers by name, description, slug, or florist.')
     prepopulated_fields: ClassVar[dict] = {'slug': ('name',)}
     autocomplete_fields = ('category', 'city', 'vendor')
-    list_editable = ('price', 'stock', 'is_available')
+    # Stock is not bulk-editable: see ProductAdminForm.
+    list_editable = ('price', 'is_available')
     list_select_related = ('category', 'city', 'vendor')
     date_hierarchy = 'created_at'
     list_per_page = 25
@@ -63,12 +98,81 @@ class ProductAdmin(admin.ModelAdmin):
         (
             _('Pricing & stock'),
             {
-                'fields': ('price', 'stock', 'low_stock_threshold', 'is_available'),
+                'fields': (
+                    'price',
+                    ('stock', 'stock_adjustment'),
+                    'low_stock_threshold',
+                    'is_available',
+                ),
             },
         ),
         (_('Image'), {'fields': ('image', 'preview')}),
         (_('Timestamps'), {'fields': ('created_at', 'updated_at'), 'classes': ('collapse',)}),
     )
+    add_fieldsets = (
+        (None, {'fields': ('name', 'slug', 'category', 'city', 'vendor', 'description')}),
+        (
+            _('Pricing & stock'),
+            {'fields': ('price', 'stock', 'low_stock_threshold', 'is_available')},
+        ),
+        (_('Image'), {'fields': ('image', 'preview')}),
+    )
+
+    def get_fieldsets(self, request, obj=None):
+        return self.fieldsets if obj is not None else self.add_fieldsets
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = super().get_readonly_fields(request, obj)
+        return (*fields, 'stock') if obj is not None else fields
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        formfield = super().formfield_for_dbfield(db_field, request, **kwargs)
+        if formfield is not None and not isinstance(db_field, models.FileField):
+            # Render the value this editor saw so changed_data compares against it
+            # rather than the row re-read on submit. Otherwise every field that
+            # changed elsewhere meanwhile (e.g. a product hidden by another staff
+            # member) looks edited and is overwritten, on untouched list rows too.
+            formfield.show_hidden_initial = True
+        return formfield
+
+    @transaction.atomic
+    def get_object(self, request, object_id, from_field=None):
+        obj = super().get_object(request, object_id, from_field)
+        if obj is not None and request.method == 'POST':
+            # The surrounding change-form transaction keeps this lock, so the stock
+            # adjustment is validated and applied against the same row.
+            return (
+                Product.objects.using(obj._state.db).select_for_update().filter(pk=obj.pk).first()
+            )
+        return obj
+
+    @transaction.atomic
+    def save_model(self, request, obj, form, change):
+        if not change:
+            super().save_model(request, obj, form, change)
+            return
+        concrete_fields = {
+            field.name for field in Product._meta.concrete_fields if not field.primary_key
+        }
+        # Stock only moves through the relative adjustment below.
+        changed_fields = (set(form.changed_data) & concrete_fields) - {'stock'}
+        if changed_fields:
+            # A full save would also write columns from this editor's snapshot.
+            obj.save(update_fields=[*changed_fields, 'updated_at'])
+        adjustment = form.cleaned_data.get('stock_adjustment') or 0
+        if adjustment:
+            before, after = adjust_stock(obj.pk, adjustment)
+            obj.stock = after
+            form.stock_change = (before, after)
+
+    def construct_change_message(self, request, form, formsets, add=False):
+        message = super().construct_change_message(request, form, formsets, add)
+        stock_change = getattr(form, 'stock_change', None)
+        if stock_change is not None:
+            # Keep the exact quantities in the admin history as an audit trail.
+            before, after = stock_change
+            message.append({'changed': {'fields': [f'stock from {before} to {after}']}})
+        return message
 
     @admin.display(description=_('Image'))
     def thumbnail(self, obj):

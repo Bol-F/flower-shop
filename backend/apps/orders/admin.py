@@ -3,10 +3,9 @@ from django.contrib import admin, messages
 from django.contrib.admin import helpers
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import Count
+from django.db.models import Q
 from django.template.response import TemplateResponse
 from django.urls import path
-from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
@@ -15,7 +14,13 @@ from rest_framework.exceptions import ValidationError
 from apps.marketplace.models import Courier
 
 from . import notifications
-from .fulfillment import assign_order_courier, change_order_status
+from .delivery_schedule import available_delivery_slots, delivery_now
+from .fulfillment import (
+    IN_FULFILLMENT_STATUSES,
+    assign_order_courier,
+    cancel_order,
+    change_order_status,
+)
 from .models import (
     DeliveryZone,
     NotificationLog,
@@ -37,6 +42,24 @@ class AssignCourierForm(forms.Form):
     )
 
 
+class CancelStartedOrdersForm(forms.Form):
+    reason = forms.CharField(
+        label=_('Reason'),
+        max_length=500,
+        widget=forms.Textarea(attrs={'rows': 3}),
+        help_text=_('Recorded in the order history, for example "Refunded by Payme".'),
+    )
+    restock = forms.TypedChoiceField(
+        label=_('Items'),
+        choices=(
+            ('1', _('Return the items to stock')),
+            ('0', _('Write the items off (already used or lost)')),
+        ),
+        coerce=lambda value: value == '1',
+        widget=forms.RadioSelect,
+    )
+
+
 class OrderAdminForm(forms.ModelForm):
     class Meta:
         model = Order
@@ -44,13 +67,8 @@ class OrderAdminForm(forms.ModelForm):
 
     def clean(self):
         cleaned = super().clean()
-        delivery_date = cleaned.get('delivery_date')
-        if (
-            'delivery_date' in self.changed_data
-            and delivery_date
-            and delivery_date < timezone.localdate()
-        ):
-            self.add_error('delivery_date', _('Delivery date cannot be in the past.'))
+        if {'delivery_date', 'delivery_time_slot'} & set(self.changed_data):
+            self._clean_delivery_schedule(cleaned)
         if {'delivery_lat', 'delivery_lng'} & set(self.changed_data):
             lat = cleaned.get('delivery_lat')
             lng = cleaned.get('delivery_lng')
@@ -58,12 +76,37 @@ class OrderAdminForm(forms.ModelForm):
                 self.add_error('delivery_lat', _('Set both map coordinates, or clear both.'))
         return cleaned
 
+    def _clean_delivery_schedule(self, cleaned):
+        """Apply checkout's Asia/Tashkent date and delivery-window rules to a reschedule.
+
+        Runs only when staff change the date or window, so unrelated edits to an
+        overdue order still save.
+        """
+        now = delivery_now()
+        delivery_date = cleaned.get('delivery_date')
+        delivery_time_slot = cleaned.get('delivery_time_slot')
+        if 'delivery_date' in self.changed_data and delivery_date and delivery_date < now.date():
+            self.add_error('delivery_date', _('Delivery date cannot be in the past.'))
+            return
+        if (
+            delivery_date
+            and delivery_time_slot
+            and delivery_time_slot not in available_delivery_slots(delivery_date, now=now)
+        ):
+            self.add_error(
+                'delivery_time_slot',
+                _('This delivery window has ended. Choose another time or date (Tashkent time).'),
+            )
+
 
 class OrderItemInline(admin.TabularInline):
     model = OrderItem
     extra = 0
     readonly_fields = ('product', 'product_name', 'product_price', 'quantity', 'subtotal')
     can_delete = False
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('product')
 
     @admin.display(description=_('Subtotal'))
     def subtotal(self, obj):
@@ -96,7 +139,21 @@ class NotificationLogInline(admin.TabularInline):
 class OrderEventInline(admin.TabularInline):
     model = OrderEvent
     extra = 0
-    readonly_fields = ('kind', 'created_at')
+    fields = (
+        'kind',
+        'source',
+        'status_from',
+        'status_to',
+        'actor',
+        'note',
+        'metadata',
+        'created_at',
+    )
+    readonly_fields = fields
+    can_delete = False
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('actor')
 
     def has_add_permission(self, request, obj=None):
         return False
@@ -134,6 +191,9 @@ class PaymentEventInline(admin.TabularInline):
     can_delete = False
     ordering = ('-created_at',)
 
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('actor')
+
     def has_add_permission(self, request, obj=None):
         return False
 
@@ -142,6 +202,19 @@ class PaymentEventInline(admin.TabularInline):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+class CourierListFilter(admin.RelatedFieldListFilter):
+    """Courier choices without one user query per courier (Courier.__str__ reads the email)."""
+
+    def field_choices(self, field, request, model_admin):
+        couriers = Courier.objects.select_related('user').complex_filter(
+            field.get_limit_choices_to()
+        )
+        ordering = self.field_admin_ordering(field, request, model_admin)
+        if ordering:
+            couriers = couriers.order_by(*ordering)
+        return [(courier.pk, str(courier)) for courier in couriers]
 
 
 class OrderAttentionFilter(admin.SimpleListFilter):
@@ -154,12 +227,23 @@ class OrderAttentionFilter(admin.SimpleListFilter):
             ('cash', _('Cash to collect')),
             ('courier', _('Courier not assigned')),
             ('overdue', _('Delivery overdue')),
+            ('refund', _('Refunded or unpaid in fulfilment: needs a staff decision')),
         )
 
     def queryset(self, request, queryset):
-        if self.value() not in {'payment', 'cash', 'courier', 'overdue'}:
+        if self.value() not in {'payment', 'cash', 'courier', 'overdue', 'refund'}:
             return queryset
         active = queryset.exclude(status__in=(Order.Status.DELIVERED, Order.Status.CANCELLED))
+        if self.value() == 'refund':
+            # Such orders can neither advance nor be paid again, and keep their
+            # stock reserved until staff cancel them.
+            return active.filter(
+                Q(payment_status=Order.PaymentStatus.REFUNDED)
+                | Q(
+                    payment_status=Order.PaymentStatus.FAILED,
+                    status__in=IN_FULFILLMENT_STATUSES,
+                )
+            )
         if self.value() == 'payment':
             return active.exclude(payment_method=Order.PaymentMethod.CASH).filter(
                 payment_status__in=(
@@ -175,7 +259,7 @@ class OrderAttentionFilter(admin.SimpleListFilter):
             ).exclude(status=Order.Status.CANCELLED)
         if self.value() == 'courier':
             return active.filter(assigned_courier__isnull=True)
-        return active.filter(delivery_date__lt=timezone.localdate())
+        return active.filter(delivery_date__lt=delivery_now().date())
 
 
 @admin.register(DeliveryZone)
@@ -187,6 +271,14 @@ class DeliveryZoneAdmin(admin.ModelAdmin):
     list_per_page = 25
     list_editable = ('city', 'fee', 'is_active', 'requires_manual_confirmation')
     list_select_related = ('city',)
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        formfield = super().formfield_for_foreignkey(db_field, request, **kwargs)
+        if db_field.name == 'city' and formfield is not None:
+            # list_editable copies this field into every row; evaluate the
+            # cities once per request instead of once per rendered select.
+            formfield.choices = list(formfield.choices)
+        return formfield
 
 
 @admin.register(NotificationLog)
@@ -202,7 +294,7 @@ class NotificationLogAdmin(admin.ModelAdmin):
         'sent_at',
     )
     list_filter = ('event_type', 'channel', 'status', 'created_at')
-    list_select_related = ('related_order',)
+    list_select_related = ('related_order__user',)
     list_per_page = 25
     search_help_text = _('Find notifications by order number, recipient, or message.')
     search_fields = (
@@ -250,7 +342,7 @@ class OrderAdmin(admin.ModelAdmin):
         OrderAttentionFilter,
         'city',
         'vendor',
-        'assigned_courier',
+        ('assigned_courier', CourierListFilter),
         'status',
         'payment_method',
         'payment_status',
@@ -277,7 +369,6 @@ class OrderAdmin(admin.ModelAdmin):
     search_help_text = _(
         'Find an order by number, customer, recipient, phone, address, or florist.'
     )
-    list_select_related = ('user', 'city', 'vendor', 'assigned_courier', 'delivery_zone')
     date_hierarchy = 'created_at'
     list_per_page = 25
     readonly_fields = (
@@ -314,6 +405,7 @@ class OrderAdmin(admin.ModelAdmin):
         'mark_preparing',
         'mark_courier_picked_up',
         'mark_delivered',
+        'cancel_started_orders',
     )
 
     fieldsets = (
@@ -381,11 +473,14 @@ class OrderAdmin(admin.ModelAdmin):
     )
 
     def get_queryset(self, request):
+        # ChangeList skips list_select_related once a queryset already has
+        # select_related, so every join the list rows and __str__ need is here.
+        # Keep aggregates out: the dashboard and every changelist count reuse
+        # this queryset.
         return (
             super()
             .get_queryset(request)
-            .select_related('city', 'vendor', 'assigned_courier', 'delivery_zone')
-            .annotate(_item_count=Count('items'))
+            .select_related('user', 'city', 'vendor', 'assigned_courier__user', 'delivery_zone')
         )
 
     @transaction.atomic
@@ -393,7 +488,8 @@ class OrderAdmin(admin.ModelAdmin):
         obj = super().get_object(request, object_id, from_field)
         if obj is not None and request.method == 'POST':
             # The surrounding Django change-form transaction retains this lock.
-            # Re-read without the list query's aggregate before deriving fields.
+            # Lock only the order row: FOR UPDATE cannot target the nullable
+            # side of the list queryset's outer joins on PostgreSQL.
             return Order.objects.using(obj._state.db).select_for_update().filter(pk=obj.pk).first()
         return obj
 
@@ -505,10 +601,6 @@ class OrderAdmin(admin.ModelAdmin):
             open_url,
             embed_url,
         )
-
-    @admin.display(description=_('Items'))
-    def item_count(self, obj):
-        return obj._item_count
 
     @admin.display(description=_('Delivery'), ordering='delivery_date')
     def delivery_schedule(self, obj):
@@ -623,7 +715,9 @@ class OrderAdmin(admin.ModelAdmin):
         skipped = []
         for order in queryset:
             try:
-                order, changed = change_order_status(order, status)
+                order, changed = change_order_status(
+                    order, status, actor=request.user, source=OrderEvent.Source.ADMIN
+                )
             except ValidationError:
                 skipped.append(order.id)
                 continue
@@ -638,6 +732,64 @@ class OrderAdmin(admin.ModelAdmin):
             else:
                 skipped.append(order.id)
         self._action_feedback(request, updated, skipped, _('Fulfillment status updated'))
+
+    @admin.action(
+        description=_('Cancel selected orders in fulfilment (refunded or failed delivery)'),
+        permissions=['change'],
+    )
+    def cancel_started_orders(self, request, queryset):
+        """Close preparing or courier orders whose payment no longer stands.
+
+        Staff give a reason and decide whether the items return to stock; paid
+        orders and orders with a payment confirmation in progress are skipped.
+        """
+        selected_ids = list(queryset.order_by('pk').values_list('pk', flat=True))
+        if not selected_ids:
+            return None
+        if len(selected_ids) > 200:
+            self.message_user(request, _('Select at most 200 orders at a time.'), messages.ERROR)
+            return None
+        form = CancelStartedOrdersForm(request.POST if 'apply' in request.POST else None)
+        if 'apply' in request.POST and form.is_valid():
+            reason = form.cleaned_data['reason']
+            restock = form.cleaned_data['restock']
+            updated = 0
+            skipped = []
+            for order in queryset.order_by('pk'):
+                if order.status not in IN_FULFILLMENT_STATUSES:
+                    skipped.append(order.id)
+                    continue
+                try:
+                    order = cancel_order(
+                        order,
+                        source=OrderEvent.Source.ADMIN,
+                        actor=request.user,
+                        reason=reason,
+                        restock=restock,
+                    )
+                except ValidationError:
+                    skipped.append(order.id)
+                    continue
+                outcome = _('items returned to stock') if restock else _('items written off')
+                self.log_change(
+                    request,
+                    order,
+                    _('Cancelled during fulfilment (%(outcome)s): %(reason)s')
+                    % {'outcome': outcome, 'reason': reason},
+                )
+                updated += 1
+            self._action_feedback(request, updated, skipped, _('Order cancelled'))
+            return None
+        context = {
+            **self.admin_site.each_context(request),
+            'title': _('Cancel orders in fulfilment'),
+            'opts': self.model._meta,
+            'form': form,
+            'orders': queryset.order_by('pk'),
+            'selected_ids': selected_ids,
+            'action_checkbox_name': helpers.ACTION_CHECKBOX_NAME,
+        }
+        return TemplateResponse(request, 'admin/orders/order/cancel_started_orders.html', context)
 
     def _action_feedback(self, request, updated, skipped, action):
         if updated:
@@ -664,7 +816,7 @@ class PaymentAttemptAdmin(admin.ModelAdmin):
     list_filter = ('provider', 'status', 'currency', 'created_at')
     search_fields = ('public_id', 'external_payment_id', 'provider_reference', 'order__id')
     search_help_text = _('Find a payment by reference or order number.')
-    list_select_related = ('order',)
+    list_select_related = ('order__user',)
     list_per_page = 25
     readonly_fields = tuple(field.name for field in PaymentAttempt._meta.fields)
     inlines = (PaymentEventInline,)

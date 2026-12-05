@@ -7,10 +7,10 @@ from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.db.models import F
 from django.urls import NoReverseMatch, reverse
-from django.utils import timezone
 from django.utils.translation import gettext as _
 
 from apps.contact.models import UserMessage
+from apps.orders.delivery_schedule import delivery_now
 from apps.orders.models import Order
 from apps.products.models import Product
 
@@ -45,7 +45,9 @@ def _filtered_url(url, **filters):
 def flower_dashboard(context):
     """Use the same permissions and row visibility as the registered admin views."""
     dashboard = {
-        'today': timezone.localdate(),
+        # Delivery dates are Tashkent calendar days, like the order admin's
+        # overdue filter; TIME_ZONE (UTC) would show yesterday until 05:00.
+        'today': delivery_now().date(),
         'cards': [],
         'recent_orders': [],
         'stock_items': [],

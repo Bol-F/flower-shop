@@ -7,6 +7,7 @@ from rest_framework.exceptions import ValidationError
 
 from apps.marketplace.models import WishlistItem
 from apps.products.models import Product
+from .limits import exceeds_item_quantity_limit, item_quantity_limit_message, max_item_quantity
 from .models import Cart, CartItem, GuestSelectionMerge
 
 
@@ -117,7 +118,7 @@ def merge_guest_selections(*, user, merge_id, items, wishlist):
             continue
         existing = current.get(product.pk)
         wanted = (existing.quantity if existing else 0) + quantity
-        final_quantity = min(wanted, product.stock)
+        final_quantity = min(wanted, product.stock, max_item_quantity())
         if final_quantity != wanted:
             adjusted.append(slug)
         if existing:
@@ -159,3 +160,6 @@ def _ensure_stock(product: Product, quantity: int) -> None:
         raise ValidationError('Quantity must be greater than 0.')
     if quantity > product.stock:
         raise ValidationError(f'Only {product.stock} item(s) available for "{product.name}".')
+    # Checked on the resulting line quantity: repeated adds accumulate.
+    if exceeds_item_quantity_limit(quantity):
+        raise ValidationError({'quantity': [item_quantity_limit_message(product.name)]})

@@ -1,0 +1,28 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block content %}
+  <div id="content-main">
+    <p>{% blocktranslate count count=selected_ids|length %}Cancel {{ count }} selected order that is already in fulfilment.{% plural %}Cancel {{ count }} selected orders that are already in fulfilment.{% endblocktranslate %}</p>
+    <p>{% translate "Only orders that are preparing or with the courier and are not paid (refunded, or a failed delivery) can be cancelled here. Other selected orders are skipped." %}</p>
+    <ul>
+      {% for order in orders %}
+        <li>#{{ order.pk }}: {{ order.get_status_display }} · {{ order.get_payment_method_display }} · {{ order.get_payment_status_display }}</li>
+      {% endfor %}
+    </ul>
+    <form method="post">
+      {% csrf_token %}
+      {{ form.as_p }}
+      <input type="hidden" name="action" value="cancel_started_orders">
+      <input type="hidden" name="select_across" value="0">
+      <input type="hidden" name="apply" value="1">
+      {% for pk in selected_ids %}
+        <input type="hidden" name="{{ action_checkbox_name }}" value="{{ pk }}">
+      {% endfor %}
+      <div class="submit-row">
+        <input type="submit" value="{% translate 'Cancel orders' %}" class="default">
+        <a href="../">{% translate 'Go back' %}</a>
+      </div>
+    </form>
+  </div>
+{% endblock %}

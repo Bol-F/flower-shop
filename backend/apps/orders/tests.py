@@ -112,14 +112,18 @@ class TestOrderCreation:
 
         assert isinstance(provider, TestPaymentProvider)
 
-    def test_create_order_success(self, api_client, user, cart_with_item):
+    def test_create_order_success(
+        self, api_client, user, cart_with_item, django_capture_on_commit_callbacks
+    ):
         api_client.force_authenticate(user=user)
         url = reverse('order-create')
-        response = api_client.post(
-            url,
-            order_payload(),
-            format='json',
-        )
+        # Order notifications are sent once checkout commits.
+        with django_capture_on_commit_callbacks(execute=True):
+            response = api_client.post(
+                url,
+                order_payload(),
+                format='json',
+            )
         assert response.status_code == status.HTTP_201_CREATED
         assert Order.objects.filter(user=user).count() == 1
         assert response.data['total_price'] == '39.98'
@@ -527,7 +531,7 @@ class TestOrderCreation:
         assert len(response.data['results']) == 1
 
     def test_staff_can_update_order_to_courier_picked_up(
-        self, api_client, user, staff_user, cart_with_item
+        self, api_client, user, staff_user, cart_with_item, django_capture_on_commit_callbacks
     ):
         api_client.force_authenticate(user=user)
         create_response = api_client.post(
@@ -537,21 +541,24 @@ class TestOrderCreation:
         )
 
         api_client.force_authenticate(user=staff_user)
-        response = api_client.patch(
-            reverse('order-status-update', args=[create_response.data['id']]),
-            {'status': Order.Status.COURIER_PICKED_UP},
-            format='json',
-        )
+        # The status notification is sent after commit, i.e. after the response
+        # has been serialized, so it is asserted on the log table.
+        with django_capture_on_commit_callbacks(execute=True):
+            response = api_client.patch(
+                reverse('order-status-update', args=[create_response.data['id']]),
+                {'status': Order.Status.COURIER_PICKED_UP},
+                format='json',
+            )
 
         assert response.status_code == status.HTTP_200_OK
         assert response.data['status'] == Order.Status.COURIER_PICKED_UP
         courier_step = response.data['status_timeline'][3]
         assert courier_step['active'] is True
         assert response.data['status_timeline'][2]['completed'] is True
-        assert any(
-            log['event'] == NotificationLog.Event.COURIER_PICKED_UP
-            for log in response.data['notification_logs']
-        )
+        assert NotificationLog.objects.filter(
+            related_order_id=create_response.data['id'],
+            event_type=NotificationLog.Event.COURIER_PICKED_UP,
+        ).exists()
         assert response.data['courier_picked_up_at'] is not None
 
     def test_staff_can_assign_courier(
@@ -597,9 +604,21 @@ class TestOrderCreation:
             format='json',
         )
 
+        # Points need a recorded payment: an unpaid cash delivery earns nothing yet.
         user.refresh_from_db()
         assert response.status_code == status.HTTP_200_OK
         assert response.data['delivered_at'] is not None
+        assert response.data['loyalty_points_earned'] == 0
+        assert user.loyalty_points == 0
+
+        response = api_client.patch(
+            reverse('order-payment-status-update', args=[create_response.data['id']]),
+            {'payment_status': Order.PaymentStatus.PAID, 'reason': 'Cash collected by courier.'},
+            format='json',
+        )
+
+        user.refresh_from_db()
+        assert response.status_code == status.HTTP_200_OK
         assert response.data['loyalty_points_earned'] > 0
         assert user.loyalty_points == response.data['loyalty_points_earned']
 
@@ -636,6 +655,7 @@ class TestOrderCreation:
                 'payment_status': Order.PaymentStatus.PAID,
                 'payment_provider': 'manual',
                 'payment_reference': 'staff-receipt-001',
+                'reason': 'Cash received by courier',
             },
             format='json',
         )
@@ -661,7 +681,7 @@ class TestOrderCreation:
         api_client.force_authenticate(user=staff_user)
         response = api_client.patch(
             reverse('order-payment-status-update', args=[create_response.data['id']]),
-            {'payment_status': Order.PaymentStatus.FAILED},
+            {'payment_status': Order.PaymentStatus.FAILED, 'reason': 'Customer refused to pay'},
             format='json',
         )
 
@@ -722,12 +742,12 @@ class TestOrderCreation:
         api_client.force_authenticate(user=staff_user)
         paid_response = api_client.patch(
             reverse('order-payment-status-update', args=[create_response.data['id']]),
-            {'payment_status': Order.PaymentStatus.PAID},
+            {'payment_status': Order.PaymentStatus.PAID, 'reason': 'Cash received by courier'},
             format='json',
         )
         failed_response = api_client.patch(
             reverse('order-payment-status-update', args=[create_response.data['id']]),
-            {'payment_status': Order.PaymentStatus.FAILED},
+            {'payment_status': Order.PaymentStatus.FAILED, 'reason': 'Recorded by mistake'},
             format='json',
         )
 
@@ -785,18 +805,19 @@ class TestOrderCreation:
         assert 'disabled' in telegram_log.error_message
 
     def test_order_creation_creates_email_notification_log(
-        self, settings, api_client, user, cart_with_item
+        self, settings, api_client, user, cart_with_item, django_capture_on_commit_callbacks
     ):
         settings.NOTIFICATIONS_ENABLED = True
         settings.EMAIL_NOTIFICATIONS_ENABLED = False
         settings.TELEGRAM_NOTIFICATIONS_ENABLED = False
         api_client.force_authenticate(user=user)
 
-        response = api_client.post(
-            reverse('order-create'),
-            order_payload(),
-            format='json',
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            response = api_client.post(
+                reverse('order-create'),
+                order_payload(),
+                format='json',
+            )
 
         assert response.status_code == status.HTTP_201_CREATED
         email_log = NotificationLog.objects.get(
@@ -900,7 +921,7 @@ class TestOrderCreation:
         assert 'SMTP unavailable' in email_log.error_message
 
     def test_checkout_succeeds_if_email_sending_fails(
-        self, settings, api_client, user, cart_with_item
+        self, settings, api_client, user, cart_with_item, django_capture_on_commit_callbacks
     ):
         settings.NOTIFICATIONS_ENABLED = True
         settings.EMAIL_NOTIFICATIONS_ENABLED = True
@@ -911,9 +932,13 @@ class TestOrderCreation:
         settings.DEFAULT_FROM_EMAIL = 'orders@example.com'
         api_client.force_authenticate(user=user)
 
-        with patch(
-            'apps.orders.notification_services.send_mail',
-            side_effect=RuntimeError('SMTP unavailable'),
+        # The patch must still be active when the after-commit send runs.
+        with (
+            patch(
+                'apps.orders.notification_services.send_mail',
+                side_effect=RuntimeError('SMTP unavailable'),
+            ),
+            django_capture_on_commit_callbacks(execute=True),
         ):
             response = api_client.post(
                 reverse('order-create'),
@@ -1014,7 +1039,7 @@ class TestOrderCreation:
         ] == [NotificationLog.Status.SKIPPED, NotificationLog.Status.SKIPPED]
 
     def test_order_creation_triggers_telegram_notification_when_enabled(
-        self, settings, api_client, user, cart_with_item
+        self, settings, api_client, user, cart_with_item, django_capture_on_commit_callbacks
     ):
         settings.NOTIFICATIONS_ENABLED = True
         settings.EMAIL_NOTIFICATIONS_ENABLED = False
@@ -1025,9 +1050,10 @@ class TestOrderCreation:
         response.json.return_value = {'ok': True, 'result': {'message_id': 1}}
 
         api_client.force_authenticate(user=user)
-        with patch(
-            'apps.orders.notification_services.requests.post', return_value=response
-        ) as post:
+        with (
+            patch('apps.orders.notification_services.requests.post', return_value=response) as post,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
             create_response = api_client.post(
                 reverse('order-create'),
                 order_payload(),

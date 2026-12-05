@@ -21,7 +21,7 @@ class UserMessageAdmin(admin.ModelAdmin):
     search_fields = ('user__email', 'user__username', 'subject', 'body')
     list_select_related = ('user',)
     readonly_fields = ('user', 'subject', 'body', 'is_from_admin', 'created_at', 'replied_at')
-    ordering = ('-created_at',)
+    ordering = ('-created_at', '-id')
     date_hierarchy = 'created_at'
     list_per_page = 25
     actions = ('mark_selected_read',)

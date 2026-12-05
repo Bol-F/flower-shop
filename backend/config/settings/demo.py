@@ -26,6 +26,8 @@ if RENDER_EXTERNAL_HOSTNAME and RENDER_EXTERNAL_HOSTNAME not in ALLOWED_HOSTS:
 
 if not ALLOWED_HOSTS or '*' in ALLOWED_HOSTS:
     raise ImproperlyConfigured('Demo ALLOWED_HOSTS must be explicit.')
+if REST_FRAMEWORK['NUM_PROXIES'] < 0:
+    raise ImproperlyConfigured('API_THROTTLE_PROXY_COUNT must be nonnegative.')
 if not FRONTEND_URL.startswith('https://'):
     raise ImproperlyConfigured('Demo FRONTEND_URL must use HTTPS.')
 if FRONTEND_URL not in CORS_ALLOWED_ORIGINS:
@@ -57,7 +59,9 @@ EMAIL_NOTIFICATIONS_ENABLED = False
 TELEGRAM_NOTIFICATIONS_ENABLED = False
 
 # A single Render web process is enough for the demo. Real deployments should
-# use managed Redis and separate Celery workers instead.
+# use managed Redis and separate Celery workers instead. Abandoned reservations
+# are released by the render.yaml cron job (release_expired_reservations), not
+# by Celery beat.
 CHANNEL_LAYERS = {
     'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'},
 }
@@ -75,6 +79,8 @@ STORAGES = {
 # start. This is deliberately not an upload-storage solution.
 DEMO_SERVE_MEDIA = True
 
+# render.yaml sets API_THROTTLE_PROXY_COUNT for Render's proxy; health probes
+# stay reachable over plain HTTP via base.SECURE_REDIRECT_EXEMPT.
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 SECURE_SSL_REDIRECT = True
 SESSION_COOKIE_SECURE = True

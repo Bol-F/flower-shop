@@ -1,11 +1,15 @@
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.forms import UserCreationForm
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import transaction
+from django.db import router, transaction
 from django.utils.translation import gettext_lazy as _
 
 from .models import SocialIdentity, User
+
+# Balances change only through the locked loyalty ledger workflow
+# (apps.marketplace.services); an admin form would write a stale snapshot.
+LEDGER_MANAGED_FIELDS = ('loyalty_points', 'loyalty_points_debt')
 
 
 class FlowerUserCreationForm(UserCreationForm):
@@ -66,11 +70,20 @@ class UserAdmin(BaseUserAdmin):
     list_filter = ('is_active', 'is_staff', 'language', 'currency')
     search_fields = ('email', 'username', 'phone')
     ordering = ('-date_joined',)
-    readonly_fields = ('last_login', 'date_joined')
+    readonly_fields = ('last_login', 'date_joined', *LEDGER_MANAGED_FIELDS)
     fieldsets = BaseUserAdmin.fieldsets + (
         (
             _('Extra info'),
-            {'fields': ('phone', 'address', 'city', 'language', 'currency', 'loyalty_points')},
+            {
+                'fields': (
+                    'phone',
+                    'address',
+                    'city',
+                    'language',
+                    'currency',
+                    *LEDGER_MANAGED_FIELDS,
+                )
+            },
         ),
     )
 
@@ -92,7 +105,10 @@ class UserAdmin(BaseUserAdmin):
         editable_fields = {
             field.name
             for field in obj._meta.concrete_fields
-            if field.editable and not field.primary_key and field.name != 'password'
+            if field.editable
+            and not field.primary_key
+            and field.name != 'password'
+            and field.name not in LEDGER_MANAGED_FIELDS
         }
         changed_fields = editable_fields.intersection(form.changed_data)
         # Admin password reset has its own form/view. A normal account edit
@@ -117,7 +133,7 @@ class UserAdmin(BaseUserAdmin):
         fields = super().get_readonly_fields(request, obj)
         if request.user.is_superuser:
             return fields
-        return (*fields, 'loyalty_points', 'is_staff', 'is_superuser', 'groups', 'user_permissions')
+        return (*fields, 'is_staff', 'is_superuser', 'groups', 'user_permissions')
 
     def has_change_permission(self, request, obj=None):
         if obj is not None and (obj.is_staff or obj.is_superuser) and not request.user.is_superuser:
@@ -143,10 +159,51 @@ class SocialIdentityAdmin(admin.ModelAdmin):
     )
     list_filter = ('provider', 'email_verified', 'created_at')
     search_fields = ('issuer', 'subject', 'email', 'user__email', 'user__username')
+    list_select_related = ('user',)
     readonly_fields = tuple(field.name for field in SocialIdentity._meta.fields)
 
     def has_add_permission(self, request):
         return False
 
     def has_delete_permission(self, request, obj=None):
-        return False
+        # Superusers can remove an identity linked without the owner's consent.
+        return request.user.is_active and request.user.is_superuser
+
+    def delete_model(self, request, obj):
+        self._delete_identities(request, [obj])
+
+    def delete_queryset(self, request, queryset):
+        self._delete_identities(request, list(queryset))
+
+    def _delete_identities(self, request, identities):
+        """Delete identities and end every session they could have started.
+
+        Account rows are locked first (in primary-key order), then credentials
+        change, matching the OAuth exchange and password-change lock order.
+        """
+        database = router.db_for_write(SocialIdentity)
+        stranded = []
+        with transaction.atomic(using=database):
+            users = list(
+                User.objects.using(database)
+                .select_for_update()
+                .filter(pk__in={identity.user_id for identity in identities})
+                .order_by('pk')
+            )
+            SocialIdentity.objects.using(database).filter(
+                pk__in=[identity.pk for identity in identities]
+            ).delete()
+            for user in users:
+                user._revoke_password_credentials(database)
+                if (
+                    not user.has_usable_password()
+                    and not SocialIdentity.objects.using(database).filter(user=user).exists()
+                ):
+                    stranded.append(user.email)
+        for email in stranded:
+            self.message_user(
+                request,
+                _('%(email)s has no remaining sign-in method until a password is set.')
+                % {'email': email},
+                messages.WARNING,
+            )

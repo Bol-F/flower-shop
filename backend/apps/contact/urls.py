@@ -13,6 +13,11 @@ urlpatterns = [
     path('my-messages/', views.MyMessagesView.as_view(), name='contact-my-list'),
     path('admin/messages/', views.AdminMessageListView.as_view(), name='contact-admin-list'),
     path(
+        'admin/messages/unread-count/',
+        views.AdminUnreadCountView.as_view(),
+        name='contact-admin-unread-count',
+    ),
+    path(
         'admin/messages/<int:pk>/',
         views.AdminMessageDetailView.as_view(),
         name='contact-admin-detail',

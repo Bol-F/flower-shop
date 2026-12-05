@@ -1,6 +1,7 @@
 from django.db.models import Avg, Count
 from django.shortcuts import get_object_or_404
-from rest_framework import permissions, status
+from rest_framework import generics, permissions, status
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
@@ -11,11 +12,26 @@ from apps.products.models import Product
 from .models import Review
 from .serializers import ReviewSerializer, ReviewWriteSerializer
 
+REVIEWS_PAGE_SIZE = 10
+
+
+class ReviewPagination(PageNumberPagination):
+    page_size = REVIEWS_PAGE_SIZE
+
+
+def product_reviews(product_id):
+    return (
+        Review.objects.filter(product=product_id)
+        .select_related('user')
+        .order_by('-created_at', '-id')
+    )
+
 
 def product_summary(product_id, request):
-    """Everything the product page needs in one payload: the rating
-    aggregate, the caller's own review and the full comment list."""
-    reviews = Review.objects.filter(product=product_id).select_related('user')
+    """Everything the product page needs in one payload: the rating aggregate
+    and the caller's own review (both over all reviews) plus the newest page of
+    comments. Later pages come from ProductReviewListView."""
+    reviews = product_reviews(product_id)
     agg = reviews.aggregate(average=Avg('rating'), count=Count('id'))
 
     my_review = None
@@ -30,7 +46,10 @@ def product_summary(product_id, request):
         'rating_average': round(agg['average'], 1) if agg['average'] else None,
         'rating_count': agg['count'],
         'my_review': my_review,
-        'reviews': ReviewSerializer(reviews, many=True, context={'request': request}).data,
+        'reviews': ReviewSerializer(
+            reviews[:REVIEWS_PAGE_SIZE], many=True, context={'request': request}
+        ).data,
+        'reviews_next_page': 2 if agg['count'] > REVIEWS_PAGE_SIZE else None,
     }
 
 
@@ -50,6 +69,21 @@ class ProductSocialView(APIView):
     def get(self, request, product_id):
         require_catalog_product(product_id, request)
         return Response(product_summary(product_id, request))
+
+
+class ProductReviewListView(generics.ListAPIView):
+    """GET a page of a product's reviews, newest first (``?page=N``)."""
+
+    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    serializer_class = ReviewSerializer
+    pagination_class = ReviewPagination
+    # The order is part of the contract with the summary's first page.
+    filter_backends = []
+
+    def get_queryset(self):
+        product_id = self.kwargs['product_id']
+        require_catalog_product(product_id, self.request)
+        return product_reviews(product_id)
 
 
 class ReviewView(APIView):

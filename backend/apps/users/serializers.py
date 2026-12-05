@@ -3,11 +3,22 @@ from django.core.validators import MaxLengthValidator
 from django.db import IntegrityError, transaction
 from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
-from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenRefreshSerializer
+from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.serializers import (
+    TokenBlacklistSerializer,
+    TokenObtainPairSerializer,
+    TokenRefreshSerializer,
+)
 from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.utils import get_md5_hash_password
 
+from apps.marketplace.models import City
+
 from .models import User
+from .tokens import AUTH_TIME_CLAIM, SessionRefreshToken, session_age_exceeded
+
+# A refresh token carries a small fixed claim set; reject oversized bodies early.
+MAX_REFRESH_TOKEN_LENGTH = 16384
 
 
 class RegisterSerializer(serializers.ModelSerializer):
@@ -77,6 +88,7 @@ class RegisterSerializer(serializers.ModelSerializer):
 
 class UserProfileSerializer(serializers.ModelSerializer):
     social_identities = serializers.SerializerMethodField()
+    has_password = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -94,8 +106,27 @@ class UserProfileSerializer(serializers.ModelSerializer):
             'is_staff',
             'date_joined',
             'social_identities',
+            'has_password',
         )
         read_only_fields = ('id', 'email', 'loyalty_points', 'is_staff', 'date_joined')
+
+    def validate_city(self, value):
+        # Only a change is checked, so accounts holding a city that has since
+        # been deactivated can still save their other profile fields.
+        if self.instance is not None and value == self.instance.city:
+            return value
+        candidate = value.strip()
+        active = City.objects.filter(is_active=True)
+        city = None
+        if candidate:
+            # Store the canonical City.name, the form the city list shows.
+            city = (
+                active.filter(name__iexact=candidate).first()
+                or active.filter(slug__iexact=candidate).first()
+            )
+        if city is None:
+            raise serializers.ValidationError('Choose one of the cities we deliver to.')
+        return city.name
 
     def update(self, instance, validated_data):
         for field, value in validated_data.items():
@@ -115,6 +146,9 @@ class UserProfileSerializer(serializers.ModelSerializer):
             }
             for identity in obj.social_identities.all()
         ]
+
+    def get_has_password(self, obj) -> bool:
+        return obj.has_usable_password()
 
 
 class ChangePasswordSerializer(serializers.Serializer):
@@ -149,6 +183,9 @@ class ChangePasswordSerializer(serializers.Serializer):
 
 
 class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
+    # Password sign-in starts a new session: auth_time defaults to now.
+    token_class = SessionRefreshToken
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields[self.username_field].max_length = 254
@@ -176,7 +213,10 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
 
 
 class CustomTokenRefreshSerializer(TokenRefreshSerializer):
-    refresh = serializers.CharField(max_length=16384, trim_whitespace=False)
+    refresh = serializers.CharField(max_length=MAX_REFRESH_TOKEN_LENGTH, trim_whitespace=False)
+    # Keeps auth_time through rotation and never extends a session issued
+    # without it (see SessionRefreshToken).
+    token_class = SessionRefreshToken
 
     @transaction.atomic
     def validate(self, attrs):
@@ -190,9 +230,60 @@ class CustomTokenRefreshSerializer(TokenRefreshSerializer):
             api_settings.REVOKE_TOKEN_CLAIM
         ) != get_md5_hash_password(user.password):
             raise AuthenticationFailed('This sign-in session is no longer available.')
+        if AUTH_TIME_CLAIM in token.payload:
+            # Rotation slides exp forever; auth_time caps the whole session.
+            auth_time = token.payload[AUTH_TIME_CLAIM]
+            if (
+                isinstance(auth_time, bool)
+                or not isinstance(auth_time, int)
+                or session_age_exceeded(auth_time)
+            ):
+                # A dict detail puts the code in the response body, like
+                # simplejwt's InvalidToken, so clients can tell this apart.
+                raise AuthenticationFailed(
+                    {
+                        'detail': 'This sign-in session has expired. Please sign in again.',
+                        'code': 'session_expired',
+                    }
+                )
         # The parent revalidates the blacklist while the account is locked, so
         # concurrent refresh requests cannot both rotate the same credential.
         return super().validate(attrs)
+
+
+class LogoutSerializer(TokenBlacklistSerializer):
+    refresh = serializers.CharField(
+        write_only=True,
+        max_length=MAX_REFRESH_TOKEN_LENGTH,
+        trim_whitespace=False,
+    )
+
+    @transaction.atomic
+    def validate(self, attrs):
+        # Decoding verifies signature, expiry and the blacklist (TokenError -> 401).
+        token = self.token_class(attrs['refresh'])
+        user_id = token.get(api_settings.USER_ID_CLAIM)
+        if user_id is not None:
+            # Serialize with refresh rotation, which locks the account first.
+            try:
+                User.objects.select_for_update().filter(
+                    **{api_settings.USER_ID_FIELD: user_id}
+                ).first()
+            except (ValueError, TypeError):
+                raise TokenError('Token is invalid') from None
+            token.check_blacklist()
+        token.blacklist()
+        return {}
+
+
+class StepUpSerializer(serializers.Serializer):
+    password = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        trim_whitespace=False,
+        max_length=1024,
+        write_only=True,
+    )
 
 
 class OAuthExchangeSerializer(serializers.Serializer):
@@ -201,3 +292,25 @@ class OAuthExchangeSerializer(serializers.Serializer):
         allow_blank=False,
         trim_whitespace=False,
     )
+
+
+class UncheckedValueField(serializers.Field):
+    """Pass the submitted value through untouched, including null."""
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault('required', False)
+        kwargs.setdefault('allow_null', True)
+        super().__init__(**kwargs)
+
+    def to_internal_value(self, data):
+        return data
+
+    def to_representation(self, value):
+        return value
+
+
+class OAuthLoginExchangeSerializer(OAuthExchangeSerializer):
+    # Deliberately unvalidated here: a field error would leave the one-time
+    # code redeemable. The view compares the verifier only after consuming the
+    # code and treats a missing, malformed or wrong value as a mismatch.
+    client_verifier = UncheckedValueField()

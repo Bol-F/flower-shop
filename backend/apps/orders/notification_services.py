@@ -1,16 +1,26 @@
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from django.conf import settings
-from django.core.mail import send_mail
+from django.core.mail import get_connection, send_mail
+from django.db import transaction
 from django.utils import timezone
 import requests
 
 from .models import NotificationLog, Order
+from .pricing import price_units_to_uzs
 
 logger = logging.getLogger(__name__)
 TELEGRAM_API_TIMEOUT_SECONDS = 5
+# Used when settings.EMAIL_TIMEOUT is unset; Django's default (None) lets a
+# stalled SMTP relay block the sending thread forever.
+DEFAULT_EMAIL_TIMEOUT_SECONDS = 10
+MONEY_QUANT = Decimal('0.01')
+UZS = 'UZS'
+BASE_PRICE_UNIT_CURRENCY = 'USD'
 
 
 ORDER_STATUS_EVENTS = {
@@ -58,6 +68,57 @@ def notify_order_created(order: Order) -> list[NotificationLog]:
             related_order=order,
         )
     )
+
+
+def notify_order_created_on_commit(order: Order) -> None:
+    """Announce a new order only after the checkout transaction commits.
+
+    Checkout holds cart, product and promo row locks until it commits; SMTP and
+    Telegram round trips must not extend them, and a rolled-back checkout must
+    never be announced to the customer or staff.
+    """
+    _notify_after_commit(order.pk, NotificationLog.Event.ORDER_CREATED, notify_order_created)
+
+
+def notify_order_status_changed_on_commit(order: Order) -> None:
+    """Deferred counterpart of notify_order_status_changed for locked callers."""
+    status = order.status
+    event_type = ORDER_STATUS_EVENTS.get(status)
+    if not event_type:
+        return
+
+    def notify(current: Order) -> list[NotificationLog]:
+        # Describe the transition that committed, even if a later one followed.
+        current.status = status
+        return notify_order_status_changed(current)
+
+    _notify_after_commit(order.pk, event_type, notify)
+
+
+def _notify_after_commit(
+    order_id: int,
+    event_type: str,
+    notify: Callable[[Order], list[NotificationLog]],
+) -> None:
+    def deliver() -> None:
+        # The order is already committed: a notification failure must not turn
+        # a successful request into an error that the client might retry.
+        try:
+            order = (
+                Order.objects.select_related('user', 'city', 'delivery_zone')
+                .filter(pk=order_id)
+                .first()
+            )
+            if order is None:
+                logger.warning(
+                    'Skipped %s notification: order_id=%s is gone.', event_type, order_id
+                )
+                return
+            notify(order)
+        except Exception:
+            logger.exception('Notification failed event=%s order_id=%s', event_type, order_id)
+
+    transaction.on_commit(deliver, robust=True)
 
 
 def notify_order_status_changed(order: Order) -> list[NotificationLog]:
@@ -177,6 +238,7 @@ def _send_email(payload: NotificationPayload) -> NotificationLog:
             getattr(settings, 'DEFAULT_FROM_EMAIL', ''),
             [recipient],
             fail_silently=False,
+            connection=get_connection(fail_silently=False, timeout=_email_timeout()),
         )
     except Exception as exc:
         return _create_log(
@@ -340,7 +402,7 @@ def _order_message(order: Order, event_type: str) -> str:
     return (
         f'{event_label}: Order #{order.id} '
         f'({order.get_status_display()}, payment {order.get_payment_status_display()}) '
-        f'total {order.total_price}'
+        f'total {format_order_amount(order, order.total_price)}'
     )
 
 
@@ -355,8 +417,8 @@ def _new_order_message(order: Order) -> str:
         f'Delivery: {_delivery_label(order)}',
         f'Payment: {order.payment_method} / {order.payment_status}',
         f'Status: {order.status}',
-        f'Delivery fee: {order.delivery_fee} {_order_currency(order)}',
-        f'Total: {order.total_price} {_order_currency(order)}',
+        f'Delivery fee: {format_order_amount(order, order.delivery_fee)}',
+        f'Total: {format_order_amount(order, order.total_price)}',
     ]
     if order.delivery_zone:
         lines.insert(7, f'Zone: {order.delivery_zone.name}')
@@ -419,7 +481,7 @@ def _email_message(payload: NotificationPayload) -> str:
         f'Delivery address: {order.delivery_address or order.shipping_address}',
         f'Delivery: {_delivery_label(order)}',
         f'Recipient: {order.recipient_name or "Not provided"}',
-        f'Total: {order.total_price} {_order_currency(order)}',
+        f'Total: {format_order_amount(order, order.total_price)}',
         '',
         'Bloom & Petal',
     ]
@@ -431,6 +493,11 @@ def _customer_email(payload: NotificationPayload) -> str:
     if not order:
         return payload.recipient
     return getattr(order.user, 'email', '') or ''
+
+
+def _email_timeout() -> float:
+    configured = getattr(settings, 'EMAIL_TIMEOUT', None)
+    return configured if configured is not None else DEFAULT_EMAIL_TIMEOUT_SECONDS
 
 
 def _email_configured() -> bool:
@@ -493,3 +560,33 @@ def _order_currency(order: Order) -> str:
     if order.city and getattr(order.city, 'currency', ''):
         return order.city.currency
     return getattr(order.user, 'currency', '') or 'UZS'
+
+
+def format_order_amount(order: Order, amount) -> str:
+    """Format a stored base-price-unit amount in the currency the customer pays.
+
+    Orders store money in the backend base unit. UZS orders are charged the
+    amount converted with the payment rate and rounding used by
+    payments.calculate_payment_amount; other orders are shown in the base unit.
+    """
+    amount = Decimal(str(amount))
+    if _order_currency(order) == UZS:
+        converted = _charged_uzs_amount(amount)
+        if converted is not None:
+            return f'{_group_thousands(converted)} {UZS}'
+    rounded = amount.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    return f'{_group_thousands(rounded)} {BASE_PRICE_UNIT_CURRENCY}'
+
+
+def _charged_uzs_amount(amount: Decimal) -> Decimal | None:
+    try:
+        rate = Decimal(str(settings.PAYMENT_UZS_PER_PRICE_UNIT))
+    except (AttributeError, InvalidOperation):
+        return None
+    if not rate.is_finite() or rate <= 0:
+        return None
+    return price_units_to_uzs(amount, rate)
+
+
+def _group_thousands(amount: Decimal) -> str:
+    return f'{amount:,.2f}'.replace(',', ' ')

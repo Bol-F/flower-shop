@@ -8,6 +8,7 @@ from django.db.models import DecimalField, F, IntegerField, Sum, Value
 from django.db.models.functions import Coalesce
 from django.utils.translation import gettext_lazy as _
 
+from .limits import exceeds_item_quantity_limit, item_quantity_limit_message
 from .models import Cart, CartItem
 
 
@@ -20,6 +21,9 @@ class CartItemAdminForm(forms.ModelForm):
         quantity = self.cleaned_data['quantity']
         if quantity <= 0:
             raise ValidationError(_('Quantity must be greater than 0.'))
+        if exceeds_item_quantity_limit(quantity):
+            # Checkout rejects such a line anyway; refuse it where it is entered.
+            raise ValidationError(item_quantity_limit_message())
         return quantity
 
 

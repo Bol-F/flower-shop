@@ -7,3 +7,10 @@ class OrdersConfig(AppConfig):
     name = 'apps.orders'
     label = 'orders'
     verbose_name = _('Orders')
+
+    def ready(self):
+        from django.core.checks import register
+
+        from .checks import check_checkout_limits
+
+        register(check_checkout_limits)

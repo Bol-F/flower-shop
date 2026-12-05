@@ -17,6 +17,11 @@ from apps.orders.models import DeliveryZone, Order
 from apps.products.models import Product
 
 DEMO_ASSET_DIR = Path(__file__).with_name('demo_assets')
+DEMO_IMAGE_PREFIX = 'products/demo/'
+# Demo promos keep a rolling window: a boot within this margin of the end date
+# extends it by PROMO_VALIDITY again.
+PROMO_VALIDITY = timedelta(days=365)
+PROMO_RENEWAL_MARGIN = timedelta(days=30)
 
 
 CATEGORIES = [
@@ -168,11 +173,29 @@ PROMO_CODES = [
 
 
 class Command(BaseCommand):
-    help = 'Seed the public demo catalog, delivery zones, and promotions without login accounts.'
+    help = (
+        'Create the public demo catalog, delivery zones, and promotions without login '
+        'accounts. Rows that already exist are left unchanged, so live stock, prices, '
+        'availability, and staff edits survive restarts.'
+    )
+
+    def add_arguments(self, parser):
+        parser.add_argument(
+            '--reset',
+            action='store_true',
+            help=(
+                'Overwrite existing demo rows, including product stock, price, and '
+                'availability, with the seed values. This ignores stock reserved by open '
+                'orders, so never use it on a shop that is taking orders.'
+            ),
+        )
 
     def handle(self, *args, **options):
+        # Startup runs this on every boot, so by default it only fills in what is
+        # missing: resetting stock would resell units reserved by open orders.
         # Personal sample data and shared-password accounts must never be restored
         # by a public web service restart. Existing history is deliberately retained.
+        self.reset = options['reset']
         with transaction.atomic():
             city = self._upsert_city()
             vendor = self._upsert_vendor(city)
@@ -180,15 +203,22 @@ class Command(BaseCommand):
             products = self._upsert_products(categories, city, vendor)
             self._upsert_delivery_zones(city)
             promos = self._upsert_promo_codes()
-            self._sync_promo_usage(promos)
+            if self.reset:
+                self._sync_promo_usage(promos)
 
         self.stdout.write(self.style.SUCCESS('Demo catalog is ready.'))
         self.stdout.write(f'  Products: {len(products)}')
 
+    def _seed(self, model, values, **lookup):
+        """Create the row if it is missing; overwrite an existing one only with --reset."""
+        if self.reset:
+            return model.objects.update_or_create(**lookup, defaults=values)
+        return model.objects.get_or_create(**lookup, defaults=values)
+
     def _upsert_city(self):
-        city, _ = City.objects.update_or_create(
-            slug='tashkent',
-            defaults={
+        city, _ = self._seed(
+            City,
+            {
                 'name': 'Tashkent',
                 'country': 'Uzbekistan',
                 'currency': City.Currency.UZS,
@@ -196,13 +226,14 @@ class Command(BaseCommand):
                 'default_delivery_fee': Decimal('2.37'),
                 'free_delivery_threshold': Decimal('39.53'),
             },
+            slug='tashkent',
         )
         return city
 
     def _upsert_vendor(self, city):
-        vendor, _ = Vendor.objects.update_or_create(
-            slug='bloom-petal-demo-florist',
-            defaults={
+        vendor, _ = self._seed(
+            Vendor,
+            {
                 'name': 'Bloom & Petal Demo Florist',
                 'phone': '+998901000000',
                 'address': 'Demo florist studio, Tashkent',
@@ -210,15 +241,15 @@ class Command(BaseCommand):
                 'is_active': True,
                 'commission_percent': Decimal('10.00'),
             },
+            slug='bloom-petal-demo-florist',
         )
         return vendor
 
     def _upsert_categories(self):
         categories = {}
         for data in CATEGORIES:
-            category, _ = Category.objects.update_or_create(
-                name=data['name'],
-                defaults={'description': data['description']},
+            category, _ = self._seed(
+                Category, {'description': data['description']}, name=data['name']
             )
             categories[data['name']] = category
         return categories
@@ -227,10 +258,11 @@ class Command(BaseCommand):
         products = {}
         for data in PRODUCTS:
             slug = slugify(data['name'])
+            # The demo filesystem is disposable, so image files are copied every boot.
             image_path = self._install_demo_image(slug)
-            product, _ = Product.objects.update_or_create(
-                slug=slug,
-                defaults={
+            product, created = self._seed(
+                Product,
+                {
                     'name': data['name'],
                     'description': data['description'],
                     'price': data['price'],
@@ -242,9 +274,22 @@ class Command(BaseCommand):
                     'low_stock_threshold': data['low_stock_threshold'],
                     'is_available': data['is_available'],
                 },
+                slug=slug,
             )
+            if not created and not self.reset:
+                self._repoint_demo_image(product, image_path)
             products[data['name']] = product
         return products
+
+    def _repoint_demo_image(self, product, image_path):
+        # Move rows from older demo file names to the current asset, but never
+        # replace a photo staff uploaded or removed.
+        current = product.image.name if product.image else ''
+        if current.startswith(DEMO_IMAGE_PREFIX) and current != image_path:
+            Product.objects.filter(pk=product.pk).update(
+                image=image_path, updated_at=timezone.now()
+            )
+            product.image = image_path
 
     def _install_demo_image(self, slug):
         filename = f'{slug}-v2.webp'
@@ -252,7 +297,7 @@ class Command(BaseCommand):
         if not source_path.is_file():
             raise FileNotFoundError(f'Missing demo product image: {source_path}')
 
-        relative_path = Path('products') / 'demo' / filename
+        relative_path = Path(DEMO_IMAGE_PREFIX) / filename
         output_path = Path(settings.MEDIA_ROOT) / relative_path
         output_path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source_path, output_path)
@@ -261,15 +306,16 @@ class Command(BaseCommand):
     def _upsert_delivery_zones(self, city):
         zones = {}
         for data in DELIVERY_ZONES:
-            zone, _ = DeliveryZone.objects.update_or_create(
-                name=data['name'],
-                defaults={
+            zone, _ = self._seed(
+                DeliveryZone,
+                {
                     'city': city,
                     'fee': data['fee'],
                     'is_active': True,
                     'requires_manual_confirmation': data['requires_manual_confirmation'],
                     'description': data['description'],
                 },
+                name=data['name'],
             )
             zones[data['name']] = zone
         return zones
@@ -278,21 +324,43 @@ class Command(BaseCommand):
         promos = {}
         now = timezone.now()
         for data in PROMO_CODES:
-            promo, _ = PromoCode.objects.update_or_create(
-                code=data['code'],
-                defaults={
+            promo, created = self._seed(
+                PromoCode,
+                {
                     'discount_type': data['discount_type'],
                     'discount_value': data['discount_value'],
                     'min_order_amount': data['min_order_amount'],
                     'max_discount_amount': data['max_discount_amount'],
                     'is_active': True,
                     'valid_from': now - timedelta(days=1),
-                    'valid_until': now + timedelta(days=365),
+                    'valid_until': now + PROMO_VALIDITY,
                     'usage_limit': None,
                 },
+                code=data['code'],
             )
+            if not created and not self.reset:
+                self._renew_promo_window(promo, now)
             promos[data['code']] = promo
         return promos
+
+    def _renew_promo_window(self, promo, now):
+        """Keep a seeded promo's rolling validity from lapsing between restarts.
+
+        Only ``valid_until`` moves, and only when it ends within the renewal
+        margin, so activation, limits and other staff edits survive. To retire a
+        demo promo, deactivate it: ``is_active`` is never changed here.
+        """
+        if promo.valid_until is None or promo.valid_until >= now + PROMO_RENEWAL_MARGIN:
+            return
+        renewed_until = now + PROMO_VALIDITY
+        if promo.valid_from and promo.valid_from >= renewed_until:
+            return
+        # Conditional single-column write: a concurrent admin save or checkout
+        # increment of used_count is never overwritten.
+        PromoCode.objects.filter(pk=promo.pk, valid_until=promo.valid_until).update(
+            valid_until=renewed_until
+        )
+        promo.refresh_from_db(fields=['valid_until'])
 
     def _sync_promo_usage(self, promos):
         for promo in promos.values():

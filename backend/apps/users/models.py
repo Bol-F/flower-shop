@@ -78,15 +78,19 @@ class User(AbstractUser):
                 self._revoke_password_credentials(database)
             return result
 
-    def _revoke_password_credentials(self, database):
-        # Django admin and API password changes must have the same effect.
-        # Keep account -> credential lock order consistent with OAuth and JWT
-        # exchange. No providers or external services are contacted here.
+    def revoke_sessions(self, database=None):
+        """Blacklist every outstanding refresh token and pending sign-in code.
+
+        Callers must already hold this account's row lock: keep the
+        account -> credential lock order used by refresh, OAuth exchange and
+        password changes. Access tokens stay valid until they expire.
+        """
         from rest_framework_simplejwt.token_blacklist.models import (
             BlacklistedToken,
             OutstandingToken,
         )
 
+        database = database or router.db_for_write(type(self), instance=self)
         now = timezone.now()
         outstanding = OutstandingToken.objects.using(database).filter(
             user=self,
@@ -101,9 +105,17 @@ class User(AbstractUser):
             ignore_conflicts=True,
             batch_size=1000,
         )
-        OAuthExchangeCode.objects.using(database).filter(user=self, expires_at__gt=now).update(
-            expires_at=now,
-        )
+        OAuthExchangeCode.objects.using(database).filter(
+            user=self,
+            used_at__isnull=True,
+            expires_at__gt=now,
+        ).update(expires_at=now)
+        return now
+
+    def _revoke_password_credentials(self, database):
+        # Django admin and API password changes must have the same effect.
+        # No providers or external services are contacted here.
+        now = self.revoke_sessions(database)
         OAuthLinkExchangeCode.objects.using(database).filter(
             linking_user=self,
             expires_at__gt=now,
@@ -167,6 +179,9 @@ class OAuthLoginAttempt(models.Model):
         blank=True,
         related_name='oauth_link_attempts',
     )
+    # SHA-256 (base64url) of a verifier held only by the browser tab that
+    # started a sign-in. Required for login attempts, blank for link attempts.
+    client_challenge = models.CharField(max_length=43, blank=True, default='')
     expires_at = models.DateTimeField(db_index=True)
     used_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -182,6 +197,7 @@ class OAuthExchangeCode(models.Model):
         related_name='oauth_exchange_codes',
     )
     token_digest = models.CharField(max_length=64, unique=True)
+    client_challenge = models.CharField(max_length=43, blank=True, default='')
     expires_at = models.DateTimeField(db_index=True)
     used_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

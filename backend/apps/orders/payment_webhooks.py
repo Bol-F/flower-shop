@@ -1,22 +1,28 @@
 import base64
 import hashlib
 import hmac
+import logging
 import time
 from decimal import Decimal, InvalidOperation
 
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import IntegrityError, transaction
+from django.db import DatabaseError, IntegrityError, transaction
 
 from .models import Order, PaymentAttempt, PaymentEvent
 from .payments import (
+    ACTIVE_PAYMENT_STATUSES,
     lock_payment_for_update,
-    release_inventory_for_cancelled_order,
+    release_and_record_cancellation,
     transition_payment,
 )
 
+logger = logging.getLogger(__name__)
 
 PAYME_TIMEOUT_MS = 43_200_000
+_LOG_VALUE_MAX_LENGTH = 64
+# A paid order takes no second payment; a refunded order is never charged again.
+SETTLED_ORDER_PAYMENT_STATUSES = (Order.PaymentStatus.PAID, Order.PaymentStatus.REFUNDED)
 
 
 class PaymeProtocolError(Exception):
@@ -102,6 +108,33 @@ def _payme_state(payment: PaymentAttempt) -> int:
     return 1
 
 
+def _payme_timed_out(payment: PaymentAttempt, now_ms: int) -> bool:
+    return bool(payment.provider_create_time) and (
+        now_ms - payment.provider_create_time >= PAYME_TIMEOUT_MS
+    )
+
+
+def _cancel_timed_out_transaction(
+    payment: PaymentAttempt, transaction_id: str, now_ms: int
+) -> PaymentAttempt:
+    """Cancel with Payme reason 4; the caller then raises -31008, which commits."""
+    payment = transition_payment(
+        payment,
+        PaymentAttempt.Status.CANCELLED,
+        source=PaymentEvent.Source.PROVIDER,
+        event_type='payme_timeout',
+        external_event_id=f'payme:timeout:{transaction_id}',
+        cancellation_reason=4,
+        provider_time=now_ms,
+    )
+    release_and_record_cancellation(
+        payment.order,
+        source=PaymentEvent.Source.PROVIDER,
+        note='Payme transaction timed out before payment.',
+    )
+    return payment
+
+
 def _payme_transaction(payment: PaymentAttempt) -> dict:
     return {
         'id': payment.external_payment_id,
@@ -118,8 +151,14 @@ def _payme_transaction(payment: PaymentAttempt) -> dict:
     }
 
 
-@transaction.atomic
 def handle_payme_request(payload: dict) -> dict:
+    """Dispatch one Payme JSON-RPC call in a single transaction.
+
+    Protocol errors commit whatever the handler deliberately persisted before
+    raising them (a timeout cancellation, for example). Any other exception
+    rolls the whole call back, is logged, and is reported as -32400 so Payme
+    retries against unchanged state.
+    """
     if not isinstance(payload, dict):
         return payme_error(None, -32600, 'Invalid JSON-RPC request.')
     request_id = payload.get('id')
@@ -139,11 +178,54 @@ def handle_payme_request(payload: dict) -> dict:
     if handler is None:
         return payme_error(request_id, -32601, 'Requested method was not found.', 'method')
     try:
-        return payme_result(request_id, handler(params))
-    except PaymeProtocolError as exc:
-        return payme_error(request_id, exc.code, exc.message, exc.data)
-    except Exception:
+        with transaction.atomic():
+            try:
+                return payme_result(request_id, handler(params))
+            except PaymeProtocolError as exc:
+                return payme_error(request_id, exc.code, exc.message, exc.data)
+    except Exception as exc:
+        _log_unexpected_payme_error(exc, method, request_id, params)
         return payme_error(request_id, -32400, 'A merchant system error occurred.')
+
+
+def _log_value(value) -> str:
+    if not isinstance(value, (str, int)) or isinstance(value, bool):
+        return ''
+    return str(value)[:_LOG_VALUE_MAX_LENGTH]
+
+
+def _log_unexpected_payme_error(exc: Exception, method: str, request_id, params: dict) -> None:
+    # Identify the attempt without logging the raw payload.
+    transaction_id = _log_value(params.get('id'))
+    account = params.get('account')
+    public_id = _log_value(account.get('payment_id')) if isinstance(account, dict) else ''
+    identity = None
+    try:
+        with transaction.atomic():
+            attempts = PaymentAttempt.objects.filter(provider='payme')
+            if transaction_id:
+                identity = (
+                    attempts.filter(external_payment_id=transaction_id)
+                    .values_list('pk', 'order_id')
+                    .first()
+                )
+            if identity is None and public_id:
+                identity = (
+                    attempts.filter(public_id=public_id).values_list('pk', 'order_id').first()
+                )
+    except (DatabaseError, DjangoValidationError, ValueError):
+        identity = None
+    attempt_id, order_id = identity or (None, None)
+    logger.error(
+        'Payme %s failed: request_id=%r transaction_id=%r payment_id=%r attempt_id=%s order_id=%s',
+        method,
+        _log_value(request_id),
+        transaction_id,
+        public_id,
+        attempt_id,
+        order_id,
+        exc_info=exc,
+    )
 
 
 def _payme_check_perform(params: dict) -> dict:
@@ -152,7 +234,7 @@ def _payme_check_perform(params: dict) -> dict:
     if (
         payment.order.status == Order.Status.CANCELLED
         or payment.order.inventory_released_at is not None
-        or payment.order.payment_status == Order.PaymentStatus.PAID
+        or payment.order.payment_status in SETTLED_ORDER_PAYMENT_STATUSES
         or payment.status
         in {
             PaymentAttempt.Status.FAILED,
@@ -174,8 +256,15 @@ def _payme_create(params: dict) -> dict:
             external_payment_id=transaction_id,
         )
     )
+    now_ms = int(time.time() * 1000)
     if existing:
+        # A replay may only echo a transaction that is still awaiting perform.
         _validate_payme_amount(existing, params.get('amount'))
+        if existing.status not in ACTIVE_PAYMENT_STATUSES:
+            raise PaymeProtocolError(-31008, 'Transaction is no longer active.', 'id')
+        if _payme_timed_out(existing, now_ms):
+            _cancel_timed_out_transaction(existing, transaction_id, now_ms)
+            raise PaymeProtocolError(-31008, 'Transaction timed out.', 'id')
         return {
             'create_time': existing.provider_create_time or 0,
             'transaction': str(existing.public_id),
@@ -188,7 +277,7 @@ def _payme_create(params: dict) -> dict:
     if (
         payment.order.status == Order.Status.CANCELLED
         or payment.order.inventory_released_at is not None
-        or payment.order.payment_status == Order.PaymentStatus.PAID
+        or payment.order.payment_status in SETTLED_ORDER_PAYMENT_STATUSES
     ):
         raise PaymeProtocolError(-31008, 'Payment cannot be created for this order.', 'id')
     if payment.external_payment_id and payment.external_payment_id != transaction_id:
@@ -204,6 +293,8 @@ def _payme_create(params: dict) -> dict:
         provider_time = int(params.get('time'))
     except (TypeError, ValueError) as exc:
         raise PaymeProtocolError(-32600, 'Transaction time is invalid.', 'time') from exc
+    if now_ms - provider_time >= PAYME_TIMEOUT_MS:
+        raise PaymeProtocolError(-31008, 'Transaction timed out.', 'time')
     payment.external_payment_id = transaction_id
     payment.provider_create_time = provider_time
     payment.save(update_fields=('external_payment_id', 'provider_create_time', 'updated_at'))
@@ -240,18 +331,11 @@ def _payme_perform(params: dict) -> dict:
         raise PaymeProtocolError(-31008, 'Transaction cannot be performed.', 'id')
     if payment.order.status == Order.Status.CANCELLED or payment.order.inventory_released_at:
         raise PaymeProtocolError(-31008, 'Order reservation has expired.', 'id')
+    if payment.order.payment_status == Order.PaymentStatus.REFUNDED:
+        raise PaymeProtocolError(-31008, 'A refunded order cannot be paid again.', 'id')
     now_ms = int(time.time() * 1000)
-    if payment.provider_create_time and now_ms - payment.provider_create_time >= PAYME_TIMEOUT_MS:
-        payment = transition_payment(
-            payment,
-            PaymentAttempt.Status.CANCELLED,
-            source=PaymentEvent.Source.PROVIDER,
-            event_type='payme_timeout',
-            external_event_id=f'payme:timeout:{transaction_id}',
-            cancellation_reason=4,
-            provider_time=now_ms,
-        )
-        release_inventory_for_cancelled_order(payment.order)
+    if _payme_timed_out(payment, now_ms):
+        _cancel_timed_out_transaction(payment, transaction_id, now_ms)
         raise PaymeProtocolError(-31008, 'Transaction timed out.', 'id')
     payment = transition_payment(
         payment,
@@ -298,9 +382,10 @@ def _payme_cancel(params: dict) -> dict:
         cancellation_reason=reason,
         provider_time=now_ms,
     )
-    # A provider-side cancellation ends this attempt, not the order.  The
-    # customer may start a fresh attempt; stock is released only by the Payme
-    # timeout or by explicit order-expiry/cancellation handling.
+    # Cancelling an unperformed transaction ends this attempt, not the order:
+    # the customer may retry, and expiry or cancellation releases the stock.
+    # Cancelling a performed transaction is a refund; transition_payment has
+    # already settled the order under the refund policy in payments.py.
     return {
         'transaction': str(payment.public_id),
         'cancel_time': now_ms,
@@ -420,7 +505,7 @@ def handle_click_prepare(data: dict) -> dict:
     if (
         payment.order.status == Order.Status.CANCELLED
         or payment.order.inventory_released_at is not None
-        or payment.order.payment_status == Order.PaymentStatus.PAID
+        or payment.order.payment_status in SETTLED_ORDER_PAYMENT_STATUSES
     ):
         return click_response(-9, **base)
     try:
@@ -505,7 +590,11 @@ def handle_click_complete(data: dict) -> dict:
         PaymentAttempt.Status.REFUNDED,
     }:
         return click_response(-9, **base)
-    if payment.order.status == Order.Status.CANCELLED or payment.order.inventory_released_at:
+    if (
+        payment.order.status == Order.Status.CANCELLED
+        or payment.order.inventory_released_at
+        or payment.order.payment_status == Order.PaymentStatus.REFUNDED
+    ):
         return click_response(-9, **base)
     transition_payment(
         payment,

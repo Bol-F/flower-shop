@@ -5,6 +5,7 @@ from django.utils import timezone
 from rest_framework import generics, permissions, status
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
+from rest_framework.views import APIView
 
 from apps.common.permissions import (
     HasStaffModelPermissions,
@@ -84,14 +85,20 @@ class SendMessageView(generics.CreateAPIView):
         transaction.on_commit(lambda: _notify_support_after_commit(msg), robust=True)
 
 
+# Newest first with a unique tie-breaker, so messages created in the same
+# instant never repeat or vanish between pages.
+MESSAGE_ORDERING = ('-created_at', '-id')
+
+
 class MyMessagesView(generics.ListAPIView):
     """Authenticated users see their own messages and any admin replies."""
 
     serializer_class = UserMessageOwnSerializer
     permission_classes = [permissions.IsAuthenticated]
+    ordering = MESSAGE_ORDERING
 
     def get_queryset(self):
-        return UserMessage.objects.filter(user=self.request.user)
+        return UserMessage.objects.filter(user=self.request.user).order_by(*MESSAGE_ORDERING)
 
 
 class AdminMessageListView(generics.ListAPIView):
@@ -100,11 +107,22 @@ class AdminMessageListView(generics.ListAPIView):
     serializer_class = UserMessageAdminSerializer
     permission_classes = [HasStaffModelPermissions]
     staff_permissions = ('contact.view_usermessage',)
-    queryset = UserMessage.objects.select_related('user').all()
+    queryset = UserMessage.objects.select_related('user').order_by(*MESSAGE_ORDERING)
     search_fields = ('user__email', 'user__username', 'subject', 'body')
     filterset_fields = {'user__email': ['exact'], 'is_read': ['exact']}
     ordering_fields = ('created_at', 'id')
-    ordering = ('-created_at', '-id')
+    ordering = MESSAGE_ORDERING
+
+
+class AdminUnreadCountView(APIView):
+    """Admin: number of customer messages that nobody on staff has read yet."""
+
+    permission_classes = [HasStaffModelPermissions]
+    staff_permissions = ('contact.view_usermessage',)
+
+    def get(self, request, *args, **kwargs):
+        unread = UserMessage.objects.filter(is_from_admin=False, is_read=False).count()
+        return Response({'unread_count': unread})
 
 
 class AdminMessageDetailView(generics.RetrieveUpdateAPIView):

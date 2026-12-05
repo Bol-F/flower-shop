@@ -3,6 +3,7 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APIClient
 
+from apps.marketplace.models import City
 from apps.users.models import User
 
 
@@ -116,6 +117,7 @@ class TestLogin:
         assert response.data['email'] == created_user.email
 
     def test_profile_update_preferences(self, api_client, created_user):
+        City.objects.create(name='Samarkand', slug='samarkand')
         api_client.force_authenticate(user=created_user)
         url = reverse('profile')
         response = api_client.patch(
@@ -137,6 +139,41 @@ class TestLogin:
         assert response.data['city'] == 'Samarkand'
         assert response.data['bio'] == 'I like pink roses and morning delivery.'
 
+    @pytest.mark.parametrize('city', ('Bukhara', 'Samarkand', 'Atlantis', '   '))
+    def test_profile_rejects_cities_the_shop_does_not_serve(self, api_client, created_user, city):
+        City.objects.create(name='Bukhara', slug='bukhara', is_active=False)
+        api_client.force_authenticate(user=created_user)
+        response = api_client.patch(
+            reverse('profile'), {'city': city, 'bio': 'Changed'}, format='json'
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert 'city' in response.data
+        created_user.refresh_from_db()
+        assert created_user.city == 'Tashkent'
+        assert created_user.bio != 'Changed'
+
+    @pytest.mark.parametrize('city', ('SAMARKAND', 'samarkand-city', 'Samarkand-City'))
+    def test_profile_city_is_stored_as_the_served_city_name(self, api_client, created_user, city):
+        City.objects.create(name='Samarkand', slug='samarkand-city')
+        api_client.force_authenticate(user=created_user)
+        response = api_client.patch(reverse('profile'), {'city': city}, format='json')
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data['city'] == 'Samarkand'
+        created_user.refresh_from_db()
+        assert created_user.city == 'Samarkand'
+
+    def test_profile_keeps_an_unchanged_city_that_is_no_longer_served(
+        self, api_client, created_user
+    ):
+        City.objects.filter(slug='tashkent').update(is_active=False)
+        api_client.force_authenticate(user=created_user)
+        response = api_client.patch(
+            reverse('profile'), {'city': 'Tashkent', 'bio': 'Still here'}, format='json'
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data['city'] == 'Tashkent'
+        assert response.data['bio'] == 'Still here'
+
     def test_change_password_success(self, api_client, created_user, user_data):
         api_client.force_authenticate(user=created_user)
         url = reverse('profile-password')
@@ -149,7 +186,8 @@ class TestLogin:
             },
             format='json',
         )
-        assert response.status_code == status.HTTP_204_NO_CONTENT
+        assert response.status_code == status.HTTP_200_OK
+        assert set(response.data) == {'access', 'refresh'}
         created_user.refresh_from_db()
         assert created_user.check_password('NewStrongPass123!')
 

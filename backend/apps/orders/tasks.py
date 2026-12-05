@@ -6,17 +6,28 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
-from .models import Order, PaymentEvent
-from .payments import cancel_unpaid_order
+from .fulfillment import cancel_order
+from .models import Order, OrderEvent
+
+# Refunded orders are settled when the refund is recorded. They stay eligible
+# here so a refund recorded before that settlement existed cannot hold stock.
+EXPIRABLE_PAYMENT_STATUSES = (
+    Order.PaymentStatus.PENDING,
+    Order.PaymentStatus.FAILED,
+    Order.PaymentStatus.REFUNDED,
+)
 
 
-@shared_task
-def expire_unpaid_orders() -> int:
-    """Release stock held by abandoned online checkouts."""
+def release_expired_reservations() -> int:
+    """Release stock held by abandoned online checkouts; return the count released.
+
+    Idempotent and safe to run concurrently with itself, checkout and payment
+    callbacks: every candidate is re-checked under its order lock.
+    """
     cutoff = timezone.now() - timedelta(minutes=settings.PAYMENT_RESERVATION_TTL_MINUTES)
     eligible = Order.objects.filter(
         payment_method__in=(Order.PaymentMethod.CARD, Order.PaymentMethod.ONLINE),
-        payment_status__in=(Order.PaymentStatus.PENDING, Order.PaymentStatus.FAILED),
+        payment_status__in=EXPIRABLE_PAYMENT_STATUSES,
         status__in=(Order.Status.PENDING, Order.Status.CONFIRMED),
         inventory_released_at__isnull=True,
         updated_at__lt=cutoff,
@@ -30,11 +41,13 @@ def expire_unpaid_orders() -> int:
                 order = eligible.select_for_update().filter(pk=order_id).first()
                 if order is None:
                     continue
-                cancel_unpaid_order(
+                # Same path as other pre-fulfilment cancellations, so the
+                # expiry is recorded in the order history.
+                cancel_order(
                     order,
-                    source=PaymentEvent.Source.SYSTEM,
-                    event_type='payment_reservation_expired',
-                    message='Payment reservation expired before confirmation.',
+                    source=OrderEvent.Source.SYSTEM,
+                    reason='Payment reservation expired before confirmation.',
+                    payment_event_type='payment_reservation_expired',
                 )
         except (ValidationError, Order.DoesNotExist):
             # A callback may have paid or advanced the order after the candidate
@@ -42,3 +55,9 @@ def expire_unpaid_orders() -> int:
             continue
         expired += 1
     return expired
+
+
+@shared_task
+def expire_unpaid_orders() -> int:
+    """Celery beat entry point; cron uses ``manage.py release_expired_reservations``."""
+    return release_expired_reservations()

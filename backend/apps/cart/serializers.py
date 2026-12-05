@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from apps.products.serializers import ProductListSerializer
+from .limits import exceeds_item_quantity_limit, item_quantity_limit_message
 from .models import Cart, CartItem
 
 
@@ -24,12 +25,20 @@ class CartSerializer(serializers.ModelSerializer):
         fields = ('id', 'items', 'total_price', 'total_items', 'updated_at')
 
 
-class AddToCartSerializer(serializers.Serializer):
+class _CappedQuantityMixin:
+    # A class-level max_value would freeze the setting at import time.
+    def validate_quantity(self, value):
+        if exceeds_item_quantity_limit(value):
+            raise serializers.ValidationError(item_quantity_limit_message())
+        return value
+
+
+class AddToCartSerializer(_CappedQuantityMixin, serializers.Serializer):
     product_id = serializers.IntegerField()
     quantity = serializers.IntegerField(default=1, min_value=1)
 
 
-class UpdateCartItemSerializer(serializers.Serializer):
+class UpdateCartItemSerializer(_CappedQuantityMixin, serializers.Serializer):
     quantity = serializers.IntegerField(min_value=1)
 
 
