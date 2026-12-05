@@ -41,14 +41,20 @@ Before the first production deploy:
   the view instead of a `301`; the probe's `Host` must still be in
   `ALLOWED_HOSTS` (Render's is added automatically).
 - Schedule `python manage.py release_expired_reservations` every 5 minutes
-  (see [Scheduled jobs](#scheduled-jobs)). Without it, stock reserved by
+  and `python manage.py purge_expired_oauth` daily (see
+  [Scheduled jobs](#scheduled-jobs)). Without the first, stock reserved by
   abandoned online checkouts is never returned.
 - Configure exactly one real provider (`payme` or `click`) and verify its test
   credentials/callbacks before accepting production traffic. Production
   settings reject the development test provider.
 - Set an operator procedure for payments left pending when callbacks fail;
   the app does not independently query provider settlement status.
-- Keep email and Telegram disabled until credentials are available.
+- Keep email and Telegram notifications disabled until credentials are
+  available. Decide whether to send email verification links: they need
+  `DEFAULT_FROM_EMAIL` and SMTP settings (see
+  [Optional Render Environment Variables](#optional-render-environment-variables));
+  without them every new account stays unverified.
+- Set `NOTIFICATIONS_ASYNC=true` only with a Celery worker running.
 
 ## 2. Supabase PostgreSQL
 
@@ -143,8 +149,9 @@ API_THROTTLE_PROXY_COUNT=1
 ```
 
 Provision Redis before starting the production API. The API uses it for
-shared throttling and its readiness check. A Celery worker is optional, but
-reservation expiry is not: schedule it as described in
+shared throttling, the sign-in attempt limits and its readiness check. A
+Celery worker is optional (it is required only with `NOTIFICATIONS_ASYNC=true`),
+but reservation expiry is not: schedule it as described in
 [Scheduled jobs](#scheduled-jobs).
 
 ### Trusted proxy count
@@ -211,6 +218,7 @@ Notifications:
 
 ```env
 NOTIFICATIONS_ENABLED=true
+NOTIFICATIONS_ASYNC=false
 EMAIL_NOTIFICATIONS_ENABLED=false
 EMAIL_HOST=
 EMAIL_PORT=587
@@ -231,6 +239,37 @@ bounded by `EMAIL_TIMEOUT` (see the limits below) and each Telegram call by a
 notification log, but never fails or rolls back the order. Because the logs
 are written after commit, the order-create response may list no
 notification logs.
+
+To take sending out of the request, set `NOTIFICATIONS_ASYNC=true` (default
+`false`). Order notifications (new orders, status changes, payment changes
+and refunds) are then queued after commit to the `send_order_notification`
+Celery task. A worker must be running with the same production settings and
+`REDIS_URL` (see [Scheduled jobs](#scheduled-jobs) for the worker command);
+without one, queued notifications wait in Redis and are not sent. Connecting
+to the broker and publishing are each limited to 2 seconds. If the broker
+cannot take a notification, it is sent in the request as before and
+`Queueing <event> notification for order_id=<id> failed (<error type>);
+sending it now.` is logged. Queued notifications are not retried, so a
+channel that already delivered one never repeats it; failures are recorded in
+the notification log as before. The queue needs a kombu whose Redis transport
+accepts the installed redis-py (kombu 5.7 refuses redis-py older than 6.1);
+both are pinned in `requirements.txt` (`kombu==5.6.2`, `redis==5.0.1`), and
+`apps/orders/test_async_notifications.py::test_unreachable_redis_broker_falls_back_with_a_connection_error`
+fails if they stop working together.
+
+Email verification uses the same SMTP settings. Verification links
+(`FRONTEND_URL/verify-email#token=...`) are sent only when
+`DEFAULT_FROM_EMAIL` is set and an email backend can deliver (for the default
+SMTP backend, `EMAIL_HOST`); `NOTIFICATIONS_ENABLED`,
+`EMAIL_NOTIFICATIONS_ENABLED` and `NOTIFICATIONS_ASYNC` do not affect them.
+They are sent in the request thread right after the registration commits (or
+when a customer asks for a new link), bounded by `EMAIL_TIMEOUT`, in the
+account's language. A failed send is logged with the account id and error
+type only and never fails the registration. Without these settings
+registration still works, accounts stay unverified (and can be claimed by a
+provider sign-in with the same verified address), and asking for a new link
+answers `503 email_unavailable`. Set `FRONTEND_URL` to the public storefront
+origin so links point at it.
 
 Payments:
 
@@ -375,14 +414,39 @@ Session and mail limits (defaults shown):
 EMAIL_TIMEOUT=10
 AUTH_SESSION_MAX_AGE_DAYS=30
 OAUTH_LINK_REAUTH_SECONDS=600
+REFRESH_TOKEN_REUSE_GRACE_SECONDS=30
+LOGIN_ATTEMPT_LIMIT=10
+LOGIN_ATTEMPT_WINDOW_SECONDS=900
+EMAIL_VERIFICATION_TTL_HOURS=48
 ```
 
 `EMAIL_TIMEOUT` is the number of seconds an SMTP connection or send may block.
 `AUTH_SESSION_MAX_AGE_DAYS` is how long a sign-in can be extended by refresh
 token rotation before the user must sign in again.
 `OAUTH_LINK_REAUTH_SECONDS` is how recent the sign-in of an account without a
-password must be before it can link a social provider. Production rejects zero
-or negative values.
+password must be before it can link a social provider or set its first
+password.
+`REFRESH_TOKEN_REUSE_GRACE_SECONDS` is how long after a refresh token was
+rotated it may come back without harm (another tab or a retried request gets
+`401 token_rotated`). Later, it is treated as a copied token and its whole
+session is signed out (`401 token_reused`).
+`LOGIN_ATTEMPT_LIMIT` and `LOGIN_ATTEMPT_WINDOW_SECONDS` limit failed API
+sign-ins (`POST /api/auth/login/`) per client address and, separately, per
+account in each window; once either is spent, sign-in answers
+`429 login_rate_limited` with `Retry-After` without checking the password. A
+successful sign-in clears the account's failures. Like the admin limit below,
+they are counted in the shared Redis cache, fall back to a per-process count
+while Redis is unreachable (logging `API sign-in limit cache unavailable`),
+and depend on a correct `API_THROTTLE_PROXY_COUNT`.
+`EMAIL_VERIFICATION_TTL_HOURS` is how long an email verification link works.
+Production rejects zero or negative values for all of these.
+
+Sign-out (`/api/auth/logout/`), sign-out everywhere, a password change, a
+first password, a provider unlink and an account claim end the affected
+sessions' access tokens at once, not only their refresh tokens: each request
+checks its session in the same query that loads the user. The API sends
+`Access-Control-Expose-Headers: Retry-After` so the storefront can show how
+long a limited sign-in must wait.
 
 Shop and admin limits (defaults shown):
 
@@ -444,6 +508,32 @@ In Render Shell:
 python manage.py migrate
 ```
 
+Orders migration `0014_order_list_indexes_concurrently` builds the three
+order list indexes (`order_created_desc_idx`, `order_active_queue_idx`,
+`order_updated_at_idx`). It is not atomic: on PostgreSQL it uses
+`CREATE INDEX CONCURRENTLY`, so checkout and fulfillment keep writing to the
+orders table while it runs, and it cannot run inside a transaction. A build
+on a large table takes longer than a plain one but needs no quiet window. If
+it is interrupted, run `migrate` again: an index left INVALID by the
+interrupted build is dropped and built again, and a valid one is kept.
+`orders.0013` no longer creates these indexes; a database that applied the
+earlier `0013` already has them, and `0014` keeps them. Other databases
+(SQLite) use a plain `CREATE INDEX`. `orders.0015` only adds the
+`payment_refunded` notification event choice and changes no table.
+
+Users migration `0016_auth_sessions` adds `User.sessions_revoked_at` and
+creates the private `users_authsession` table, applying the same RLS and
+grant policy as the other private tables. `0017_user_email_verified` adds
+`email_verified` and marks existing accounts verified only where a linked
+provider identity verified the same address (compared ignoring letter case);
+every other account starts unverified and can be claimed by a provider
+sign-in with that verified address. It also adds the pending-claim columns to
+the one-time OAuth sign-in codes.
+
+Existing tokens keep working after the upgrade. They carry no session id, so
+until they expire (at most 7 days) only "sign out everywhere" or a password
+change ends them early; rotating one moves its session onto a session id.
+
 ### Scheduled jobs
 
 Checkout reserves stock as soon as an online (Payme or Click) order is
@@ -454,7 +544,7 @@ required whenever online payments are enabled.
 | Job | Command | Schedule |
 | --- | --- | --- |
 | Reservation expiry | `python manage.py release_expired_reservations` | Every 5 minutes (`*/5 * * * *`) |
-| OAuth cleanup | `python manage.py purge_expired_oauth` | Daily |
+| OAuth and session cleanup | `python manage.py purge_expired_oauth` | Daily |
 
 On Render, create a **Cron Job** for each command with root directory
 `backend`, build command `pip install -r requirements.txt`, and the same
@@ -483,6 +573,13 @@ operator procedure for callbacks that never arrive.
 **Review pending online orders before the first run.** It cancels every
 unpaid online order older than the TTL and releases its stock.
 
+`purge_expired_oauth` deletes expired OAuth sign-in attempts, one-time
+exchange and account-link codes, and finished sign-in sessions
+(`users_authsession` rows whose tokens can no longer be accepted). Deleting a
+session row never revives it: tokens of an unknown session are refused.
+Signing in also prunes the account's own finished sessions, so the table
+stays small even if the job is late. `--dry-run` reports the counts only.
+
 The alternative is a Celery worker plus exactly one Celery beat process, both
 with production settings and the same `REDIS_URL` (for example two Render
 Background Workers):
@@ -496,6 +593,7 @@ Beat uses the `django_celery_beat` database scheduler (its tables are created
 by `migrate`) and queues `expire_unpaid_orders` every 15 minutes. It does
 nothing unless a worker consumes from the same Redis. Never run two beat
 processes. Running beat and the cron job together is safe but redundant.
+`NOTIFICATIONS_ASYNC=true` needs the worker (beat is not required for it).
 
 Create a production superuser:
 
@@ -537,6 +635,14 @@ NEXT_PUBLIC_SITE_URL=https://<your-vercel-project>.vercel.app
 Do not put backend secrets, SMTP passwords, Telegram bot tokens, or payment
 provider secret keys in Vercel `NEXT_PUBLIC_*` variables.
 
+`NEXT_PUBLIC_API_URL` is read at build time, also for the Content Security
+Policy in `next.config.ts`. In production the storefront may load images only
+from itself, `data:`, that API origin and the OpenStreetMap tile hosts, and
+may send requests only to itself, the API and the OpenStreetMap address
+search. If product media move to an external storage host (Cloudinary, S3 or
+Supabase Storage), add that origin to `img-src` there, or the images will be
+blocked. Rebuild the frontend after changing the API URL.
+
 ## 6. CORS, CSRF, and Host Setup
 
 For a Vercel frontend calling a Render backend:
@@ -567,19 +673,28 @@ add a custom backend/admin domain, add it to `ALLOWED_HOSTS` and
 
 The repository includes `.github/workflows/ci.yml`.
 
-On pushes to `main` and on pull requests, CI runs:
+On pushes to `main` and on pull requests, CI runs two jobs with
+`actions/checkout@v7` (without persisted credentials), `actions/setup-python@v7`
+(Python from `.python-version`) and `actions/setup-node@v7` (Node.js 22).
 
-Backend:
+Backend, with PostgreSQL 15 and Redis 7 service containers:
 
 ```bash
+ruff check .
+ruff format --check .
 python manage.py makemigrations --check --dry-run
-pytest
+python manage.py check --deploy --settings=config.settings.production --fail-level WARNING
+pytest                                   # SQLite
+pytest                                   # again with config.settings.test_postgres
 ```
 
 Frontend:
 
 ```bash
+npm ci
+npm audit --audit-level high
 npm run lint
+npm run format:check
 npm run test
 npm run build
 ```
@@ -610,7 +725,9 @@ ALLOWED_HOSTS=<your-render-service>.onrender.com
 ### Every visitor gets HTTP 429 on sign-in or registration
 
 Cause: `API_THROTTLE_PROXY_COUNT` is `0` (or too small) behind a proxy, so all
-visitors share the proxy's rate-limit bucket.
+visitors share the proxy's rate-limit bucket. A sign-in answer with code
+`login_rate_limited` means the shared failed-sign-in budget
+(`LOGIN_ATTEMPT_LIMIT`) of that address is spent, for the same reason.
 
 Fix: measure and set the count as described in
 [Trusted proxy count](#trusted-proxy-count).
@@ -700,6 +817,21 @@ Common fixes:
 - Add complete credentials.
 - Verify SMTP host/port/TLS settings.
 - Verify Telegram bot token and admin chat id.
+- With `NOTIFICATIONS_ASYNC=true`, no log rows appear until a worker runs
+  `send_order_notification`. Start a Celery worker with the same settings and
+  `REDIS_URL`. `Queueing ... failed (...); sending it now.` in the web logs
+  means the broker was unreachable and the notification was sent in the
+  request instead.
+
+### Verification emails are not sent
+
+Requesting a new link answers `503 email_unavailable` when
+`DEFAULT_FROM_EMAIL` or `EMAIL_HOST` is empty, or when the send failed; the
+log then shows `Verification email for user_id=<id> was not sent
+(<error type>).` Links that point at another host mean `FRONTEND_URL` is
+wrong. A link that the page reports as expired is older than
+`EMAIL_VERIFICATION_TTL_HOURS`; one it reports as not working was altered, or
+the account's email changed after it was sent.
 
 ### Local test payments do not work
 
@@ -791,6 +923,13 @@ Smoke test after deployment:
 7. Log in as staff/admin.
 8. Confirm the order, payment status, and stock changes. Check internal
    notification logs with a staff account that has `orders.view_notificationlog`.
+9. If email is configured, open the verification link sent to the new
+   customer and confirm Profile no longer asks to confirm the address.
+10. Sign in on two browsers, choose **Sign out of all devices** in one, and
+    confirm the other is signed out on its next request, not an hour later.
+11. With Click, refund a test payment in the Click merchant cabinet, record
+    it with the Django admin order action, and confirm the order settles and
+    the customer is notified.
 
 Use a disposable staging environment to verify city pricing, order permissions,
 and dashboard totals. Place an order in a city with no zones and confirm the

@@ -21,7 +21,7 @@ It is not yet a production candidate, for two reasons:
 - The proxy chain, managed Redis, provider sandboxes and migration rollout can
   only be checked in staging.
 - Some risks are still open (see [Deferred work](#deferred-work)), including
-  unverified registration email and JWTs kept in `localStorage`.
+  JWTs kept in `localStorage`.
 
 Live settlement and refunds need their own sign-off.
 
@@ -76,35 +76,39 @@ column was run on the final working tree.
 
 | Check | Baseline at `0439cc0` | Final tree |
 | --- | --- | --- |
-| `pytest` on SQLite | 587 passed, 7 skipped, 3 errors. The errors came from the sandbox's blocked temporary directory, not the code. | 944 passed, 20 skipped |
-| `pytest --ds=config.settings.test_postgres` on PostgreSQL 18.4 | 593 passed, 1 skipped, the same 3 environment errors | 963 passed, 1 skipped |
-| `ruff check .` and `ruff format --check .` | Passed | Passed. 210 files formatted. |
+| `pytest` on SQLite | 587 passed, 7 skipped, 3 errors. The errors came from the sandbox's blocked temporary directory, not the code. | 1197 passed, 28 skipped |
+| `pytest --ds=config.settings.test_postgres` on PostgreSQL 18.4 | 593 passed, 1 skipped, the same 3 environment errors | 1223 passed, 2 skipped |
+| `ruff check .` and `ruff format --check .` | Passed | Passed. 227 files formatted. |
 | `manage.py check` and `makemigrations --check --dry-run` | Passed | Passed. No pending model changes. |
 | `check --deploy --settings=config.settings.production --fail-level WARNING` | Not run | Passed with synthetic production-shaped settings and zero issues |
 | `tsc --noEmit`, ESLint with `--max-warnings=0`, Prettier | Passed | Passed |
-| `npm test` (Vitest) | 132 tests in 15 files | 433 tests in 32 files |
+| `npm test` (Vitest) | 132 tests in 15 files | 589 tests in 41 files |
 | `npm run build` | Passed | Passed with Next.js 16.4.5 |
 | `npm run test:e2e` against the development server | Not run | Passed |
 | `npm run test:e2e:production` against the compiled build | Not run | Passed |
 | `npm audit --audit-level=high` | Not run | 0 vulnerabilities |
 | `pip-audit --path` on the backend environment | Not run | No known vulnerabilities in the installed backend environment |
-| Bandit | Not run | 1 high: the MD5 signature the Click protocol requires. 1 medium: the assistant HTTP call, which has a bounded timeout. 7 low. Reviewed in the [security review](SECURITY.md). |
+| Bandit | Not run | 1 high: the MD5 signature the Click protocol requires. 1 medium: the assistant HTTP call, which has a bounded timeout. 8 low, all names or messages flagged as possible passwords (the newest is the email verification signing salt). Reviewed in the [security review](SECURITY.md). |
 | mypy | N/A | N/A. The backend has no configured mypy check. |
 | Provider sandbox, real ingress and managed Redis | BLOCKED | BLOCKED pending staging configuration and credentials |
 
 New migrations:
-- `orders.0013`: the order audit trail and list indexes;
+- `orders.0013`: the order audit trail;
+- `orders.0014`: the order list indexes, built with
+  `CREATE INDEX CONCURRENTLY` on PostgreSQL so order writes are not blocked.
+  It keeps an index an earlier draft of `0013` already built and rebuilds an
+  invalid one left by an interrupted build;
+- `orders.0015`: the refund notification event type;
 - `users.0015`: the OAuth client challenge;
+- `users.0016`: server-side sign-in sessions (`users_authsession`);
+- `users.0017`: `email_verified`, set for existing accounts whose address a
+  provider already verified;
 - `reviews.0003` and `reviews.0004`: they truncate oversized review bodies,
   then add the length limit and newest-first index;
 - `contact.0004`: stable message order and the unread index.
 
-They ran against isolated SQLite and PostgreSQL test databases. Any new
-private tables follow the existing RLS and grant policy.
-
-The order indexes use plain `CREATE INDEX`, which blocks writes to `orders`
-while it builds. Before production, run that migration in a quiet window or
-convert it to `CREATE INDEX CONCURRENTLY`. `reviews.0003` shortens any
+They ran against isolated SQLite and PostgreSQL test databases. New private
+tables follow the existing RLS and grant policy. `reviews.0003` shortens any
 existing review body over 2,000 characters, and that cannot be undone.
 
 ## Measured changes, December 5
@@ -192,51 +196,73 @@ None of these blocks a staging deployment. Each needs a decision before real
 customers.
 
 ### Security
-- **Unverified registration email.** Registration does not confirm the email
-  address, so an address can be claimed by someone else (email squatting).
-- **Refresh-token reuse.** Reuse is refused but does not revoke the rest of
-  the session.
-- **Access tokens.** They stay valid until expiry, up to 60 minutes after sign-out.
 - **Token storage.** JWTs live in `localStorage`; an HttpOnly cookie session is
   recommended.
-- **API login limit.** The API login has no per-account attempt limit; Django
-  admin does.
-- **Provider unlink.** It does not expire pending account-link codes.
-- **Registration city.** Registration does not validate the city; a profile
-  update does.
+- **Legacy tokens.** Tokens issued before session ids existed can be ended
+  early only by "sign out everywhere" or a password change, until they expire
+  (at most 7 days after the upgrade).
 
 ### Payments and orders
-- Customers are not notified of refunds.
-- Click has no refund callback.
 - A Payme transaction times out only when Payme calls again, which is how the
   protocol works. The reservation sweep releases stock on its own schedule:
   every 5 minutes as a cron job, or every 15 minutes through Celery beat.
-- The 409 stock conflict response has no machine-readable `code`.
-- Notifications are sent in the request after commit. Moving them to a Celery
-  task would take them off the request path.
-- Some "today" figures outside the dashboard still use the UTC date instead of
-  the Tashkent business day.
-
-### Frontend and content
-- The staff order screen filters at most 100 loaded orders in the browser. The
-  API already supports server-side filters.
-- Language and currency can flash before hydration, and the static `html lang`
-  attribute stays English.
-- New backend validation messages are English only; Russian and Uzbek
-  catalogs need entries.
-- Staff accounts that use only OAuth have no "set a password first" flow for
-  linking.
-- Copy polish:
-  - the header says "Login" while the form says "Sign in";
-  - the help button label is set in capitals.
-- Optional: the footer Help link could open the support chat, and the support
-  pollers could share one timer.
 
 ### Operations
-- The order index migration needs a quiet window or `CREATE INDEX CONCURRENTLY`
-  on a large table.
 - The checks listed as BLOCKED above need staging credentials and
   infrastructure.
+- Deploy the backend and run its migrations before the frontend: the new
+  storefront expects session ids, `email_verified` and the `needs_decision`
+  filter. Render does not deploy on push.
+- Every Vercel deployment since December 2 has stopped with "Resource
+  provisioning failed" before the build starts. The same build passes locally
+  and in CI, so this needs the Vercel project or account checked.
+
+### Content and language
+- The account order history and the staff screens are in English only, and
+  their dates follow the browser's locale.
+- 162 older Django admin labels have no Russian or Uzbek translation.
+- Uzbek copy in `frontend/lib/i18n.ts` writes the `o'` and `g'` letters with
+  an ASCII apostrophe; the backend catalog uses `‘`. Pick one style.
+
+### Closed in the second December 5 round
+- Security: registration email is verified by a signed link, and a
+  provider-verified sign-in claims an unverified account (account
+  pre-hijacking); reuse of an old refresh token ends its session; sign-out
+  ends access tokens at once; the API login has a per-account and per-address
+  failure limit; provider unlink expires pending account-link codes;
+  registration validates the city.
+- Payments and orders: customers are notified of refunds; staff record Click
+  refunds (Click has no refund callback) in Django admin; the 409 stock
+  conflict carries `code: "stock_conflict"`; `NOTIFICATIONS_ASYNC` moves
+  notifications to a Celery worker; "today" figures and admin date
+  hierarchies use the Tashkent business day; the staff order list has a
+  server-side `needs_decision` filter.
+- Frontend and content: the staff order screen filters on the server; saved
+  language and currency apply before the first paint and set `html lang`;
+  backend messages have Russian and Uzbek catalog entries; accounts without a
+  password can set one; the header says "Sign in"; the help button label is
+  not set in capitals; the footer Help link opens the support chat; the
+  account pollers share one timer.
+- Operations: the order index migration builds its indexes with
+  `CREATE INDEX CONCURRENTLY`.
+
+### Closed in the third December 5 round
+- Language: API messages follow the `Accept-Language` header, and the admin's
+  `django_language` cookie no longer changes them; customer emails use the
+  language saved on the account, while staff Telegram messages and logs stay
+  in English; the admin sign-in limit message is translated;
+  `scripts/compile_messages.py` now handles plural forms and context.
+- Staff: the "Needs a decision only" box filters on the server, and the row
+  badge uses the same rule (an open order that was refunded, or whose payment
+  failed after preparation started); an order without a city, vendor or courier returns
+  `null` for them instead of leaving the keys out, which had shown
+  "Courier undefined"; "Clear filters" in an empty list moves focus to the
+  heading; turning the page just as a list appears no longer sends focus to
+  the panel title instead of the first order of the new page.
+- Storefront: a newer verification link pasted into an open
+  `/verify-email` tab is confirmed (only the fragment changes, so the page does
+  not reload); the help button widens for longer labels such as "Закрыть";
+  the header and support chat labels are translated.
 
 ## Skills and guidelines applied, December 5
 

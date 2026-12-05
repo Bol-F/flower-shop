@@ -53,6 +53,67 @@ names, for example the payment method for the cash order cap.
 See the [storefront design notes](../docs/DESIGN_SYSTEM.md) for the palette,
 typography, and responsive layout.
 
+### Language and currency
+
+The interface has English, Russian and Uzbek copy (`lib/i18n.ts`) and shows
+prices in USD or UZS. Both choices are saved in `localStorage`, so the server
+always renders English and USD. A small inline script in `app/layout.tsx`
+(`lib/preferences.ts`) runs before the first paint: it sets `<html lang>` to
+the saved language and, when the saved language or currency differs from the
+server render, keeps the page hidden until the store has rendered them, or
+for at most 1.5 seconds if the app does not hydrate. API requests send the
+interface language as `Accept-Language`, so backend messages arrive in it
+where the backend has a translation.
+
+### Accounts and sessions
+
+- Signing in stores the token pair in `localStorage`. Only one tab refreshes
+  it at a time (a Web Lock). If the API answers `token_rotated` because
+  another tab refreshed first, the tab waits up to 2 seconds for the pair that
+  tab stores. When the server ends the session (`session_revoked`,
+  `token_reused`, an expired session), the storefront signs out and shows a
+  toast saying why. Signing in over a stored session ends the earlier one on
+  the server.
+- A failed sign-in that hits the API's attempt limit says how long to wait,
+  read from the `Retry-After` header.
+- Profile shows a notice while the email address is unconfirmed, with a button
+  that emails a new link. `/verify-email` takes the token from the link's
+  fragment, removes it from the address bar and history, confirms it with
+  the API, and, for a signed-in account that is still unconfirmed, offers a
+  new link when the old one has expired or does not work. The page is kept
+  out of search results.
+- Accounts without a password (provider sign-in only, or claimed) can set one
+  in Profile under **Password and sign-in**. When their sign-in is too old,
+  the form offers to sign in again with their provider. **Sign out of all
+  devices** ends every session at once.
+- The footer's **Chat with support** link opens the support chat on pages
+  that offer it.
+
+### Staff orders
+
+The staff order screen asks the API for one filtered page at a time (25 or 50
+orders, chosen by staff) and shows the server's count, so filters cover every
+order, not only the newest. The zone and city menus list every active zone
+and city. The page refreshes every 15 seconds while the tab is visible and
+ignores answers for a page or filter no longer on screen. A "Needs a decision
+only" box asks the server for refunded orders and started orders whose payment
+failed (`needs_decision=true`, the same rule as the Django admin's
+`?attention=refund`); the row badge uses that rule too. The header's unread
+count and the open support chat share one 10-second poller (`lib/polling.ts`)
+that pauses in hidden tabs and stops on sign-out.
+
+### Response headers
+
+`next.config.ts` sets the security headers, including the Content Security
+Policy. In production, images may come only from the storefront, `data:`, the
+API origin (from `NEXT_PUBLIC_API_URL` at build time) and the OpenStreetMap
+tile hosts, and requests may go only to the storefront, the API and the
+OpenStreetMap address search. Scripts may be inline (`'unsafe-inline'`) for
+Next.js and the preferences script; do not add a hash or nonce for one
+script, because browsers then ignore `'unsafe-inline'` and block Next.js's
+own inline scripts. `next.config.test.ts` checks the policy. Add an external
+media host to `img-src` before serving product images from it.
+
 ## Quality checks
 
 ```powershell
@@ -105,13 +166,20 @@ The main integration points are:
 
 - `lib/api.ts`: HTTP, authentication, and `apiErrorMessage`, which turns API
   error bodies into display text. Requests send the interface language as
-  `Accept-Language`. `logout()` clears local tokens at once, then revokes the
-  refresh token on the server best effort, giving up after about 5 seconds.
-  `logoutEverywhere()` revokes every session and keeps the local session if
-  that request fails. OAuth sign-in keeps its verifier in the starting tab's
-  `sessionStorage` and sends it with the exchange.
+  `Accept-Language`. `logout()` clears local tokens at once, then ends the
+  session on the server best effort, giving up after about 5 seconds.
+  `logoutEverywhere()` ends every session and keeps the local session if
+  that request fails. `subscribeSessionEnd()` reports sessions the server
+  ended. `setAccountPassword()`, `verifyEmail()` and
+  `requestEmailVerification()` call the new account endpoints, and
+  `fetchStaffOrders()` the filtered order list. A rate-limited response's
+  `ApiError` carries `retryAfter`. OAuth sign-in keeps its verifier in the
+  starting tab's `sessionStorage` and sends it with the exchange.
 - `lib/catalog.ts`: product mapping from API responses.
-- `lib/store.tsx`: preferences, queued cart writes, and sign-out.
+- `lib/store.tsx`: preferences, queued cart writes, sign-out, and the toast
+  shown when the server ends a session.
+- `lib/preferences.ts`: the pre-paint language and currency script.
+- `lib/polling.ts`: the shared poller for signed-in background reads.
 - `components/checkout/`: `CartDrawer.tsx` composes `CartLines`,
   `DeliveryDetails`, `RecipientDetails`, `PaymentMethodPicker`,
   `PromoCodeField`, `OrderSummary`, `EmptyCart`, and `OrderConfirmation`.
@@ -122,7 +190,9 @@ The main integration points are:
 - `components/ProfileSettings.tsx`: shows `components/account/AuthCard` to
   signed-out visitors and `components/account/CustomerProfile` to customers.
   Staff get `components/staff/StaffWorkspace`, loaded with `next/dynamic` only
-  for staff accounts.
+  for staff accounts. `components/staff/useStaffOrders.ts` loads the order
+  pages and `orderFilters.ts` turns the filters into query parameters.
+- `app/verify-email/`: the email verification page.
 - `app/product/[id]/product-lookup.ts`: the bounded server-side product lookup.
 
 Payment options and the UZS conversion rate come from

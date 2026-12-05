@@ -53,14 +53,50 @@ and hooks there load delivery pricing and payment options, keep the delivery
 schedule valid, validate promotions, and submit the order.
 
 `lib/api.ts` sends the interface language as `Accept-Language` on API
-requests and turns error bodies into messages with `apiErrorMessage`. Sign-out
-clears the stored tokens at once, then asks the API to revoke the refresh token
-and gives up after about 5 seconds. OAuth sign-in keeps its verifier in the
-starting tab's `sessionStorage`. The customer support widget and the `/admin`
-support inbox (`AdminSupportInbox`) are remounted when the signed-in account
-changes, so one account's messages and drafts never carry over to the next.
-The inbox reply recipient is the conversation staff selected, never the
-first entry of a refreshed list.
+requests and turns error bodies into messages with `apiErrorMessage`. It keeps
+the token pair in `localStorage` and rotates it under a browser-wide Web Lock,
+so one tab refreshes at a time. Where Web Locks are missing, two tabs may
+present the same refresh token; the second gets `token_rotated` and waits up
+to 2 seconds for the pair the first one stores. A request refused with
+`session_revoked` waits briefly for a newer pair (a password change or unlink
+in another tab stores one) and otherwise signs out. When the server ends the session (revoked,
+reused or expired), the store shows a toast saying why. Signing in over a
+stored session ends the earlier session on the server. Sign-out clears the
+stored tokens at once, then asks the API to end the session and gives up
+after about 5 seconds. OAuth sign-in keeps its verifier in the starting tab's
+`sessionStorage`. The customer support widget and the `/admin` support inbox
+(`AdminSupportInbox`) are remounted when the signed-in account changes, so one
+account's messages and drafts never carry over to the next. The inbox reply
+recipient is the conversation staff selected, never the first entry of a
+refreshed list.
+
+`lib/polling.ts` runs one timer (every 10 seconds) for the signed-in account's
+background reads: the header's staff unread count and the open support chat.
+It pauses while the tab is hidden and stops on sign-out. The staff order
+screen (`components/staff/useStaffOrders.ts`) asks the API for one filtered
+page at a time (25 or 50 orders) with its count, refreshes it every 15
+seconds while the tab is visible, and ignores answers for a page or filter
+that is no longer on screen. Its zone and city menus list every active zone
+and city, not only those on the current page.
+
+Language and currency are saved in `localStorage`, which the server cannot
+read, so the server always renders English with USD prices. A small inline
+script in the root layout (`lib/preferences.ts`) runs before the first paint:
+it sets `<html lang>` to the saved language and, when the saved language or
+currency differs from the server render, hides the page until the store has
+rendered them, or for at most 1.5 seconds if the app does not hydrate.
+`/verify-email` reads the verification token from the URL fragment, removes it
+from the address bar and history, and posts it to the API.
+
+`next.config.ts` sets the response headers, including the Content Security
+Policy. Scripts and styles may be inline (`'unsafe-inline'`, which Next.js and
+the preferences script need; no hash or nonce is added, because browsers
+that support them would then ignore `'unsafe-inline'` and block Next.js's own
+inline scripts).
+Images may come only from the storefront, `data:`, the API origin and the
+OpenStreetMap tile hosts; requests only to the storefront, the API and the
+OpenStreetMap address search. Development adds `'unsafe-eval'`, `blob:`
+images and WebSocket connections for tooling.
 
 ## Orders
 
@@ -83,8 +119,31 @@ and Django admin: forward-only status changes and cancellation rules.
 `apps/orders/payments.py` holds payment transitions and the refund policy.
 Every status change and cancellation writes an `OrderEvent` row with its
 source, actor, and note in the same transaction. Notifications for new orders,
-status changes, and provider payment changes run after that transaction
-commits.
+status changes, payment changes and refunds run after that transaction
+commits (`apps/orders/notification_services.py`). By default they are sent in
+the request. With `NOTIFICATIONS_ASYNC=true` the committed notification is
+queued to the `send_order_notification` Celery task; connecting to and
+publishing on the broker are each limited to 2 seconds, and a notification
+the broker cannot take is sent in the request instead. The task is not
+retried, so a channel that already delivered a message is not sent it twice.
+A refund schedules its customer notification once, marked by a
+`refund_customer_notice` payment event. Click reports no refunds, so staff
+record a refund made in the Click cabinet through a Django admin action
+(`payments.record_click_refund`), which runs the same settlement.
+
+Dates follow the shop's business calendar. `TIME_ZONE` stays UTC for storage
+and logs, and `apps/orders/business_day.py` supplies the Asia/Tashkent "today"
+and day boundaries used by delivery date checks, dashboard figures and the
+admin's overdue filter. Its `BusinessTimeZoneAdminMixin` renders Django admin
+changelists and forms for orders, payments, notification logs, products,
+reviews and support messages in Tashkent time, so date filters and date
+hierarchies group by the Tashkent day.
+
+`GET /api/orders/` filters on the server (`apps/orders/filters.py`), including
+`needs_decision`, which shares `fulfillment.needing_staff_decision` with the
+admin's "Needs attention" filter. Migration `orders.0014` builds the order
+list indexes with `CREATE INDEX CONCURRENTLY` on PostgreSQL, outside a
+transaction, so building them does not block order writes.
 
 Product stock changes only under row locks: checkout subtracts, cancellation
 and refund settlement return stock once, and staff edits use a relative
@@ -112,8 +171,8 @@ front of the API.
 ## Client addresses
 
 In production the API runs behind the platform's TLS proxy. Throttles, the
-Payme IP allowlist, and the Django admin sign-in limit read the client address
-from `X-Forwarded-For`, counting `API_THROTTLE_PROXY_COUNT` trusted proxies from
+Payme IP allowlist, and the API and Django admin sign-in limits read the
+client address from `X-Forwarded-For`, counting `API_THROTTLE_PROXY_COUNT` trusted proxies from
 the right; with a count of `0` they use the socket peer. Entries a caller places
 in front of those the trusted proxies append are ignored, and Daphne runs
 without `--proxy-headers`. `apps/common/client_ip.py` applies the same rule as
@@ -122,10 +181,71 @@ DRF throttles. See [Trusted proxy count](DEPLOYMENT.md#trusted-proxy-count).
 ## Sessions
 
 SimpleJWT issues 60-minute access tokens and 7-day rotating refresh tokens,
-both bound to the password hash. `apps/users/tokens.py` adds an `auth_time`
-claim that rotation preserves, so a session ends `AUTH_SESSION_MAX_AGE_DAYS`
-after its sign-in however often it refreshes. Refresh tokens can be revoked
-one at a time or all together; access tokens expire on their own. Changing
-sign-in methods (linking or unlinking a provider) needs the current password
-or, for accounts without one, a recent sign-in. See the
+both bound to the password hash. `apps/users/tokens.py` adds two claims:
+
+- `auth_time`, which rotation preserves, so a session ends
+  `AUTH_SESSION_MAX_AGE_DAYS` after its sign-in however often it refreshes,
+  and steps such as linking a provider can ask for a recent sign-in.
+- `sid`, a random session id shared by every token of one sign-in and
+  recorded in the private `users_authsession` table (`AuthSession`).
+
+`apps/users/authentication.py` (`SessionJWTAuthentication`, the default DRF
+authentication class) checks the session in the same query that loads the
+user, so signing out one session, or every session, ends its access tokens at
+once. Tokens without a `sid`, issued before this change, are checked against
+`User.sessions_revoked_at` instead. Refresh rotation, sign-out and every
+revocation lock the account row before its credentials, which serialises
+them. Presenting a refresh token again after it was rotated ends its whole
+session (`token_reused`) once a short grace window (`token_rotated`) has
+passed. Views that issue tokens or change sign-in methods after waiting for
+the account lock check the caller's session again under that lock
+(`require_current_session`), so a "sign out everywhere" that committed in the
+meantime is not undone.
+
+Failed password sign-ins to the API are counted per account and per client
+address by `apps/common/login_limit.py`, the same counters the Django admin
+sign-in limit uses (`apps/common/admin_login.py`), in the shared cache with a
+per-process fallback while it is unreachable.
+
+Accounts record `email_verified`. `apps/users/email_verification.py` mints
+signed links (account id plus a keyed fingerprint of the address) and sends
+them after registration commits, when email delivery is configured. In
+`apps/users/oauth.py`, a provider sign-in whose verified address matches an
+unverified customer account records a pending claim on its one-time sign-in
+code; the claim runs only when the browser that started the sign-in redeems
+the code. Changing sign-in methods (linking or unlinking a provider) needs the
+current password or, for accounts without one, a recent sign-in; setting a
+first password needs a recent sign-in. See the
 [API reference](API.md#sessions-and-sign-out).
+
+## Translations
+
+Django admin labels and most backend messages that reach customers or staff
+go through Django's `gettext` with named placeholders; a few older API field
+messages are still English only. Russian and Uzbek catalogs live in
+`backend/locale/<language>/LC_MESSAGES/django.po`, with the compiled `.mo`
+files committed next to them. The catalogs are kept by hand, grouped by
+topic. After adding or changing a message, add its entries to both `.po`
+files and recompile the `.mo` files with `python scripts/compile_messages.py`
+(pure Python; it handles plural forms and `msgctxt`, so GNU gettext is not
+needed; `python manage.py compilemessages` works too where gettext is
+installed). `tests/test_backend_translations.py` fails when a `.mo` does not
+match its `.po`, when a translation drops or renames a named placeholder, or
+when the plural forms do not follow the language's rules.
+
+Which language is used:
+- **API responses** follow `Accept-Language`, which the storefront sets.
+  Django's `LocaleMiddleware` pins every path without a language prefix to
+  English, because the admin uses `i18n_patterns` with an unprefixed English
+  default, so `apps.common.middleware.ApiLanguageMiddleware` re-reads the
+  language for `/api/` paths. Only the header counts: the `django_language`
+  cookie that the admin's language switch sets is ignored there, so on a
+  same-origin deployment it cannot override the storefront's language.
+- **The admin** is English at `/admin/`, Russian at `/ru/admin/` and Uzbek at
+  `/uz/admin/`.
+- **Customer email** (order, payment and refund notices, and the verification
+  email) uses the account's saved language, also from a Celery worker.
+- **Staff notifications** (Telegram) and the notification log stay in English,
+  whatever language the request that triggered them used.
+Storefront copy lives in `frontend/lib/i18n.ts` for English, Russian and
+Uzbek.

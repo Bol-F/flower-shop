@@ -26,8 +26,33 @@
   return page reads status. Staff payment adjustments are restricted to cash and
   require a reason; the acting user is recorded. Payme and Click retain their
   provider-specific contracts. Stripe is disabled.
-- New-order and status-change notifications are sent after the transaction
-  commits, so a rolled-back checkout is never announced.
+- New-order, status-change, payment and refund notifications are sent after
+  the transaction commits, so a rolled-back checkout is never announced. With
+  `NOTIFICATIONS_ASYNC=true` they are queued to a Celery worker instead of
+  being sent in the request; if the broker cannot take one, it is sent in the
+  request as before. A failed notification never fails or rolls back the
+  order. Customer email is written in the customer's saved language (English,
+  Russian or Uzbek). Staff Telegram messages and the notification log stay in
+  English.
+
+## Business calendar
+
+The shop works on Asia/Tashkent time. The server's `TIME_ZONE` stays UTC for
+storage and logs, but every "today", calendar date and day boundary that
+customers or staff see, or that a rule compares with a delivery date, uses the
+Tashkent day (`apps/orders/business_day.py`):
+
+- Checkout refuses a delivery date before today's Tashkent date and a delivery
+  window that has already ended in Tashkent. The Django admin order form
+  applies the same rule when staff change the date or window.
+- The staff dashboard's today and month figures, the admin's overdue filter,
+  and the admin dashboard's date use the Tashkent day.
+- Django admin date filters ("Today", "Past 7 days"), date hierarchies and
+  displayed times on orders, payment attempts and events, notification logs,
+  products, reviews and support messages use the Tashkent clock.
+
+Between 00:00 and 05:00 Tashkent time these all show the new day, although
+the date in UTC is still the previous one.
 
 ## Cart limits
 
@@ -48,7 +73,8 @@
   `inventory_released_at`.
 - Staff never write back a stock value read earlier. The API takes either a
   new `stock` with the `expected_stock` the editor loaded (a mismatch returns
-  `409` and changes nothing) or a relative `stock_adjustment`.
+  `409` with code `stock_conflict` and changes nothing) or a relative
+  `stock_adjustment`.
 - In Django admin, an existing product's stock is read-only and changes only
   through the relative **Stock adjustment** field, applied under a row lock
   when the form is saved. The change history records the before and after
@@ -82,8 +108,10 @@ returns its stock.
 ## Refunds
 
 A refund is a confirmed provider cancellation of a paid transaction (Payme
-`CancelTransaction`) or a staff cash adjustment from paid to refunded. The
-order is settled in the same transaction:
+`CancelTransaction`), a staff cash adjustment from paid to refunded, or a
+Click refund that staff made in the Click merchant cabinet and recorded in
+Django admin with a reason (Click sends no reversal callback). The order is
+settled in the same transaction:
 
 - Pending or confirmed: the order is cancelled and its stock returned once.
 - Preparing or courier picked up (and the legacy processing and shipped
@@ -95,7 +123,39 @@ order is settled in the same transaction:
 - Delivered or already cancelled: status and stock are unchanged.
 
 A loyalty award is reversed once in every case. Promotion usage is not
-restored. Repeated callbacks or adjustments do not settle an order twice.
+restored. Repeated callbacks, adjustments or recordings do not settle an order
+twice. The customer is notified of the refund once, after it commits, through
+the order notification channels.
+
+Recording a Click refund needs both `orders.change_order` and
+`orders.change_paymentattempt`, a reason, and confirmation that the money was
+already returned in the Click merchant cabinet. It applies only to an order
+whose payment is `paid` through a completed Click payment. Nothing is sent to
+Click, so staff must reconcile the cabinet and the recorded refunds.
+
+## Accounts
+
+- A new email/password account starts with an unverified address and is
+  sent a verification link when email delivery is configured. An unverified
+  account can sign in, shop and order like any other.
+- An account whose address is unverified can be claimed by whoever signs in
+  with Google or GitHub using that address, verified by the provider. The
+  claim ends every session, removes the password and any linked providers,
+  links the new provider and marks the address verified; orders, points and
+  other account data stay. Staff, superuser and disabled accounts are never
+  claimed, and verified accounts are only ever linked from inside the account.
+- An account without a password (created through a provider, or claimed) can
+  set one after a recent provider sign-in.
+- Registration and profile changes accept only an active city, by name or
+  slug, and store its name. A registration without a city keeps the default,
+  Tashkent; a profile may keep a city the shop no longer serves until it is
+  changed.
+- "Sign out everywhere", changing the password, setting a first password,
+  disconnecting a provider and a claim end every earlier session of the
+  account at once. Except after "sign out everywhere", the person who acted
+  (for a claim, the person who signed in with the provider) continues in a
+  new session. Failed password sign-ins are limited per account and per
+  client address.
 
 ## Loyalty points
 

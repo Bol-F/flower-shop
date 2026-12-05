@@ -82,6 +82,29 @@ Security findings from this round are listed in the
 
 No test counts are recorded for this round in this document.
 
+### December 5, 2026 second round
+
+Security findings from this round are listed in the
+[security review](SECURITY.md#december-5-2026-second-round) as S-15 to S-22.
+
+| Area | Change |
+| --- | --- |
+| Sessions | Every token carries a session id (`sid`) recorded in the private `users_authsession` table. Sign-out, sign-out everywhere, a password change, a first password, a provider unlink and an account claim end access tokens at once (`401 session_revoked`), checked in the query that loads the user. Tokens from before this change are ended by "sign out everywhere" (`User.sessions_revoked_at`). |
+| Refresh | A rotated refresh token presented again after `REFRESH_TOKEN_REUSE_GRACE_SECONDS` (default 30) ends its session (`token_reused`); within the window the answer is `token_rotated` and nothing is revoked. Every refresh `401` carries a `code`. |
+| Revocation races | Password change, first password, provider unlink and account-link finalization check the caller's session again under the account lock, so a "sign out everywhere" that committed meanwhile is not undone. Unlink also expires pending account-link codes. |
+| API sign-in | Failed attempts are limited per account and per client address (`LOGIN_ATTEMPT_LIMIT` per `LOGIN_ATTEMPT_WINDOW_SECONDS`, `429 login_rate_limited` with `Retry-After`), using counters shared with the admin sign-in limit in `apps/common/login_limit.py`. |
+| Identity | Accounts record `email_verified`. Registration sends a signed verification link after commit when email is configured (`EMAIL_VERIFICATION_TTL_HOURS`, default 48). New endpoints: `POST /api/auth/email/verify/`, `POST /api/auth/email/verification/` and `POST /api/auth/profile/password/set/`. A Google or GitHub sign-in with a verified address claims an unverified customer account once its browser redeems the sign-in code. Registration validates `city` like the profile. |
+| Refunds | Customers are notified of a refund once, after it commits. Staff record refunds made in the Click merchant cabinet with a Django admin action and a reason, which settles the order like any other refund. |
+| Notifications | `NOTIFICATIONS_ASYNC=true` queues order notifications to the `send_order_notification` Celery task after commit, falling back to sending in the request when the broker is unreachable. `kombu` is pinned to 5.6.2 so the transport accepts the pinned redis-py 5.0.1. |
+| Stock | The `409` stock conflict body is `{"code": "stock_conflict", "detail": ..., "expected_stock": [...]}`. |
+| Orders | `GET /api/orders/` accepts `needs_decision`, the set the admin's "Needs attention" filter shows. The order list indexes moved to `orders.0014`, built with `CREATE INDEX CONCURRENTLY` on PostgreSQL. |
+| Dates | Delivery date checks, dashboard figures, the overdue filter and Django admin date filters, hierarchies and times use the Asia/Tashkent business day (`apps/orders/business_day.py`). |
+| Translations | Session, sign-in limit, verification, city, cart, checkout, stock, payment and Click refund messages have Russian and Uzbek catalog entries; a test keeps the committed `.mo` files in step with their `.po` sources. |
+| CI | The workflow uses `actions/checkout@v7`, `actions/setup-python@v7` and `actions/setup-node@v7`. |
+
+Verification for this round is recorded in the
+[readiness report](PRODUCTION_READINESS.md#verification-on-december-5-2026).
+
 ## Deployment and limits of the original hardening release
 
 Existing JWTs require a fresh sign-in after password binding is deployed.
@@ -93,8 +116,15 @@ The December 5 follow-up adds migrations `users.0015`, `orders.0013`,
 bodies longer than 2000 characters before `0004` adds the database limit.
 OAuth sign-ins in progress during the deploy must be started again. Refresh
 tokens issued before `auth_time` keep working without extending their expiry,
-so those sessions end within 7 days. Schedule `release_expired_reservations`
-before relying on online payments; see the
+so those sessions end within 7 days.
+
+The second December 5 round adds `users.0016` (session table and
+`sessions_revoked_at`), `users.0017` (`email_verified`, set for accounts whose
+linked provider verified the same address, and pending-claim fields on sign-in
+codes), `orders.0014` (non-blocking order list indexes, safe to re-run) and
+`orders.0015` (a notification event choice). Tokens issued before `users.0016`
+keep working without a session id until they expire. Schedule
+`release_expired_reservations` before relying on online payments; see the
 [deployment guide](DEPLOYMENT.md#scheduled-jobs).
 
 Real payment providers still require merchant sandbox acceptance, settlement

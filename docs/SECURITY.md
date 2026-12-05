@@ -37,25 +37,71 @@ remains isolated in the adapter with constant time comparison and callback
 validation. The assistant HTTP call flagged by Bandit supplies an explicit
 bounded timeout. Neither scanner output establishes a remotely reachable flaw.
 
+## December 5, 2026 second round
+
+| ID | Severity | Finding and disposition |
+| --- | --- | --- |
+| S-15 | High | Sign-out, sign-out everywhere and provider unlink ended refresh tokens only, so a stolen access token kept working for up to 60 minutes. Every token now carries a session id (`sid`) recorded in `users_authsession`, a private table under the RLS and grant policy. Authentication rejects a token of an ended or unknown session, or a token without a `sid` issued before the account's last "sign out everywhere", with `401 session_revoked`, in the same single query that loads the user. A malformed `sid` is refused rather than treated as a legacy token. |
+| S-16 | High | Reuse of a rotated refresh token was only refused, so whoever rotated a stolen token first kept the session. A replaced token presented again more than `REFRESH_TOKEN_REUSE_GRACE_SECONDS` (default 30) after rotation now ends the whole session (`token_reused`), including the newest tokens of whoever holds it. Within the grace window nothing is revoked and no tokens are issued (`token_rotated`), so two tabs refreshing at once do not sign each other out. |
+| S-17 | Medium | The API sign-in endpoint was limited only by a per-address throttle (5/minute). Failed attempts are now also counted per account and per client address in the shared cache (`LOGIN_ATTEMPT_LIMIT` per `LOGIN_ATTEMPT_WINDOW_SECONDS`), with the counters of S-12 generalised in `apps/common/login_limit.py`. Once either budget is spent, `429 login_rate_limited` with `Retry-After` is returned before the password is checked. The account budget follows the stored account, so other spellings of the address share it; successful and refused attempts use none, and a successful sign-in clears the account's failures. |
+| S-18 | High | Account pre-hijacking: registration did not prove control of the address, and the real owner's later provider sign-in was refused with `account_exists`, leaving whoever registered first in control. Accounts now record `email_verified`, set by a signed verification link (holding the account id and a keyed fingerprint of the current address, expiring after `EMAIL_VERIFICATION_TTL_HOURS`) or by a provider that verified the same address. A Google or GitHub sign-in with a verified address claims an unverified customer account, but only when the browser that started the sign-in redeems its code: under the account lock every session, pending sign-in and account link ends, the password and every other provider identity are removed, and the claim is written to the admin history and to the log without personal data. Verified, disabled, staff and superuser accounts are never claimed and keep `account_exists`. Changing an email in Django admin resets `email_verified`. New verification emails are limited to 3 per hour and 5 per day per account. |
+| S-19 | Medium | Disconnecting a provider ended sessions and sign-in codes but left pending account-link codes and link attempts usable, so a link started with a stolen token could still be finished after the owner removed a provider. Unlink now expires them too, as a password change already did. |
+| S-20 | Medium | A request authenticated just before "sign out everywhere" committed could wait for the account lock and then still change the password, disconnect a provider, set a first password or finish an account link, and receive a fresh session. These views now check the caller's session again under the account lock and answer `401 session_revoked` without changing anything. |
+| S-21 | Low | Frontend: the Content Security Policy allowed images from any `https:` origin and from `blob:` in production, so injected markup could send page data to any host through an image URL. `img-src` now allows only the storefront, `data:`, the API origin and the three OpenStreetMap tile hosts the delivery map uses; `blob:` and `'unsafe-eval'` remain development-only. `connect-src` stays limited to the storefront, the API and the OpenStreetMap address search. |
+| S-22 | Low | Frontend: signing in again over a stored session, for example with a provider while already signed in, replaced the tokens in the browser but left the earlier session alive on the server. The storefront now ends that session after storing the new pair, unless both belong to the same session. |
+
+Regression tests for S-15 to S-20 are in `apps/users/test_session_revocation.py`,
+`test_login_limit.py`, `test_account_claim.py`, `test_email_verification.py`
+and `test_set_password.py`, and `apps/common/test_login_limit.py`. The
+concurrency cases (parallel refreshes, sign-out racing refresh, concurrent
+claims, revocation queued behind sign-in) run only on PostgreSQL and skip on
+SQLite. `frontend/next.config.test.ts` covers S-21 and
+`frontend/lib/api.session.test.ts` covers S-22 and the client's handling of
+the new session codes.
+
 ## Residual risks
 
-- Sign-out, sign-out everywhere, and provider unlink revoke refresh tokens
-  only. An access token already issued stays valid until it expires, at most
-  60 minutes later. A password change does end access tokens, because they are
-  bound to the password hash.
-- Refresh tokens are single-use, but reuse of a rotated token is only refused.
-  It does not revoke the rest of that session, so whoever rotates a stolen
-  refresh token first keeps the session.
-- Registration does not verify email ownership. Anyone can register with
-  another person's address. That person's later OAuth sign-in then returns
-  `account_exists` instead of linking. This email squatting is not addressed.
-- The frontend stores JWTs in `localStorage`, so an XSS flaw on the storefront
-  origin could read them. A same-origin HttpOnly cookie session is
-  recommended before handling real customers.
-- Anyone who knows a staff email can keep that account's admin sign-in
-  blocked by spending its attempt budget. While Redis is unreachable, each
-  process counts admin attempts separately.
+- **Token storage.** The storefront keeps access and refresh tokens in
+  `localStorage`, so script running on the storefront origin (an XSS flaw)
+  can read them. An HttpOnly cookie session needs the storefront and the API
+  on one site, for example behind one domain or a same-origin proxy; the
+  recommended Vercel and Render deployment puts them on different sites. What
+  limits the impact now: sign-out and "sign out everywhere" end stolen access
+  and refresh tokens at once (S-15); once a stolen refresh token has been
+  rotated by either holder, the other holder's next refresh after the grace
+  window ends the session for both (S-16); access tokens live 60 minutes and
+  a session at most `AUTH_SESSION_MAX_AGE_DAYS` (30) from sign-in; changing
+  the password or sign-in methods needs the current password or a recent
+  sign-in; and the CSP limits images and API requests to known origins
+  (S-21). The CSP still allows `'unsafe-inline'` scripts, which Next.js's own
+  inline scripts need when no nonce is used, so it does not stop an injected
+  inline script, and it does not restrict navigation.
+- **Refresh reuse needs the old token to come back.** If a refresh token is
+  stolen and the customer's browser never refreshes again (the tab was
+  closed), the thief keeps the session until it reaches
+  `AUTH_SESSION_MAX_AGE_DAYS` or the customer signs out everywhere or changes
+  the password.
+- **Tokens from before session ids.** They carry no `sid`. Until they expire
+  (at most one refresh lifetime, 7 days, after the upgrade) only ending every
+  session of the account ("sign out everywhere", a password change) ends them
+  early, and a replayed one is refused without ending anything.
+- **Unverified accounts.** They can sign in with their password and order;
+  verification only decides whether a provider sign-in may claim the
+  account. A customer who registered their own address and never confirmed
+  it loses that password when they later sign in with Google or GitHub, and
+  must set a new one. Claims trust Google's `email_verified` claim and
+  GitHub's verified email list. Without `DEFAULT_FROM_EMAIL` and a working
+  email backend no verification links are sent, so every new account stays
+  unverified and claimable.
+- **Sign-in lockout.** Anyone who knows an address can keep that account's
+  password sign-in to the API, and a staff account's Django admin sign-in,
+  blocked by spending its failed-attempt budget (10 per 15 minutes by
+  default). Provider sign-in is not affected. While Redis is unreachable,
+  each process counts attempts separately, so the effective limit is
+  multiplied by the number of processes.
 
 Remaining acceptance work includes real provider sandbox validation, proxy
 and TLS verification, token storage review for any future same-origin session
-topology, and operator procedures for settlement and refunds.
+topology, and operator procedures for settlement and refunds, including
+reconciling Click refunds recorded in Django admin with the Click merchant
+cabinet.

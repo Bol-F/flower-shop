@@ -14,10 +14,13 @@ issue the same SimpleJWT access/refresh pair.
 | `POST` | `/api/auth/register/` | No | Create an email/password account |
 | `POST` | `/api/auth/login/` | No | Issue JWTs and return the profile |
 | `POST` | `/api/auth/token/refresh/` | No | Rotate a refresh token and issue a new access token |
-| `POST` | `/api/auth/logout/` | Refresh token in body | Revoke one refresh token |
-| `POST` | `/api/auth/logout-all/` | JWT | Revoke every refresh token of the account |
+| `POST` | `/api/auth/logout/` | Refresh token in body | End one session (its refresh and access tokens) |
+| `POST` | `/api/auth/logout-all/` | JWT | End every session of the account |
 | `GET/PATCH` | `/api/auth/profile/` | JWT | Read/update profile and connected providers |
 | `POST` | `/api/auth/profile/password/` | JWT | Change password and receive a new token pair |
+| `POST` | `/api/auth/profile/password/set/` | JWT + recent sign-in | Give an account without a password its first one |
+| `POST` | `/api/auth/email/verify/` | No (token in body) | Confirm the account's email address |
+| `POST` | `/api/auth/email/verification/` | JWT | Email a new verification link |
 | `GET` | `/api/auth/oauth/providers/` | No | Provider capability list |
 | `GET` | `/api/auth/oauth/{provider}/start/` | No | Begin OAuth login with a backend redirect |
 | `POST` | `/api/auth/oauth/{provider}/link/` | JWT + step-up | Begin authenticated account linking |
@@ -34,48 +37,182 @@ Access tokens live 60 minutes and refresh tokens 7 days. Refresh rotates the
 refresh token and blacklists the old one. Access and refresh tokens are bound
 to the current password hash, so a password change ends every earlier token.
 
-Every refresh token issued by password login, OAuth exchange, password change,
-or provider unlink carries `auth_time`: the Unix time of the sign-in that
-started the session. Rotation copies it unchanged. Once a session is older than
-`AUTH_SESSION_MAX_AGE_DAYS` (default 30), refresh returns `401`:
+Each sign-in (password login or OAuth exchange) starts a session: both tokens
+carry `sid`, a random 32-character hex session id, recorded server-side in the
+private `users_authsession` table. Rotation keeps the `sid`, and an access
+token copies it from its refresh token. A password change, a first password,
+a provider unlink and an account claim end every session of the account and
+return a pair with a new `sid`. Registration issues no tokens; the client
+signs in afterwards.
+
+Ending a session takes effect at once, for access tokens too. Any request
+that sends a bearer token whose session was ended, whose session row no
+longer exists, whose `sid` is malformed, or which was issued before the
+account's last "sign out everywhere", returns `401`, on public endpoints as
+well (only `/api/auth/email/verify/` ignores the header):
 
 ```json
-{"detail": "This sign-in session has expired. Please sign in again.", "code": "session_expired"}
+{"detail": "This sign-in session has ended. Please sign in again.", "code": "session_revoked"}
 ```
 
-Refresh tokens issued before `auth_time` existed still rotate, but rotation
-never extends their original expiry. Such a session therefore ends at most
-one refresh lifetime (7 days) after the upgrade.
+The session check is part of the query that already loads the user, so an
+authenticated request still costs one query.
+
+Tokens issued before session ids existed carry no `sid`. They keep working
+until they expire unless every session of the account is ended (for example
+by "sign out everywhere" or a password change). Rotating such a refresh
+token starts a session for its successors; signing out with one blacklists
+it, but its access token then lives until it expires.
+
+Every refresh token carries `auth_time`: the Unix time of the sign-in that
+started the session. Password login, OAuth exchange, password change, and an
+account claim set it to the time of the request; a first password keeps the
+caller's value; a provider unlink sets it for accounts with a password and
+keeps it for accounts without one. Rotation copies it unchanged, and access
+tokens carry it too. Refresh tokens issued before `auth_time` existed still
+rotate, but rotation never extends their original expiry. Such a session
+therefore ends at most one refresh lifetime (7 days) after the upgrade.
+
+`POST /api/auth/token/refresh/` answers `401` with one of these codes:
+
+| Code | Meaning | Client action |
+| --- | --- | --- |
+| `token_not_valid` | Malformed or expired token; a replaced token without a session id; the account was disabled or deleted; or the password hash was changed without ending the account's sessions (for example written directly to the database) | Sign in again |
+| `session_expired` | The session is older than `AUTH_SESSION_MAX_AGE_DAYS` (default 30) | Sign in again |
+| `session_revoked` | The session was signed out, or ended by "sign out everywhere", a password change, a first password, a provider unlink, or an account claim | Sign in again |
+| `token_reused` | A refresh token replaced more than `REFRESH_TOKEN_REUSE_GRACE_SECONDS` (default 30) ago was presented again; the whole session has been ended, including the newest tokens of whoever holds them | Sign in again |
+| `token_rotated` | The token was replaced within that grace window (another tab or a retried request); nothing was revoked | Retry with the newer refresh token, if this client stored one |
+
+Rotation, sign-out and every revocation take the account's row lock first, so
+concurrent refreshes of one token rotate it once.
 
 `POST /api/auth/logout/` takes `{"refresh": "<refresh-token>"}`. No
-`Authorization` header is needed: holding the token is the proof. It blacklists
-that refresh token and returns `200` with `{}`. A missing, blank, or oversized
-value returns `400`. An invalid, expired, already revoked, or access token
-returns `401`. Other sessions of the account keep working.
+`Authorization` header is needed: holding the token is the proof. It ends that
+token's session, so its access token stops working at once, and returns `200`
+with `{}`. Any unexpired refresh token of a session that is still active ends
+it, including one that a refresh in another tab replaced moments earlier.
+Once the session has ended, such a replaced token is just invalid (`401`). A
+missing, blank, or oversized value returns `400`. An invalid, expired, or
+access token returns `401`. Other sessions of the account keep working.
 
-`POST /api/auth/logout-all/` requires a JWT and returns `204`. It blacklists
-every outstanding refresh token of the account and expires its unused OAuth
+`POST /api/auth/logout-all/` requires a JWT and returns `204`. It ends every
+session of the account, access tokens included, and expires its unused OAuth
 sign-in codes. Both sign-out endpoints share the token refresh throttle
 (10/minute).
 
+`POST /api/auth/login/` counts failed attempts per account and per client
+address: at most `LOGIN_ATTEMPT_LIMIT` (default 10) in each
+`LOGIN_ATTEMPT_WINDOW_SECONDS` (default 900). Once either budget is spent the
+request is refused before the password is checked, with `429` and a
+`Retry-After` header in seconds (exposed to the browser through CORS):
+
+```json
+{"detail": "Too many failed sign-in attempts. Please wait, then try again.", "code": "login_rate_limited"}
+```
+
+A wrong password, or a correct one for a disabled account, uses one attempt
+from both budgets. A successful sign-in uses none and clears that account's
+failures; a request that is invalid before any password check uses none
+either. The account budget follows the stored account, whatever spelling of
+the address was submitted. A refused request uses no attempt, so a blocked
+address cannot go on using up other accounts' budgets. The general sign-in
+throttle (5/minute per client address) still applies.
+
 `POST /api/auth/profile/password/` accepts `old_password`, `new_password`, and
 `new_password_confirm`. On success it returns `200` with a fresh
-`{"access": "...", "refresh": "..."}` pair for the caller. Every earlier token
-and pending OAuth credential of the account stops working. A wrong current
-password or failed validation returns `400` and issues no tokens.
+`{"access": "...", "refresh": "..."}` pair for the caller (a new session).
+Every earlier token and pending OAuth credential of the account stops working.
+A wrong current password or failed validation returns `400` and issues no
+tokens. If "sign out everywhere" ends the caller's session while the request
+waits for the account lock, it returns `401 session_revoked` and changes
+nothing; a provider unlink, a first password and finishing an account link
+behave the same way.
 
-Sign-out and unlink revoke refresh tokens only. An access token already issued
-stays valid until it expires, at most 60 minutes later.
+### First password for a provider-only account
+
+`POST /api/auth/profile/password/set/` with `{"new_password": "..."}` gives an
+account without a usable password (created through a provider, or claimed;
+see [Account claim](#account-claim)) its first password. The token's
+`auth_time` must be within `OAUTH_LINK_REAUTH_SECONDS` (default 600), so the
+customer signs in again with their provider first when that sign-in is older.
+
+| Status | Body | Meaning |
+| --- | --- | --- |
+| `200` | `{"access": "...", "refresh": "..."}` | Password set; every session and pending sign-in or account link of the account ended, and the caller continues in a new session with the same `auth_time` |
+| `400` | `{"new_password": ["..."]}` | Django's password validators rejected it, or the field is missing or blank |
+| `401` | `{"code": "session_expired", ...}` or `{"code": "session_revoked", ...}` | The account was disabled or its password changed during the request, or the caller's session was ended while it waited |
+| `403` | `{"code": "reauthentication_required", ...}` | The sign-in is too old (or the token has no `auth_time`): sign in again with the provider |
+| `409` | `{"code": "password_already_set", ...}` | The account has a password; change it instead |
+
+`409` is checked before the sign-in age, and the validators run last. The
+endpoint shares the password-change throttle (5/hour).
 
 ### Profile
 
 `GET /api/auth/profile/` includes `has_password`, which is `false` for
-accounts created through OAuth that never set a password, and
-`social_identities`. `PATCH` validates a changed `city` against active cities.
-The value may be a city name or slug in any letter case and is stored as the
-city's name. Any other value, including an empty one, returns `400`
-(`Choose one of the cities we deliver to.`). An unchanged city is accepted even
-if the shop no longer delivers there. Registration does not run this check.
+accounts created through OAuth that never set a password, `email_verified`
+(read-only), and `social_identities`. The same representation is the body of
+the registration response and the `user` object of the login, OAuth exchange
+and account-link exchange responses.
+
+`email_verified` becomes `true` through a verification link (below), when a
+provider that verified the account's address (compared exactly, ignoring
+letter case) signs in to it or is linked to it, or through an
+[account claim](#account-claim). Accounts created through a provider start
+verified, because they need a provider-verified address. Changing an
+account's email in Django admin sets it back to `false`. The profile API
+cannot change the email.
+
+`PATCH` validates a changed `city` against active cities. The value may be a
+city name or slug in any letter case and is stored as the city's name. Any
+other value, including an empty one, returns `400` (`Choose one of the cities
+we deliver to.`). An unchanged city is accepted even if the shop no longer
+delivers there. Registration validates `city` the same way and answers
+`400 {"city": [...]}`; a registration that omits `city` keeps the default,
+`Tashkent`.
+
+### Email verification
+
+Registration creates the account with `email_verified: false`. Once the
+account is committed, and only when email delivery is configured
+(`DEFAULT_FROM_EMAIL` plus an email backend; for SMTP, `EMAIL_HOST`), the
+backend emails a link of the form:
+
+```text
+https://shop.example.com/verify-email#token=<signed-token>
+```
+
+The token travels in the URL fragment, which browsers do not send to the
+storefront server or in a `Referer`; the storefront's `/verify-email` page
+removes it from the address bar and history, then posts it to the API. It is
+signed, expires after `EMAIL_VERIFICATION_TTL_HOURS` (default 48), and holds
+the account id and a keyed fingerprint of the address rather than the address
+itself, so it stops working if the email changes. The email is sent in the
+account's language. Registration never fails because email is not configured
+or the send fails; failures are logged with the account id and error type
+only.
+
+`POST /api/auth/email/verify/` with `{"token": "..."}` needs no sign-in and
+ignores any `Authorization` header, so a stale bearer token cannot block it:
+
+| Status | Body |
+| --- | --- |
+| `200` | `{"email_verified": true}`, also for a valid token of an account that is already verified |
+| `400` | `{"code": "invalid_token", "detail": "..."}`: missing, malformed or tampered, for an address the account no longer has, or for a deleted or disabled account |
+| `400` | `{"code": "expired_token", "detail": "..."}` |
+
+It is throttled to 30 requests per hour per client address.
+
+`POST /api/auth/email/verification/` (JWT, body `{}`) emails a new link and
+returns `202 {}`. An account that is already verified gets
+`409 {"code": "already_verified"}`, and `503 {"code": "email_unavailable"}`
+means email is not configured or the send failed. It is limited to 3 per hour
+and 5 per day per account, so whoever registered an address cannot keep
+mailing its owner.
+
+Migration `users.0017` marked existing accounts verified only when a linked
+provider identity had verified the same address (ignoring letter case);
+every other existing account starts unverified.
 
 ### Provider capabilities
 
@@ -137,12 +274,17 @@ Content-Type: application/json
     "id": 42,
     "username": "flower-friend",
     "email": "friend@example.com",
+    "has_password": false,
+    "email_verified": true,
     "social_identities": [
       {"provider": "google", "email": "friend@example.com", "email_verified": true}
     ]
   }
 }
 ```
+
+The `user` object is shortened here; it has every field of the
+[profile](#profile).
 
 Invalid, expired, or already-used codes return `400` with code
 `invalid_exchange`. The code is consumed before the verifier is compared. A
@@ -206,10 +348,43 @@ successful response is `{ "user": { ... } }` with the refreshed
 `social_identities` list. If the stable provider identity belongs to another
 user, finalization fails with `identity_in_use`.
 
-The backend never links an existing account by email alone. An email collision
-returns `account_exists`, even if the provider marks the email verified. The
-customer must sign in to the original account and use this authenticated linking
-flow. New accounts require a provider-verified email.
+The backend never links a verified account by email alone. An email collision
+with an account whose `email_verified` is `true` (or with a staff, superuser
+or disabled account) returns `account_exists`, even if the provider marks the
+email verified. The customer must sign in to the original account and use this
+authenticated linking flow. New accounts require a provider-verified email.
+Linking never claims another account, whatever its addresses.
+
+### Account claim
+
+Registration does not prove control of the address, so someone may register
+another person's email first (account pre-hijacking). When an OAuth sign-in
+brings a provider-verified email that matches an existing customer account
+whose `email_verified` is `false` (compared exactly, ignoring letter case),
+the person who controls the address claims it. Google and GitHub can report a
+verified address; Microsoft sign-ins never count as verified, so they never
+claim an account.
+
+The callback changes nothing: anyone can send a browser through it. It only
+records the pending claim on the one-time sign-in code. When the browser that
+started the sign-in redeems that code at `POST /api/auth/oauth/exchange/`,
+everything is checked again under the account lock. The backend then ends
+every session, pending sign-in and pending account link of the account,
+removes its password and every provider identity attached to it, links the
+new identity, sets `email_verified: true`, and records the claim in the
+account's Django admin history and in the application log (account id and
+provider only). The exchange returns the usual pair and user, now with
+`has_password: false` and `email_verified: true`. If the account was verified,
+disabled, made staff or given another address in the meantime, or the
+provider identity was linked elsewhere, the exchange returns
+`400 {"code": "expired", ...}` and nothing changes.
+
+The old password no longer works, including for a customer who registered
+their own address but never confirmed it. Because the exchange counts as a
+fresh sign-in, the customer can set a new password at once with
+[`/api/auth/profile/password/set/`](#first-password-for-a-provider-only-account).
+Staff, superuser and disabled accounts are never claimed. Orders and other
+account data stay with the account.
 
 ### Disconnecting a provider
 
@@ -228,12 +403,14 @@ The step-up rules are the same as for linking, and a failure returns `403`
 | --- | --- | --- |
 | `200` | | Identity removed; body is a new `{access, refresh}` pair |
 | `401` | `session_expired` | The account was deactivated or its password changed during the request |
+| `401` | `session_revoked` | The caller's session was ended, for example by "sign out everywhere" while this request waited |
 | `404` | `not_linked` | The account has no identity for that provider, including unknown provider names |
 | `409` | `last_login_method` | The account has no password and this is its only identity |
 
-On success every refresh token and unused OAuth sign-in code of the account
-is revoked, including sessions the removed identity may have started. The caller
-continues with the returned pair. For an account with a password its
+On success every session of the account ends at once, access tokens included,
+along with its unused OAuth sign-in codes and pending account links, so
+sessions the removed identity may have started end too. The caller continues
+with the returned pair (a new session). For an account with a password its
 `auth_time` is the time of this request; an OAuth-only account keeps the
 `auth_time` of its current session. The endpoint uses the password-change
 throttle (5/hour).
@@ -270,7 +447,8 @@ never written blindly. Send one of:
 
 - `stock` together with `expected_stock`, the value the client loaded. If the
   stored stock differs, the API returns `409` and changes nothing:
-  `{"expected_stock": ["Stock is now 4, not 10: orders or cancellations changed it. Reload the product and try again."]}`.
+  `{"code": "stock_conflict", "detail": "<message>", "expected_stock": ["<message>"]}`,
+  where the message reads like `Stock is now 4, not 10: orders or cancellations changed it. Reload the product and try again.`
 - `stock_adjustment`, a signed number of units applied to the stock at save
   time under a row lock. A result below zero returns `400`, for example
   `{"stock_adjustment": ["Only 2 in stock, so at most 2 can be removed."]}`.
@@ -328,9 +506,12 @@ first, with the order ID breaking ties. It accepts these filters:
 | `delivery_date` | `YYYY-MM-DD` |
 | `delivery_zone`, `assigned_courier` | A positive ID, or `none` for orders without one |
 | `city` | A city slug, or `none` |
+| `needs_decision` | `true`: only orders that need a staff decision (refunded, or a failed payment once fulfillment started), the same set as the Django admin's `?attention=refund`; `false`: every other order |
 
-An invalid value returns `400` keyed by the parameter name. For customers the
-filters only narrow their own orders.
+An invalid value returns `400` keyed by the parameter name, and a `page` past
+the last one returns `404`. For customers the filters only narrow their own
+orders. The staff order screen in the storefront uses these parameters, so
+`count` and the pages reflect the filters on the server.
 
 ### Repeat order
 
@@ -399,6 +580,17 @@ When `delivery_zone_id` is omitted or null, checkout uses the selected city's
 default delivery fee. A selected zone supplies its own fee. The city's free
 delivery threshold applies to the product subtotal before promo discounts in
 both cases. Fees and thresholds use the same base price unit as product prices.
+
+Delivery dates and windows follow the shop's business calendar, Asia/Tashkent,
+whatever the server's `TIME_ZONE` (UTC). A `delivery_date` before today's
+Tashkent date returns `400` (`Delivery date cannot be in the past.`), and a
+`delivery_time_slot` (`09:00-12:00`, `12:00-15:00`, `15:00-18:00`,
+`18:00-21:00`) whose end has passed in Tashkent returns `400` on
+`delivery_time_slot`. An omitted date means today, or tomorrow once today's
+last window has ended; an omitted window means `12:00-15:00` when it is still
+open that day, otherwise the first open window. Between 00:00 and 05:00 Tashkent
+time it is already the next day for these checks, although UTC still shows
+the previous date.
 
 Order responses include notification logs only for staff with
 `orders.view_notificationlog` and access to the order. Other callers receive
@@ -547,9 +739,9 @@ ever see a platform proxy; see
 
 ### Refunds
 
-A refund is a Payme `CancelTransaction` on a performed transaction or a staff
-cash adjustment from `paid` to `refunded`. The order is settled in the same
-transaction:
+A refund is a Payme `CancelTransaction` on a performed transaction, a staff
+cash adjustment from `paid` to `refunded`, or a Click refund that staff record
+in Django admin (below). The order is settled in the same transaction:
 
 | Order status when refunded | Result |
 | --- | --- |
@@ -561,8 +753,28 @@ A refunded order in fulfillment can neither advance nor be paid again. Staff
 close it with the cancellation endpoint and choose `restock`. In every case a
 loyalty award is reversed once; promotion usage is not restored. Cancelling a
 Payme transaction that was never performed ends that attempt only; the order
-stays open for another attempt or expiry. This app does not process Click
-refunds.
+stays open for another attempt or expiry.
+
+After the refund commits, the customer is notified once through the order
+notification channels (notification event `payment_refunded`, shown to staff
+as "Payment refunded"; the email subject is `Bloom & Petal: Refund for order
+#<id>`), however many callbacks, adjustments or recordings repeat it. A
+`refund_customer_notice` payment event marks that the notification was
+scheduled.
+
+Click sends no callback when a completed payment is reversed, and this app
+never asks Click to refund. Staff refund in the Click merchant cabinet, then
+select the orders in Django admin and run the action "Record a refund made in
+the Click merchant cabinet" (at most 200 orders at a time). A reason (up to
+500 characters) is required and kept in the payment history, the Click refund
+reference is optional, and staff must confirm the money was already returned.
+Nothing is sent to Click. For each order, its latest completed Click payment
+becomes `refunded` (payment event `click_refund_recorded`, source admin, with
+the acting user) and the order is settled exactly as above. Orders without a
+completed Click payment, orders whose payment status is not `paid`, and
+refunds already recorded are skipped and counted in a warning that names up
+to five of them. Each recorded refund also writes a Django admin history
+entry with the reason. The action needs both `orders.change_order` and `orders.change_paymentattempt`.
 
 ### Click Shop API callbacks
 
@@ -611,8 +823,12 @@ Status updates move forward through `confirmed`, `preparing`,
 backwards and do not cancel. Preparing and later stages require a paid (or
 `not_required`) online order, or a cash order whose payment is not failed or
 refunded. Each change records the staff user in the order history. Customer
-notifications for new orders and status changes are sent after the
-transaction commits; a notification failure does not fail the request.
+notifications for new orders, status changes, payment changes and refunds are
+sent after the transaction commits; a notification failure does not fail the
+request. With `NOTIFICATIONS_ASYNC=true` they are queued to the Celery worker
+instead, and sent in the request only if the broker cannot take them. A queued
+notification is not retried, so a channel that already delivered it is never
+sent the same message twice.
 
 Manual provider-backed payment changes are rejected. Every cash adjustment
 requires a non-blank `reason`. Cash adjustment example:
@@ -709,9 +925,18 @@ state. See [deployment settings](DEPLOYMENT.md#optional-gemini-flower-advice-and
 - API validation errors use standard DRF `400` field messages; ownership
   failures intentionally return `404` where appropriate.
 - The storefront sends its interface language (`en`, `ru`, or `uz`) as
-  `Accept-Language`. Django's locale middleware uses it for messages that have
-  translations. The cart, checkout limit, and stock messages quoted above are
-  English only.
+  `Accept-Language`. Every `/api/` request is answered in that language
+  (`ApiLanguageMiddleware`; an unsupported or missing language means English),
+  and responses carry `Content-Language` and `Vary: Accept-Language`. This
+  applies to messages that have Russian and Uzbek catalog entries
+  (`backend/locale`). They include the
+  sign-in limit, session, re-authentication, email verification, city, cart,
+  checkout (cart limits, cash order cap, availability, zone, changed price),
+  stock conflict, payment transition and Click refund messages quoted above.
+  Some older messages of this app, such as the duplicate-email and
+  password-mismatch errors of registration and the API's delivery date
+  checks, are still English only.
+  `code` values never change with the language.
 - OAuth callback errors are safe codes/messages on `/auth/callback`; provider
   authorization codes and tokens are never echoed.
 - Reuse the same idempotency key when retrying payment initialization after a
