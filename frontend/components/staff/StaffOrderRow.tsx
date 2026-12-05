@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { apiErrorMessage, type ApiCourier, type ApiOrder, type ApiOrderStatus } from "@/lib/api";
 import type { Currency } from "@/lib/types";
 import {
@@ -49,9 +49,11 @@ function statusNote(order: ApiOrder): string {
   if (order.status === "cancelled") return "Cancelled orders are final.";
   const block = fulfillmentBlock(order);
   if (needsStaffDecision(order)) {
-    const what =
-      block === "refunded" ? "was refunded" : block === "failed" ? "failed" : "isn't confirmed";
-    return `The payment ${what}, so this order can't move forward. Cancel it and choose what happens to the flowers.`;
+    const what = block === "refunded" ? "was refunded" : "failed";
+    // Before fulfilment the items always return to stock; once started, staff choose.
+    const choice =
+      staffCancelKind(order) === "during" ? " and choose what happens to the flowers" : "";
+    return `The payment ${what}, so this order can't move forward. Cancel it${choice}.`;
   }
   if (block === "unpaid") return "Preparing and delivery unlock once the payment is confirmed.";
   if (block) {
@@ -68,6 +70,7 @@ export default function StaffOrderRow({
   onStatusChange,
   onCourierChange,
   onCancel,
+  onRemovedWithFocus,
 }: {
   order: ApiOrder;
   /** null when this account cannot list couriers. */
@@ -77,8 +80,11 @@ export default function StaffOrderRow({
   onStatusChange: (orderId: number, status: ApiOrderStatus) => Promise<ApiOrder>;
   onCourierChange: (orderId: number, courierId: number | null) => Promise<ApiOrder>;
   onCancel: (orderId: number, options: StaffCancelOptions) => Promise<ApiOrder>;
+  /** Called as the row leaves the page while focus is inside it, so the list can move focus on. */
+  onRemovedWithFocus?: (orderId: number) => void;
 }) {
   const ids = useId();
+  const articleRef = useRef<HTMLElement>(null);
   const [busy, setBusy] = useState<"status" | "courier" | "cancel" | null>(null);
   const [error, setError] = useState("");
   // Delivered is final (and may award loyalty points); cancelling needs details.
@@ -103,9 +109,21 @@ export default function StaffOrderRow({
   const note = statusNote(order);
   const flagged = needsStaffDecision(order);
 
+  // Layout cleanups run before React removes the row, while focus is still inside it.
+  useLayoutEffect(() => {
+    const article = articleRef.current;
+    const orderId = order.id;
+    return () => {
+      if (article?.contains(document.activeElement)) onRemovedWithFocus?.(orderId);
+    };
+  }, [order.id, onRemovedWithFocus]);
+
   useEffect(() => {
     const target = focusTarget.current;
     if (!target) return;
+    // Only the render that opened or closed the step may take the request: an
+    // earlier effect still being flushed (the row's mount, say) must leave it.
+    if ((target === "step") !== (step !== null)) return;
     focusTarget.current = null;
     if (target === "step") {
       (step === "deliver" ? deliverConfirmRef : reasonRef).current?.focus();
@@ -208,7 +226,7 @@ export default function StaffOrderRow({
 
   return (
     <li className="py-5">
-      <article aria-labelledby={`${ids}-title`}>
+      <article ref={articleRef} aria-labelledby={`${ids}-title`}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h3
@@ -324,7 +342,7 @@ export default function StaffOrderRow({
                 className={`${controlClass} cursor-pointer`}
               >
                 <option value="none">No courier</option>
-                {order.assigned_courier_id !== null &&
+                {order.assigned_courier_id != null &&
                   !couriers.some((courier) => courier.id === order.assigned_courier_id) && (
                     <option value={order.assigned_courier_id}>
                       {order.assigned_courier_name || `Courier ${order.assigned_courier_id}`}

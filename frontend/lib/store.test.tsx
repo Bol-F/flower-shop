@@ -21,6 +21,7 @@ import {
   type AuthUser,
   type GuestSelectionMergePayload,
   type GuestSelectionMergeResult,
+  type SessionEndReason,
 } from "./api";
 import { apiProductToProduct } from "./catalog";
 import { copy } from "./i18n";
@@ -31,6 +32,7 @@ import ProductCard from "../components/ProductCard";
 const mocks = vi.hoisted(() => ({
   auth: null as { user: AuthUser; access: string; refresh: string } | null,
   listeners: new Set<(auth: { user: AuthUser; access: string; refresh: string } | null) => void>(),
+  sessionEndListeners: new Set<(reason: SessionEndReason) => void>(),
   fetchCart: vi.fn(),
   fetchWishlist: vi.fn(),
   merge: vi.fn(),
@@ -53,6 +55,10 @@ vi.mock("./api", async (importOriginal) => ({
   subscribeAuth: (listener: (auth: typeof mocks.auth) => void) => {
     mocks.listeners.add(listener);
     return () => mocks.listeners.delete(listener);
+  },
+  subscribeSessionEnd: (listener: (reason: SessionEndReason) => void) => {
+    mocks.sessionEndListeners.add(listener);
+    return () => mocks.sessionEndListeners.delete(listener);
   },
   logout: mocks.logout,
   logoutEverywhere: mocks.logoutEverywhere,
@@ -244,6 +250,7 @@ function resetMocks() {
   localStorage.clear();
   mocks.auth = null;
   mocks.listeners.clear();
+  mocks.sessionEndListeners.clear();
   vi.clearAllMocks();
   mocks.fetchCart.mockResolvedValue(cart());
   mocks.fetchWishlist.mockResolvedValue([]);
@@ -870,6 +877,63 @@ describe("signed-in session state", () => {
     expect(mocks.logoutEverywhere).toHaveBeenCalledTimes(2);
     expect(result.current.user).toBeNull();
     expect(result.current.accountKey).toBe("guest");
+  });
+});
+
+describe("sessions the server ended", () => {
+  beforeEach(resetMocks);
+  afterEach(tearDown);
+
+  const messageKey = {
+    expired: "sessionExpired",
+    revoked: "sessionRevoked",
+    reused: "sessionReused",
+  } as const;
+
+  /** What the API layer does: clear local auth, then say why. */
+  function serverEndedSession(reason: SessionEndReason) {
+    changeAuth(null);
+    for (const listener of mocks.sessionEndListeners) listener(reason);
+  }
+
+  it.each(["expired", "revoked", "reused"] as const)(
+    "shows the signed-out state and says why when the session was %s",
+    async (reason) => {
+      mocks.auth = signedIn(1);
+      mocks.fetchCart.mockResolvedValue(cart([rose, 1]));
+      const { result } = renderHook(useStore, { wrapper });
+      await waitFor(() => expect(result.current.cart).toEqual({ rose: 1 }));
+
+      act(() => serverEndedSession(reason));
+
+      expect(result.current.user).toBeNull();
+      expect(result.current.accountKey).toBe("guest");
+      expect(result.current.cart).toEqual({});
+      expect(screen.getByRole("status").textContent).toContain(copy.EN.account[messageKey[reason]]);
+      // Signing out locally already happened; nothing else is revoked from here.
+      expect(mocks.logout).not.toHaveBeenCalled();
+    },
+  );
+
+  it("words the message in the selected language and follows a switch", async () => {
+    mocks.auth = signedIn(1, { language: "RU" });
+    const { result } = renderHook(useStore, { wrapper });
+    await waitFor(() => expect(result.current.cartSyncBlocked).toBe(false));
+
+    act(() => serverEndedSession("revoked"));
+    expect(screen.getByRole("status").textContent).toContain(copy.RU.account.sessionRevoked);
+
+    act(() => result.current.setLanguage("UZ"));
+    expect(screen.getByRole("status").textContent).toContain(copy.UZ.account.sessionRevoked);
+  });
+
+  it("stops listening when the provider unmounts", async () => {
+    const { result, unmount } = renderHook(useStore, { wrapper });
+    await waitFor(() => expect(result.current.hydrated).toBe(true));
+    expect(mocks.sessionEndListeners.size).toBe(1);
+
+    unmount();
+    expect(mocks.sessionEndListeners.size).toBe(0);
   });
 });
 

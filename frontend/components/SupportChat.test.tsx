@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { ApiError, type Paged, type SupportMessage } from "@/lib/api";
+import { ACCOUNT_POLL_INTERVAL_MS } from "@/lib/polling";
 import { openSupportChat } from "@/lib/support";
+import Footer from "./Footer";
 import SupportChat from "./SupportChat";
 
 type Responder = (page: number) => Promise<Paged<SupportMessage>>;
@@ -26,7 +28,24 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   fetchMyMessages: mocks.fetchMyMessages,
   fetchAssistantCapabilities: mocks.fetchAssistantCapabilities,
   sendSupportMessage: mocks.sendSupportMessage,
+  // The shared account poller only runs for a signed-in browser.
+  loadAuth: () => {
+    const user = mocks.store.user as { id: number } | null;
+    return user ? { user, access: "access", refresh: "refresh" } : null;
+  },
 }));
+vi.mock("@/lib/catalog", () => ({ loadCatalogCategories: async () => [] }));
+
+let visibility: DocumentVisibilityState = "visible";
+Object.defineProperty(document, "visibilityState", {
+  configurable: true,
+  get: () => visibility,
+});
+
+function setVisibility(next: DocumentVisibilityState) {
+  visibility = next;
+  document.dispatchEvent(new Event("visibilitychange"));
+}
 
 const PAGE_SIZE = 12;
 
@@ -34,8 +53,8 @@ function account(id: number, username: string) {
   return { id, username, email: `${username}@example.test`, is_staff: false };
 }
 
-function signIn(user: ReturnType<typeof account> | null) {
-  mocks.store = { user, hydrated: true, language: "EN" };
+function signIn(user: ReturnType<typeof account> | null, language = "EN") {
+  mocks.store = { user, hydrated: true, language, setCategory: vi.fn() };
 }
 
 function message(id: number, body: string, minute: number, fromAdmin = false): SupportMessage {
@@ -88,7 +107,7 @@ async function settle(ms = 0) {
 }
 
 async function openChat() {
-  fireEvent.click(screen.getByRole("button", { name: "Open support chat" }));
+  fireEvent.click(screen.getByRole("button", { name: "Help: open support chat" }));
   await settle();
 }
 
@@ -115,6 +134,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.resetAllMocks();
+  visibility = "visible";
 });
 
 it("never shows one account's support messages or draft to the next account", async () => {
@@ -131,7 +151,7 @@ it("never shows one account's support messages or draft to the next account", as
   mocks.threads[2] = () => bobHistory.promise;
   signIn(account(2, "bob"));
   rerender(<SupportChat />);
-  if (screen.queryByRole("button", { name: "Open support chat" })) await openChat();
+  if (screen.queryByRole("button", { name: "Help: open support chat" })) await openChat();
   await settle();
 
   expect(screen.queryByText(/door code is 4471/)).toBeNull();
@@ -153,7 +173,7 @@ it("ignores a history response that arrives after the account changed", async ()
   mocks.threads[2] = thread([message(7, "Bob's own question", 3)]);
   signIn(account(2, "bob"));
   rerender(<SupportChat />);
-  if (screen.queryByRole("button", { name: "Open support chat" })) await openChat();
+  if (screen.queryByRole("button", { name: "Help: open support chat" })) await openChat();
   await settle();
   expect(screen.getByText("Bob's own question")).toBeTruthy();
 
@@ -188,7 +208,7 @@ it("shows the newest page, loads earlier messages, and keeps them through polls"
   expect(screen.queryByRole("button", { name: "Show earlier messages" })).toBeNull();
 
   rows.push(message(16, "a new reply", 20, true));
-  await settle(8000);
+  await settle(ACCOUNT_POLL_INTERVAL_MS);
   expect(screen.getByText("a new reply")).toBeTruthy();
   expect(screen.getByText("message 1")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Show earlier messages" })).toBeNull();
@@ -202,7 +222,7 @@ it("catches up when more replies arrived than one page while the tab slept", asy
   await openChat();
 
   for (let i = 2; i <= 15; i++) rows.push(message(i, `reply ${i}`, i, true));
-  await settle(8000);
+  await settle(ACCOUNT_POLL_INTERVAL_MS);
 
   expect(mocks.fetchMyMessagesPage).toHaveBeenCalledWith(2);
   for (let i = 2; i <= 15; i++) expect(screen.getByText(`reply ${i}`)).toBeTruthy();
@@ -259,4 +279,101 @@ it("leaves the caller's fallback in charge where the widget is hidden", async ()
 
   expect(handled).toBe(false);
   expect(screen.queryByRole("button", { name: /support chat/ })).toBeNull();
+});
+
+it("polls on the shared account timer, pauses while the tab is hidden and stops on sign-out", async () => {
+  const rows = [message(1, "my question", 0)];
+  signIn(account(1, "alice"));
+  mocks.threads[1] = thread(rows);
+  const { rerender } = render(<SupportChat />);
+  await openChat();
+  const afterOpen = mocks.fetchMyMessagesPage.mock.calls.length;
+  expect(afterOpen).toBeGreaterThan(0);
+
+  await settle(ACCOUNT_POLL_INTERVAL_MS);
+  expect(mocks.fetchMyMessagesPage.mock.calls.length).toBe(afterOpen + 1);
+
+  setVisibility("hidden");
+  rows.push(message(2, "reply while away", 5, true));
+  await settle(ACCOUNT_POLL_INTERVAL_MS * 6);
+  expect(mocks.fetchMyMessagesPage.mock.calls.length).toBe(afterOpen + 1);
+  expect(screen.queryByText("reply while away")).toBeNull();
+
+  setVisibility("visible");
+  await settle(ACCOUNT_POLL_INTERVAL_MS);
+  expect(screen.getByText("reply while away")).toBeTruthy();
+
+  const beforeSignOut = mocks.fetchMyMessagesPage.mock.calls.length;
+  signIn(null);
+  rerender(<SupportChat />);
+  await settle(ACCOUNT_POLL_INTERVAL_MS * 3);
+  expect(mocks.fetchMyMessagesPage.mock.calls.length).toBe(beforeSignOut);
+});
+
+it.each([
+  ["EN", "Help", "Help: open support chat", "Close", "Close support chat"],
+  ["RU", "Помощь", "Помощь: открыть чат поддержки", "Закрыть", "Закрыть чат поддержки"],
+  ["UZ", "Yordam", "Yordam chatini ochish", "Yopish", "Yordam chatini yopish"],
+] as const)(
+  "labels the %s help button in sentence case, in that language",
+  async (language, help, openName, close, closeName) => {
+    signIn(null, language);
+    render(<SupportChat />);
+    const toggle = screen.getByRole("button", { expanded: false, name: openName });
+    expect(toggle.textContent).toBe(help);
+    expect(toggle.className.split(/\s+/)).not.toContain("uppercase");
+    // Label in name (WCAG 2.5.3): what the button says is part of what it is called.
+    expect(openName.toLowerCase()).toContain(help.toLowerCase());
+
+    fireEvent.click(toggle);
+    await settle();
+    expect(screen.getByRole("button", { expanded: true, name: closeName }).textContent).toBe(close);
+    expect(closeName.toLowerCase()).toContain(close.toLowerCase());
+    // The panel's own close button is named in the same language.
+    expect(screen.getAllByRole("button", { name: closeName })).toHaveLength(2);
+    const badge = screen.getByRole("heading", { level: 2 }).querySelector("span");
+    expect(badge?.textContent).toBe(help);
+    expect(badge?.className.split(/\s+/)).not.toContain("uppercase");
+  },
+);
+
+it("opens from the footer with the keyboard, focuses the chat and gives focus back on Escape", async () => {
+  signIn(account(1, "alice"));
+  mocks.threads[1] = thread([message(1, "my question", 0)]);
+  render(
+    <>
+      <Footer />
+      <SupportChat />
+    </>,
+  );
+  const footerChat = screen.getByRole("button", { name: "Chat with support" });
+  footerChat.focus();
+  fireEvent.click(footerChat);
+  await settle();
+
+  expect(screen.getByRole("button", { expanded: true, name: "Close support chat" })).toBeTruthy();
+  expect(document.activeElement).toBe(screen.getByRole("textbox"));
+
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  await settle();
+  expect(
+    screen.getByRole("button", { expanded: false, name: "Help: open support chat" }),
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(footerChat);
+});
+
+it("focuses the panel for a guest, who has no message box", async () => {
+  signIn(null);
+  render(
+    <>
+      <Footer />
+      <SupportChat />
+    </>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Chat with support" }));
+  await settle();
+
+  const panel = screen.getByRole("region", { name: /Support service/ });
+  expect(document.activeElement).toBe(panel);
+  expect(within(panel).getByRole("link", { name: /Telegram/ })).toBeTruthy();
 });

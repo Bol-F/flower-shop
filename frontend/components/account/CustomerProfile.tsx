@@ -5,6 +5,7 @@ import { useStore } from "@/lib/store";
 import AccountProfileForm from "./AccountProfileForm";
 import ConnectedAccounts from "./ConnectedAccounts";
 import CustomerOrderHistory from "./CustomerOrderHistory";
+import EmailVerificationNotice from "./EmailVerificationNotice";
 import FavoritesSection from "./FavoritesSection";
 import SecurityPanel from "./SecurityPanel";
 import { secondaryButtonClass } from "./ui";
@@ -29,6 +30,8 @@ export default function CustomerProfile({ user }: { user: AuthUser }) {
           Sign out
         </button>
       </header>
+
+      <EmailVerificationNotice user={user} />
 
       <div className="mt-8 grid items-start gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
         <AccountProfileForm user={user} variant="customer" />

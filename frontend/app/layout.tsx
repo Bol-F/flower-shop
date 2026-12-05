@@ -3,6 +3,7 @@ import { StoreProvider } from "@/lib/store";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import SupportChat from "@/components/SupportChat";
+import { PREFERENCES_BOOT_SCRIPT, PREFERENCES_PENDING_STYLE } from "@/lib/preferences";
 import { allowIndexing, privateRobots, siteOrigin } from "@/lib/seo";
 import "./globals.css";
 
@@ -19,7 +20,19 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" data-scroll-behavior="smooth" className="h-full antialiased">
+    // The boot script sets lang (and may mark preferences pending) before React
+    // hydrates; suppressHydrationWarning lets the DOM keep what it set.
+    <html
+      lang="en"
+      data-scroll-behavior="smooth"
+      className="h-full antialiased"
+      suppressHydrationWarning
+    >
+      <head>
+        {/* Saved language and currency before the first paint; see lib/preferences.ts. */}
+        <style dangerouslySetInnerHTML={{ __html: PREFERENCES_PENDING_STYLE }} />
+        <script dangerouslySetInnerHTML={{ __html: PREFERENCES_BOOT_SCRIPT }} />
+      </head>
       <body className="flex min-h-full flex-col">
         <StoreProvider>
           <a

@@ -798,6 +798,7 @@ describe("staff order queue", () => {
       assigned_courier: 7,
       city: "tashkent",
       delivery_date: "2026-12-06",
+      needs_decision: true,
     });
 
     expect(page).toEqual({
@@ -816,6 +817,7 @@ describe("staff order queue", () => {
       assigned_courier: "7",
       city: "tashkent",
       delivery_date: "2026-12-06",
+      needs_decision: "true",
     });
     expect(headersOf(fetchMock.mock.calls[0] as FetchCall).Authorization).toBe("Bearer old-access");
   });

@@ -116,7 +116,15 @@ export default function StaffWorkspace() {
         <StaffOrdersPanel
           orders={staffOrders.orders}
           ordersLoaded={staffOrders.ordersLoaded}
+          ordersCount={staffOrders.ordersCount}
           ordersError={staffOrders.ordersError}
+          filters={staffOrders.view.filters}
+          page={staffOrders.view.page}
+          pageSize={staffOrders.view.pageSize}
+          filterOptions={staffOrders.filterOptions}
+          onFiltersChange={staffOrders.setFilters}
+          onPageChange={staffOrders.setPage}
+          onPageSizeChange={staffOrders.setPageSize}
           couriers={staffOrders.couriers}
           couriersError={staffOrders.couriersError}
           currency={user.currency}

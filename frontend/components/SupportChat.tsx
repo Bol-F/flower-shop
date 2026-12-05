@@ -2,16 +2,27 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
 import {
   ApiError,
   apiErrorMessage,
   fetchAssistantCapabilities,
   fetchMyMessagesPage,
   sendSupportMessage,
+  type AuthUser,
   type Paged,
   type SupportMessage,
 } from "@/lib/api";
+import { copy } from "@/lib/i18n";
+import { subscribeAccountPoll } from "@/lib/polling";
 import { useStore } from "@/lib/store";
 import { OPEN_SUPPORT_CHAT_EVENT, SUPPORT_TELEGRAM_URL } from "@/lib/support";
 
@@ -31,6 +42,8 @@ const text = {
     offline: "Backend is not available.",
     failed: "Could not send the message.",
     sent: "Message sent. Support will reply here.",
+    help: "Help",
+    close: "Close",
   },
   RU: {
     title: "Служба поддержки",
@@ -47,6 +60,8 @@ const text = {
     offline: "Бэкенд недоступен.",
     failed: "Не удалось отправить сообщение.",
     sent: "Сообщение отправлено. Поддержка ответит здесь.",
+    help: "Помощь",
+    close: "Закрыть",
   },
   UZ: {
     title: "Yordam xizmati",
@@ -63,10 +78,11 @@ const text = {
     offline: "Backend ishlamayapti.",
     failed: "Xabar yuborilmadi.",
     sent: "Xabar yuborildi. Yordam javobi shu yerda chiqadi.",
+    help: "Yordam",
+    close: "Yopish",
   },
 } as const;
 
-const POLL_MS = 8000;
 /** Most pages one poll or "show earlier" click follows before stopping. */
 const MAX_PAGES_PER_FETCH = 5;
 
@@ -134,6 +150,23 @@ async function fetchOlder(paging: Paging, known: ReadonlySet<number>) {
 }
 
 /**
+ * Where the chat widget is shown: not in the account or staff areas, which have
+ * their own support views, and not to staff. Elsewhere it can be opened with
+ * openSupportChat(), e.g. from the footer.
+ */
+export function supportChatAvailable(
+  pathname: string | null,
+  user: Pick<AuthUser, "is_staff"> | null,
+  hydrated: boolean,
+): boolean {
+  return !(
+    pathname?.startsWith("/profile") ||
+    pathname?.startsWith("/admin") ||
+    (hydrated && user?.is_staff)
+  );
+}
+
+/**
  * Support history is private to one account. Keying the widget on the account
  * drops every message, draft and error the moment the account changes, and any
  * response still in flight for the previous account lands on an unmounted tree.
@@ -147,11 +180,8 @@ function SupportChatWidget() {
   const { user, hydrated, language } = useStore();
   const pathname = usePathname();
   const t = text[language];
-  const hidden = Boolean(
-    pathname?.startsWith("/profile") ||
-    pathname?.startsWith("/admin") ||
-    (hydrated && user?.is_staff),
-  );
+  const labels = copy[language].supportChat;
+  const hidden = !supportChatAvailable(pathname, user, hydrated);
   const customerId = hydrated && user && !user.is_staff ? user.id : null;
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<SupportMessage[]>([]);
@@ -166,6 +196,13 @@ function SupportChatWidget() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const bodyInputRef = useRef<HTMLTextAreaElement>(null);
   const knownIdsRef = useRef<ReadonlySet<number>>(new Set());
+  const panelRef = useRef<HTMLElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  // Where focus goes back to when a chat opened from elsewhere closes.
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const [focusRequest, setFocusRequest] = useState(0);
+  const panelId = useId();
+  const titleId = useId();
 
   useEffect(() => {
     knownIdsRef.current = new Set(messages.map((message) => message.id));
@@ -176,11 +213,21 @@ function SupportChatWidget() {
     if (hidden) return;
     const openFromElsewhere = (event: Event) => {
       event.preventDefault();
+      const opener = document.activeElement;
+      returnFocusRef.current =
+        opener instanceof HTMLElement && opener !== document.body ? opener : null;
       setOpen(true);
+      // Keyboard users land in the chat rather than at the link they used.
+      setFocusRequest((count) => count + 1);
     };
     window.addEventListener(OPEN_SUPPORT_CHAT_EVENT, openFromElsewhere);
     return () => window.removeEventListener(OPEN_SUPPORT_CHAT_EVENT, openFromElsewhere);
   }, [hidden]);
+
+  useEffect(() => {
+    if (focusRequest === 0) return;
+    (bodyInputRef.current ?? panelRef.current)?.focus();
+  }, [focusRequest]);
 
   useEffect(() => {
     if (!open) return;
@@ -227,10 +274,12 @@ function SupportChatWidget() {
     }
 
     void loadLatest(true);
-    const timer = window.setInterval(() => void loadLatest(false), POLL_MS);
+    // The account timer is shared with the header, pauses in hidden tabs and
+    // stops on sign-out.
+    const stopPolling = subscribeAccountPoll(() => void loadLatest(false));
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      stopPolling();
     };
   }, [open, hidden, customerId, t.offline]);
 
@@ -286,6 +335,20 @@ function SupportChatWidget() {
     }
   }
 
+  /** Closes the panel and puts focus back where it was before the panel had it. */
+  function closePanel() {
+    const target = returnFocusRef.current;
+    returnFocusRef.current = null;
+    setOpen(false);
+    (target?.isConnected ? target : toggleRef.current)?.focus();
+  }
+
+  function onPanelKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.key !== "Escape") return;
+    event.stopPropagation();
+    closePanel();
+  }
+
   function onBodyKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key !== "Enter" || event.shiftKey) return;
     event.preventDefault();
@@ -298,21 +361,26 @@ function SupportChatWidget() {
   return (
     <div className="fixed bottom-4 right-4 z-50 sm:bottom-5 sm:right-6">
       {open && (
-        <section className="mb-4 ml-auto flex h-[min(34rem,calc(100vh-7rem))] w-[min(26.5rem,calc(100vw-2.5rem))] animate-fade-up flex-col overflow-hidden rounded-[1.75rem] bg-paper shadow-[0_26px_80px_-34px_rgba(48,43,45,0.45)]">
+        <section
+          ref={panelRef}
+          id={panelId}
+          tabIndex={-1}
+          aria-labelledby={titleId}
+          onKeyDown={onPanelKeyDown}
+          className="mb-4 ml-auto flex h-[min(34rem,calc(100vh-7rem))] w-[min(26.5rem,calc(100vw-2.5rem))] animate-fade-up flex-col overflow-hidden rounded-[1.75rem] bg-paper shadow-[0_26px_80px_-34px_rgba(48,43,45,0.45)] focus:outline-none"
+        >
           <header className="flex items-start justify-between bg-blossomdeep px-5 py-4 text-white">
             <div>
-              <h2 className="text-xl font-extrabold leading-tight">
-                <span className="mr-2 rounded-full bg-card/15 px-2 py-0.5 text-xs uppercase tracking-wider">
-                  Help
-                </span>
+              <h2 id={titleId} className="text-xl font-extrabold leading-tight">
+                <span className="mr-2 rounded-full bg-card/15 px-2 py-0.5 text-xs">{t.help}</span>
                 {t.title}
               </h2>
               <p className="mt-1 text-sm font-semibold text-white/85">{t.subtitle}</p>
             </div>
             <button
               type="button"
-              aria-label="Close support chat"
-              onClick={() => setOpen(false)}
+              aria-label={labels.close}
+              onClick={closePanel}
               className="grid size-9 shrink-0 place-items-center rounded-full text-3xl leading-none transition hover:bg-card/15"
             >
               ×
@@ -363,7 +431,7 @@ function SupportChatWidget() {
             <div className="grid flex-1 place-items-center px-8 text-center">
               <div>
                 <div className="mx-auto grid size-14 place-items-center rounded-2xl bg-blush text-sm font-extrabold text-blossomdeep">
-                  Staff
+                  {labels.staffBadge}
                 </div>
                 <p className="mt-6 text-lg leading-relaxed text-ink">{t.staff}</p>
                 <Link
@@ -468,13 +536,20 @@ function SupportChatWidget() {
       )}
 
       <button
+        ref={toggleRef}
         type="button"
-        aria-label={open ? "Close support chat" : "Open support chat"}
+        // Each name starts with or contains the word on the button (WCAG 2.5.3).
+        aria-label={open ? labels.close : labels.open}
         aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-        className="ml-auto grid size-14 place-items-center rounded-full border-2 border-ink bg-raspberry text-xs font-extrabold uppercase tracking-wider text-white shadow-[0_16px_44px_-16px_rgba(169,62,100,0.45)] transition hover:-translate-y-1 hover:bg-berrydeep active:translate-y-0 sm:size-[68px]"
+        aria-controls={open ? panelId : undefined}
+        onClick={() => {
+          returnFocusRef.current = null;
+          setOpen((value) => !value);
+        }}
+        // A circle for short labels; longer ones (Закрыть) widen it into a pill.
+        className="ml-auto grid h-14 min-w-14 place-items-center rounded-full border-2 border-ink bg-raspberry px-2.5 text-xs font-extrabold text-white shadow-[0_16px_44px_-16px_rgba(169,62,100,0.45)] transition hover:-translate-y-1 hover:bg-berrydeep active:translate-y-0 sm:h-[68px] sm:min-w-[68px]"
       >
-        {open ? "Close" : "Help"}
+        {open ? t.close : t.help}
       </button>
     </div>
   );

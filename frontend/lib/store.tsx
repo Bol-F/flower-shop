@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -32,16 +33,25 @@ import {
   removeWishlistItem,
   setRequestLanguage,
   subscribeAuth,
+  subscribeSessionEnd,
   updateCartItem,
   type ApiCart,
   type ApiCity,
   type AuthUser,
   type GuestSelectionMergeResult,
+  type SessionEndReason,
 } from "./api";
 import { apiProductToProduct } from "./catalog";
 import { servedCityName } from "./cities";
 import { formatPrice as formatCurrencyPrice, UZS_PER_USD } from "./currency";
 import { copy, fill } from "./i18n";
+import {
+  htmlLang,
+  PERSISTED_STATE_KEY,
+  revealSavedPreferences,
+  savedCurrency,
+  savedLanguage,
+} from "./preferences";
 import {
   emptySelection,
   hasSelections,
@@ -90,14 +100,23 @@ export interface CartLine {
   subtotal: number;
 }
 
-const STORAGE_KEY = "bloompetal:v1";
+// Shared with the pre-paint script in app/layout.tsx.
+const STORAGE_KEY = PERSISTED_STATE_KEY;
 const PROFILE_REFRESH_INTERVAL_MS = 60_000;
 const MAX_FAVORITES = 100;
 const MAX_CART_PRODUCTS = 100;
 
-type CartText = (typeof copy)[Language]["cart"];
+type LanguageText = (typeof copy)[Language];
+type CartText = LanguageText["cart"];
 /** Store messages resolve against the current language when shown, so they follow a switch. */
-type StoreText = (text: CartText) => string;
+type StoreText = (text: CartText, all: LanguageText) => string;
+
+/** What to tell someone whose session the server ended. */
+const SESSION_END_TEXT: Record<SessionEndReason, StoreText> = {
+  expired: (_cart, text) => text.account.sessionExpired,
+  revoked: (_cart, text) => text.account.sessionRevoked,
+  reused: (_cart, text) => text.account.sessionReused,
+};
 type CartErrorKind = "syncFailed" | "syncPending";
 
 export type ToastTone = "success" | "info" | "warning" | "error";
@@ -190,8 +209,9 @@ function hydratePersisted(raw: string | null, currentUserId: number | null): Per
       : currentUserId;
   return {
     ...DEFAULTS,
-    currency: parsed.currency === "UZS" ? "UZS" : "USD",
-    language: parsed.language === "RU" || parsed.language === "UZ" ? parsed.language : "EN",
+    // Parsed exactly like the pre-paint script, so both agree on what is shown.
+    currency: savedCurrency(parsed.currency),
+    language: savedLanguage(parsed.language),
     name: typeof parsed.name === "string" ? parsed.name : "",
     city: typeof parsed.city === "string" ? parsed.city : "Tashkent",
     ...selections,
@@ -316,7 +336,7 @@ const TOAST_STYLES: Record<ToastTone, { card: string; badge: string; icon: strin
   },
 };
 
-function ToastMessage({ toast, text }: { toast: Toast; text: CartText }) {
+function ToastMessage({ toast, text }: { toast: Toast; text: LanguageText }) {
   const style = TOAST_STYLES[toast.tone];
   return (
     <span className="flex items-center gap-2.5" data-tone={toast.tone}>
@@ -326,7 +346,9 @@ function ToastMessage({ toast, text }: { toast: Toast; text: CartText }) {
       >
         {style.icon}
       </span>
-      <span>{typeof toast.message === "string" ? toast.message : toast.message(text)}</span>
+      <span>
+        {typeof toast.message === "string" ? toast.message : toast.message(text.cart, text)}
+      </span>
     </span>
   );
 }
@@ -344,7 +366,7 @@ function ToastRegion({
   onRelease,
 }: {
   toast: Toast | null;
-  text: CartText;
+  text: LanguageText;
   onDismiss: () => void;
   onHold: (reason: "pointer" | "focus") => void;
   onRelease: (reason: "pointer" | "focus") => void;
@@ -380,7 +402,7 @@ function ToastRegion({
           <button
             type="button"
             onClick={onDismiss}
-            aria-label={text.dismissNotification}
+            aria-label={text.cart.dismissNotification}
             className="ml-2 grid size-7 shrink-0 place-items-center rounded-full text-base leading-none opacity-80 transition hover:opacity-100 focus-visible:opacity-100"
           >
             <span aria-hidden="true">×</span>
@@ -779,11 +801,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
     window.addEventListener("storage", syncFromOtherTab);
     const unsubscribe = subscribeAuth(applyAuth);
+    // The auth listener above has already shown the signed-out state; say why.
+    const unsubscribeSessionEnd = subscribeSessionEnd((reason) => {
+      showToast(SESSION_END_TEXT[reason], { tone: "warning" });
+    });
     return () => {
       unsubscribe();
+      unsubscribeSessionEnd();
       window.removeEventListener("storage", syncFromOtherTab);
     };
-  }, [applyUser, commit, readStoredSnapshot]);
+  }, [applyUser, commit, readStoredSnapshot, showToast]);
 
   const userId = user?.id ?? null;
   useEffect(() => {
@@ -844,10 +871,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
   }, [city, commit, hydrated]);
 
-  useEffect(() => {
+  // A layout effect: it runs after the saved preferences reach the DOM and
+  // before that frame is painted, so the page the pre-paint script hid
+  // reappears already in the saved language and currency.
+  useLayoutEffect(() => {
     // Before hydration the language is only the default, not the visitor's.
     if (!hydrated) return;
-    document.documentElement.lang = persisted.language.toLowerCase();
+    document.documentElement.lang = htmlLang(persisted.language);
+    revealSavedPreferences();
     // Server messages (stock, limits, validation) then arrive in the same language.
     setRequestLanguage(persisted.language);
   }, [hydrated, persisted.language]);
@@ -1118,7 +1149,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const toastRegion = (
     <ToastRegion
       toast={toast}
-      text={copy[persisted.language].cart}
+      text={copy[persisted.language]}
       onDismiss={dismissToast}
       onHold={holdToast}
       onRelease={releaseToast}

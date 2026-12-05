@@ -3,18 +3,31 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, type ApiAdminDashboard, type ApiCourier, type ApiOrder } from "@/lib/api";
+import {
+  ApiError,
+  type ApiAdminDashboard,
+  type ApiCity,
+  type ApiCourier,
+  type ApiDeliveryZone,
+  type ApiOrder,
+  type ApiOrderStatus,
+  type Paged,
+  type StaffOrderQuery,
+} from "@/lib/api";
 import { STAFF_SUPPORT_POLL_MS } from "./StaffSupportQueue";
 import StaffWorkspace from "./StaffWorkspace";
+import { staffOrder } from "./staffOrderFixture";
+import { STAFF_ORDERS_POLL_MS, STAFF_ORDERS_STALLED_MS } from "./useStaffOrders";
 
 const mocks = vi.hoisted(() => ({
   store: {} as Record<string, unknown>,
-  fetchOrders: vi.fn(),
+  fetchStaffOrders: vi.fn(),
   fetchAdminDashboard: vi.fn(),
   fetchCouriers: vi.fn(),
   fetchAdminMessagesPage: vi.fn(),
   fetchAdminUnreadCount: vi.fn(),
   fetchCities: vi.fn(),
+  fetchDeliveryZones: vi.fn(),
   updateOrderStatus: vi.fn(),
   assignCourier: vi.fn(),
   cancelOrder: vi.fn(),
@@ -29,74 +42,63 @@ vi.mock("@/lib/store", () => ({
 }));
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
-  fetchOrders: mocks.fetchOrders,
+  fetchStaffOrders: mocks.fetchStaffOrders,
   fetchAdminDashboard: mocks.fetchAdminDashboard,
   fetchCouriers: mocks.fetchCouriers,
   fetchAdminMessagesPage: mocks.fetchAdminMessagesPage,
   fetchAdminUnreadCount: mocks.fetchAdminUnreadCount,
   fetchCities: mocks.fetchCities,
+  fetchDeliveryZones: mocks.fetchDeliveryZones,
   updateOrderStatus: mocks.updateOrderStatus,
   assignCourier: mocks.assignCourier,
   cancelOrder: mocks.cancelOrder,
 }));
 
-function order(id: number, overrides: Partial<ApiOrder> = {}): ApiOrder {
+const order = staffOrder;
+
+/** `length` orders, newest first like the API, starting at id `first`. */
+function run(first: number, length: number, overrides: Partial<ApiOrder> = {}) {
+  return Array.from({ length }, (_, index) => order(first - index, overrides));
+}
+
+/** One page of the order list, as fetchStaffOrders returns it. */
+function paged(results: ApiOrder[], count = results.length): Paged<ApiOrder> {
+  return { results, next: null, count };
+}
+
+/**
+ * Stands in for the order list endpoint: it filters by status and pages like
+ * the server, and saving an order changes what the next request returns.
+ */
+function orderServer(initial: ApiOrder[]) {
+  let stored = initial;
+  mocks.fetchStaffOrders.mockImplementation(async (query: StaffOrderQuery = {}) => {
+    const matching = stored.filter((item) => !query.status || item.status === query.status);
+    const size = query.page_size ?? 12;
+    const start = ((query.page ?? 1) - 1) * size;
+    return paged(matching.slice(start, start + size), matching.length);
+  });
   return {
-    id,
-    status: "pending",
-    status_display: "Pending",
-    status_timeline: [],
-    user_email: `buyer${id}@example.test`,
-    user_username: `Buyer ${id}`,
-    city_name: "Tashkent",
-    city_slug: "tashkent",
-    vendor_name: "Studio",
-    vendor_slug: "studio",
-    subtotal_price: "40.00",
-    total_price: "40.00",
-    shipping_address: "Amir Temur 1",
-    phone: "+998901234567",
-    payment_method: "cash",
-    payment_method_display: "Cash",
-    payment_status: "unpaid",
-    payment_status_display: "Unpaid",
-    payment_provider: "cash",
-    payment_reference: "",
-    paid_at: null,
-    promo_code: null,
-    discount_amount: "0.00",
-    loyalty_points_earned: 0,
-    delivery_address: "Amir Temur 1",
-    delivery_lat: null,
-    delivery_lng: null,
-    delivery_date: "2026-12-06",
-    delivery_time_slot: "morning",
-    delivery_time_slot_display: "09:00-12:00",
-    delivery_zone: null,
-    delivery_requires_confirmation: false,
-    assigned_courier_id: null,
-    assigned_courier_name: null,
-    courier_assigned_at: null,
-    courier_picked_up_at: null,
-    delivered_at: null,
-    recipient_name: "Recipient",
-    recipient_phone: "",
-    gift_note: "",
-    call_recipient_before_delivery: false,
-    delivery_fee: "0.00",
-    notes: "",
-    items: [],
-    notification_logs: [],
-    latest_payment: null,
-    created_at: "2026-12-05T10:00:00Z",
-    updated_at: "2026-12-05T10:00:00Z",
-    ...overrides,
+    save(updated: ApiOrder) {
+      stored = stored.map((item) => (item.id === updated.id ? updated : item));
+      return updated;
+    },
   };
 }
 
-/** Newest first, like the API. */
-function orders(count: number, overrides: Partial<ApiOrder> = {}) {
-  return Array.from({ length: count }, (_, index) => order(count - index, overrides));
+const statusDisplay: Partial<Record<ApiOrderStatus, string>> = {
+  confirmed: "Confirmed",
+  delivered: "Delivered",
+};
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((onResolve, onReject) => {
+    resolve = onResolve;
+    reject = onReject;
+  });
+  return { promise, resolve, reject };
 }
 
 const dashboard: ApiAdminDashboard = {
@@ -131,6 +133,28 @@ const courier: ApiCourier = {
   created_at: "2026-12-01T10:00:00Z",
 };
 
+const samarkand: ApiCity = {
+  id: 2,
+  name: "Samarkand",
+  slug: "samarkand",
+  country: "Uzbekistan",
+  currency: "UZS",
+  is_active: true,
+  default_delivery_fee: "0.00",
+  free_delivery_threshold: "0.00",
+};
+
+const registan: ApiDeliveryZone = {
+  id: 4,
+  name: "Registan",
+  city: "Samarkand",
+  city_slug: "samarkand",
+  fee: "2.00",
+  is_active: true,
+  requires_manual_confirmation: false,
+  description: "",
+};
+
 const forbidden = () =>
   new ApiError(403, { detail: "You do not have permission to perform this action." });
 
@@ -152,12 +176,48 @@ function statusSteps(id: number) {
     .map((button) => button.textContent);
 }
 
+/**
+ * The order filters fieldset, found through its legend: a role query over a
+ * page of 25 order rows takes long enough to time tests out on a busy machine.
+ */
+function filterGroup() {
+  const group = screen.getByText("Filter orders", { selector: "legend" }).closest("fieldset");
+  if (!group) throw new Error("The order filters are not on the page.");
+  return group;
+}
+
+/** A control in the order filters (order rows have their own fields with similar names). */
+function filter(label: string) {
+  return within(filterGroup()).getByLabelText(label);
+}
+
+function pager() {
+  const pages = document.querySelector<HTMLElement>('nav[aria-label="Order pages"]');
+  if (!pages) throw new Error("The order pages navigation is not on the page.");
+  return pages;
+}
+
+function setVisibility(state: "visible" | "hidden") {
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+
+/** Lets fake timers and the promises they settle run. */
+async function flush(ms = 0) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
 beforeEach(() => {
-  vi.clearAllMocks();
+  // Reset, not clear: a queued once-value must not leak into the next test.
+  vi.resetAllMocks();
   Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
-  mocks.fetchOrders.mockResolvedValue([]);
+  mocks.fetchStaffOrders.mockResolvedValue(paged([]));
   mocks.fetchAdminDashboard.mockResolvedValue(dashboard);
   mocks.fetchCouriers.mockResolvedValue([courier]);
+  mocks.fetchCities.mockResolvedValue([]);
+  mocks.fetchDeliveryZones.mockResolvedValue([]);
   mocks.fetchAdminMessagesPage.mockResolvedValue({ results: [], next: null, count: 0 });
   mocks.fetchAdminUnreadCount.mockResolvedValue(0);
   mocks.store = {
@@ -191,82 +251,468 @@ beforeEach(() => {
   };
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 describe("staff order list", () => {
-  it("makes every loaded order reachable and shows how many there are", async () => {
-    mocks.fetchOrders.mockResolvedValue(orders(25));
+  it("asks the server for one page and shows the server's count", async () => {
+    mocks.fetchStaffOrders.mockResolvedValue(paged(run(60, 25), 60));
     render(<StaffWorkspace />);
 
-    expect(await screen.findByText("Showing 20 of 25 orders.")).toBeInTheDocument();
-    expect(orderHeadings()).toHaveLength(20);
-    expect(screen.queryByRole("heading", { name: "Order #5" })).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Show 5 more orders" }));
+    const summary = await screen.findByText("Showing 1–25 of 60 orders.");
+    expect(summary).toHaveAttribute("aria-live", "polite");
+    expect(mocks.fetchStaffOrders).toHaveBeenCalledWith({ page: 1, page_size: 25 });
     expect(orderHeadings()).toHaveLength(25);
-    expect(screen.getByRole("heading", { name: "Order #1" })).toBeInTheDocument();
-    expect(screen.getByText("Showing 25 of 25 orders.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /more orders?$/ })).not.toBeInTheDocument();
+    expect(within(pager()).getByText("Page 1 of 3")).toBeInTheDocument();
+    const previous = within(pager()).getByRole("button", { name: "Previous page" });
+    expect(previous).toHaveAttribute("aria-disabled", "true");
+    // Unavailable, but still focusable.
+    expect(previous).toBeEnabled();
   });
 
-  it("filters every loaded order, not just the first rows", async () => {
-    mocks.fetchOrders.mockResolvedValue([
-      ...orders(5, { status: "delivered", status_display: "Delivered" }).map((item) => ({
-        ...item,
-        id: item.id + 100,
-      })),
-      ...orders(22),
-    ]);
+  it("turns pages on the server and moves focus to the new page", async () => {
+    mocks.fetchStaffOrders.mockResolvedValueOnce(paged(run(60, 25), 60));
     render(<StaffWorkspace />);
-    await screen.findByText("Showing 20 of 27 orders.");
+    await screen.findByText("Showing 1–25 of 60 orders.");
 
-    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "pending" } });
-    expect(screen.getByText("Showing 20 of 22 matching orders.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Show 2 more orders" }));
-    expect(screen.getByRole("heading", { name: "Order #1" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Order #101" })).not.toBeInTheDocument();
+    mocks.fetchStaffOrders.mockResolvedValueOnce(paged(run(35, 25), 60));
+    const next = within(pager()).getByRole("button", { name: "Next page" });
+    next.focus();
+    fireEvent.click(next);
+
+    expect(await screen.findByText("Showing 26–50 of 60 orders.")).toBeInTheDocument();
+    expect(mocks.fetchStaffOrders).toHaveBeenLastCalledWith({ page: 2, page_size: 25 });
+    expect(within(pager()).getByText("Page 2 of 3")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { level: 3, name: "Order #35" })).toHaveFocus(),
+    );
+
+    mocks.fetchStaffOrders.mockResolvedValueOnce(paged(run(10, 10), 60));
+    fireEvent.click(within(pager()).getByRole("button", { name: "Next page" }));
+    expect(await screen.findByText("Showing 51–60 of 60 orders.")).toBeInTheDocument();
+    const last = within(pager()).getByRole("button", { name: "Next page" });
+    expect(last).toHaveAttribute("aria-disabled", "true");
+
+    const calls = mocks.fetchStaffOrders.mock.calls.length;
+    fireEvent.click(last);
+    expect(mocks.fetchStaffOrders).toHaveBeenCalledTimes(calls);
   });
 
-  it("says when older orders are not loaded here", async () => {
-    mocks.fetchOrders.mockResolvedValue(orders(100));
+  it("sends every filter to the server and starts again from the first page", async () => {
+    mocks.fetchStaffOrders.mockResolvedValue(paged(run(60, 25), 60));
+    mocks.fetchCities.mockResolvedValue([samarkand]);
+    mocks.fetchDeliveryZones.mockResolvedValue([registan]);
     render(<StaffWorkspace />);
-    expect(
-      await screen.findByText(/Only the 100 most recent orders load here/),
-    ).toBeInTheDocument();
+    await screen.findByText("Showing 1–25 of 60 orders.");
+
+    fireEvent.click(within(pager()).getByRole("button", { name: "Next page" }));
+    await waitFor(() =>
+      expect(mocks.fetchStaffOrders).toHaveBeenLastCalledWith({ page: 2, page_size: 25 }),
+    );
+
+    fireEvent.change(filter("Status"), { target: { value: "preparing" } });
+    await waitFor(() =>
+      expect(mocks.fetchStaffOrders).toHaveBeenLastCalledWith({
+        status: "preparing",
+        page: 1,
+        page_size: 25,
+      }),
+    );
+
+    await waitFor(() =>
+      expect(
+        within(filter("Delivery zone")).getByRole("option", {
+          name: "Registan (Samarkand)",
+        }),
+      ).toBeInTheDocument(),
+    );
+    fireEvent.change(filter("Payment method"), { target: { value: "card" } });
+    fireEvent.change(filter("Payment status"), { target: { value: "refunded" } });
+    fireEvent.change(filter("Delivery zone"), { target: { value: "4" } });
+    fireEvent.change(filter("City"), { target: { value: "samarkand" } });
+    fireEvent.change(filter("Courier"), { target: { value: "none" } });
+    fireEvent.change(filter("Delivery date"), {
+      target: { value: "2026-12-24" },
+    });
+    await waitFor(() =>
+      expect(mocks.fetchStaffOrders).toHaveBeenLastCalledWith({
+        status: "preparing",
+        payment_method: "card",
+        payment_status: "refunded",
+        delivery_zone: 4,
+        city: "samarkand",
+        assigned_courier: "none",
+        delivery_date: "2026-12-24",
+        page: 1,
+        page_size: 25,
+      }),
+    );
+    expect(await screen.findByText("Showing 1–25 of 60 matching orders.")).toBeInTheDocument();
+
+    fireEvent.click(within(filterGroup()).getByRole("button", { name: "Clear filters" }));
+    await waitFor(() =>
+      expect(mocks.fetchStaffOrders).toHaveBeenLastCalledWith({ page: 1, page_size: 25 }),
+    );
+  });
+
+  it("filters to the orders that need a decision on the server, from the first page", async () => {
+    mocks.fetchStaffOrders.mockResolvedValue(paged(run(60, 25), 60));
+    render(<StaffWorkspace />);
+    await screen.findByText("Showing 1–25 of 60 orders.");
+
+    fireEvent.click(within(pager()).getByRole("button", { name: "Next page" }));
+    await waitFor(() =>
+      expect(mocks.fetchStaffOrders).toHaveBeenLastCalledWith({ page: 2, page_size: 25 }),
+    );
+
+    const needsDecision = within(filterGroup()).getByRole("checkbox", {
+      name: "Needs a decision only",
+    });
+    const clear = within(filterGroup()).getByRole("button", { name: "Clear filters" });
+    expect(needsDecision).not.toBeChecked();
+    expect(clear).toHaveAttribute("aria-disabled", "true");
+
+    fireEvent.click(needsDecision);
+    await waitFor(() =>
+      expect(mocks.fetchStaffOrders).toHaveBeenLastCalledWith({
+        needs_decision: true,
+        page: 1,
+        page_size: 25,
+      }),
+    );
+    expect(needsDecision).toBeChecked();
+    expect(clear).not.toHaveAttribute("aria-disabled");
+    expect(await screen.findByText("Showing 1–25 of 60 matching orders.")).toBeInTheDocument();
+
+    fireEvent.click(clear);
+    await waitFor(() =>
+      expect(mocks.fetchStaffOrders).toHaveBeenLastCalledWith({ page: 1, page_size: 25 }),
+    );
+    expect(needsDecision).not.toBeChecked();
+    expect(clear).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("offers every city and zone in the filters, not only those on the page", async () => {
+    mocks.fetchStaffOrders.mockResolvedValue(
+      paged([
+        order(1, { delivery_zone: { ...registan, id: 7, name: "Chilonzor", city: "Tashkent" } }),
+      ]),
+    );
+    mocks.fetchCities.mockResolvedValue([samarkand]);
+    mocks.fetchDeliveryZones.mockResolvedValue([registan]);
+    render(<StaffWorkspace />);
+    await screen.findByRole("heading", { name: "Order #1" });
+
+    const cities = within(filter("City"));
+    await waitFor(() =>
+      expect(cities.getByRole("option", { name: "Samarkand" })).toBeInTheDocument(),
+    );
+    expect(cities.getByRole("option", { name: "Tashkent" })).toBeInTheDocument();
+    const zones = within(filter("Delivery zone"));
+    expect(zones.getByRole("option", { name: "Registan (Samarkand)" })).toBeInTheDocument();
+    expect(zones.getByRole("option", { name: "Chilonzor (Tashkent)" })).toBeInTheDocument();
+    expect(within(filter("Courier")).getByRole("option", { name: "Dilshod" })).toBeInTheDocument();
+  });
+
+  it("changes the page size and keeps the first order on screen in view", async () => {
+    mocks.fetchStaffOrders.mockResolvedValue(paged(run(120, 25), 120));
+    render(<StaffWorkspace />);
+    await screen.findByText("Showing 1–25 of 120 orders.");
+
+    fireEvent.click(within(pager()).getByRole("button", { name: "Next page" }));
+    await screen.findByText("Showing 26–50 of 120 orders.");
+    fireEvent.click(within(pager()).getByRole("button", { name: "Next page" }));
+    await screen.findByText("Showing 51–75 of 120 orders.");
+
+    mocks.fetchStaffOrders.mockResolvedValue(paged(run(70, 50), 120));
+    fireEvent.change(within(pager()).getByLabelText("Orders per page"), {
+      target: { value: "50" },
+    });
+    // Order 51 opened page 3 of 25; it is on page 2 of 50.
+    expect(await screen.findByText("Showing 51–100 of 120 orders.")).toBeInTheDocument();
+    expect(mocks.fetchStaffOrders).toHaveBeenLastCalledWith({ page: 2, page_size: 50 });
+    expect(within(pager()).getByText("Page 2 of 3")).toBeInTheDocument();
+  });
+
+  it("shows only the newest filter's answer when an older one arrives late", async () => {
+    mocks.fetchStaffOrders.mockResolvedValueOnce(paged([order(1), order(2)]));
+    render(<StaffWorkspace />);
+    await screen.findByRole("heading", { name: "Order #1" });
+
+    const pending = deferred<Paged<ApiOrder>>();
+    const delivered = deferred<Paged<ApiOrder>>();
+    mocks.fetchStaffOrders
+      .mockReturnValueOnce(pending.promise)
+      .mockReturnValueOnce(delivered.promise);
+    fireEvent.change(filter("Status"), { target: { value: "pending" } });
+    await waitFor(() => expect(mocks.fetchStaffOrders).toHaveBeenCalledTimes(2));
+    fireEvent.change(filter("Status"), { target: { value: "delivered" } });
+    await waitFor(() => expect(mocks.fetchStaffOrders).toHaveBeenCalledTimes(3));
+    expect(mocks.fetchStaffOrders).toHaveBeenLastCalledWith({
+      status: "delivered",
+      page: 1,
+      page_size: 25,
+    });
+
+    // The earlier filter answers first: it is not shown under the newer filter.
+    await act(async () => {
+      pending.resolve(paged([order(5)], 1));
+    });
+    expect(screen.queryByRole("heading", { name: "Order #5" })).not.toBeInTheDocument();
+    expect(orderHeadings()).toHaveLength(0);
+    expect(screen.getByText("Loading delivery orders")).toBeInTheDocument();
+
+    await act(async () => {
+      delivered.resolve(
+        paged([order(9, { status: "delivered", status_display: "Delivered" })], 31),
+      );
+    });
+    expect(screen.getByRole("heading", { name: "Order #9" })).toBeInTheDocument();
+    expect(screen.getByText("Showing 1–1 of 31 matching orders.")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Order #5" })).not.toBeInTheDocument();
+  });
+
+  it("ignores a slow answer for a page staff have already left", async () => {
+    mocks.fetchStaffOrders.mockResolvedValueOnce(paged(run(60, 25), 60));
+    render(<StaffWorkspace />);
+    await screen.findByText("Showing 1–25 of 60 orders.");
+
+    const second = deferred<Paged<ApiOrder>>();
+    mocks.fetchStaffOrders
+      .mockReturnValueOnce(second.promise)
+      .mockResolvedValueOnce(paged(run(60, 25), 60));
+    fireEvent.click(within(pager()).getByRole("button", { name: "Next page" }));
+    await waitFor(() => expect(mocks.fetchStaffOrders).toHaveBeenCalledTimes(2));
+    fireEvent.click(within(pager()).getByRole("button", { name: "Previous page" }));
+    expect(await screen.findByText("Showing 1–25 of 60 orders.")).toBeInTheDocument();
+
+    await act(async () => {
+      second.resolve(paged(run(35, 25), 60));
+    });
+    expect(screen.getByText("Showing 1–25 of 60 orders.")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Order #35" })).not.toBeInTheDocument();
+    expect(within(pager()).getByText("Page 1 of 3")).toBeInTheDocument();
+  });
+
+  it("steps back a page when the page on screen no longer exists", async () => {
+    mocks.fetchStaffOrders.mockResolvedValue(paged(run(60, 25), 60));
+    render(<StaffWorkspace />);
+    await screen.findByText("Showing 1–25 of 60 orders.");
+    fireEvent.click(within(pager()).getByRole("button", { name: "Next page" }));
+    await screen.findByText("Showing 26–50 of 60 orders.");
+
+    // Orders left these filters, so page 2 is gone by the next refresh.
+    mocks.fetchStaffOrders
+      .mockRejectedValueOnce(new ApiError(404, { detail: "Invalid page." }))
+      .mockResolvedValue(paged(run(20, 20), 20));
+    act(() => setVisibility("visible"));
+
+    expect(await screen.findByText("Showing 20 orders.")).toBeInTheDocument();
+    expect(mocks.fetchStaffOrders).toHaveBeenLastCalledWith({ page: 1, page_size: 25 });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps a clear-filters button that has nothing to clear focusable and inert", async () => {
+    mocks.fetchStaffOrders.mockResolvedValue(paged([order(1)]));
+    render(<StaffWorkspace />);
+    await screen.findByRole("heading", { name: "Order #1" });
+
+    const clear = screen.getByRole("button", { name: "Clear filters" });
+    expect(clear).toHaveAttribute("aria-disabled", "true");
+    expect(clear).toBeEnabled();
+    fireEvent.click(clear);
+    expect(mocks.fetchStaffOrders).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(filter("Status"), { target: { value: "pending" } });
+    expect(clear).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("says when no orders match the filters", async () => {
+    mocks.fetchStaffOrders.mockResolvedValueOnce(paged([order(1)]));
+    render(<StaffWorkspace />);
+    await screen.findByRole("heading", { name: "Order #1" });
+
+    mocks.fetchStaffOrders.mockResolvedValueOnce(paged([], 0));
+    fireEvent.change(filter("Status"), { target: { value: "cancelled" } });
+    expect(await screen.findByText("No orders match these filters")).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Order pages" })).not.toBeInTheDocument();
+
+    // The empty panel's own button leaves the page as the list reloads: focus stays in the panel.
+    mocks.fetchStaffOrders.mockResolvedValueOnce(paged([order(1)]));
+    const clearButtons = screen.getAllByRole("button", { name: "Clear filters" });
+    const emptyPanelClear = clearButtons[clearButtons.length - 1];
+    emptyPanelClear.focus();
+    fireEvent.click(emptyPanelClear);
+    await screen.findByRole("heading", { name: "Order #1" });
+    expect(mocks.fetchStaffOrders).toHaveBeenLastCalledWith({ page: 1, page_size: 25 });
+    expect(screen.getByRole("heading", { level: 2, name: "Delivery orders" })).toHaveFocus();
+  });
+});
+
+describe("staff order polling", () => {
+  it("refreshes only the page on screen and pauses while the tab is hidden", async () => {
+    vi.useFakeTimers();
+    mocks.fetchStaffOrders.mockResolvedValue(paged(run(60, 25), 60));
+    render(<StaffWorkspace />);
+    await flush();
+    expect(screen.getByText("Showing 1–25 of 60 orders.")).toBeInTheDocument();
+
+    fireEvent.click(within(pager()).getByRole("button", { name: "Next page" }));
+    await flush();
+    expect(mocks.fetchStaffOrders).toHaveBeenLastCalledWith({ page: 2, page_size: 25 });
+
+    mocks.fetchStaffOrders.mockClear();
+    mocks.fetchAdminDashboard.mockClear();
+    await flush(STAFF_ORDERS_POLL_MS);
+    expect(mocks.fetchStaffOrders).toHaveBeenCalledTimes(1);
+    expect(mocks.fetchStaffOrders).toHaveBeenCalledWith({ page: 2, page_size: 25 });
+    expect(mocks.fetchAdminDashboard).toHaveBeenCalledTimes(1);
+
+    act(() => setVisibility("hidden"));
+    mocks.fetchStaffOrders.mockClear();
+    mocks.fetchAdminDashboard.mockClear();
+    await flush(STAFF_ORDERS_POLL_MS * 4);
+    expect(mocks.fetchStaffOrders).not.toHaveBeenCalled();
+    expect(mocks.fetchAdminDashboard).not.toHaveBeenCalled();
+
+    // Back in view: the page on screen is refreshed at once, then polling resumes.
+    act(() => setVisibility("visible"));
+    expect(mocks.fetchStaffOrders).toHaveBeenCalledTimes(1);
+    expect(mocks.fetchStaffOrders).toHaveBeenCalledWith({ page: 2, page_size: 25 });
+    await flush(STAFF_ORDERS_POLL_MS);
+    expect(mocks.fetchStaffOrders).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not start a second request for a page that is still loading", async () => {
+    vi.useFakeTimers();
+    mocks.fetchStaffOrders.mockResolvedValueOnce(paged([order(1)]));
+    render(<StaffWorkspace />);
+    await flush();
+
+    const slow = deferred<Paged<ApiOrder>>();
+    mocks.fetchStaffOrders.mockReturnValueOnce(slow.promise);
+    await flush(STAFF_ORDERS_POLL_MS);
+    expect(mocks.fetchStaffOrders).toHaveBeenCalledTimes(2);
+    // The server is slower than the poll: the request already out is not raced,
+    // by the next poll or by staff glancing at another tab and coming back.
+    await flush(STAFF_ORDERS_POLL_MS);
+    act(() => setVisibility("hidden"));
+    await flush(1000);
+    act(() => setVisibility("visible"));
+    expect(STAFF_ORDERS_POLL_MS + 1000).toBeLessThan(STAFF_ORDERS_STALLED_MS);
+    expect(mocks.fetchStaffOrders).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    await act(async () => {
+      slow.resolve(paged([order(1, { status: "confirmed", status_display: "Confirmed" })]));
+    });
+    expect(statusSteps(1)).toEqual(["Preparing", "Courier picked up", "Delivered"]);
+  });
+
+  it("asks again when a request goes unanswered, so one stuck request cannot stop the refreshes", async () => {
+    vi.useFakeTimers();
+    mocks.fetchStaffOrders.mockResolvedValueOnce(paged([order(1)]));
+    render(<StaffWorkspace />);
+    await flush();
+
+    // This request never gets an answer in time (a half-open connection, say).
+    const stuck = deferred<Paged<ApiOrder>>();
+    mocks.fetchStaffOrders.mockReturnValueOnce(stuck.promise);
+    await flush(STAFF_ORDERS_POLL_MS);
+    expect(mocks.fetchStaffOrders).toHaveBeenCalledTimes(2);
+    await flush(STAFF_ORDERS_POLL_MS);
+    expect(mocks.fetchStaffOrders).toHaveBeenCalledTimes(2);
+
+    // Unanswered for STAFF_ORDERS_STALLED_MS: it counts as failed and the page is asked for again.
+    expect(STAFF_ORDERS_POLL_MS * 2).toBe(STAFF_ORDERS_STALLED_MS);
+    const retry = deferred<Paged<ApiOrder>>();
+    mocks.fetchStaffOrders.mockReturnValueOnce(retry.promise);
+    await flush(STAFF_ORDERS_POLL_MS);
+    expect(mocks.fetchStaffOrders).toHaveBeenCalledTimes(3);
+    expect(mocks.fetchStaffOrders).toHaveBeenLastCalledWith({ page: 1, page_size: 25 });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "We couldn't load orders. We'll keep trying.",
+    );
+    // The page loaded earlier stays on screen meanwhile.
+    expect(screen.getByRole("heading", { name: "Order #1" })).toBeInTheDocument();
+
+    await act(async () => {
+      retry.resolve(
+        paged([order(2), order(1, { status: "confirmed", status_display: "Confirmed" })]),
+      );
+    });
+    expect(screen.getByRole("heading", { name: "Order #2" })).toBeInTheDocument();
+    expect(statusSteps(1)).toEqual(["Preparing", "Courier picked up", "Delivered"]);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    // The stuck request answers at last: its copy is older than the one on screen.
+    await act(async () => {
+      stuck.resolve(paged([order(1)]));
+    });
+    expect(screen.getByRole("heading", { name: "Order #2" })).toBeInTheDocument();
+    expect(statusSteps(1)).toEqual(["Preparing", "Courier picked up", "Delivered"]);
+
+    // And polling carries on as usual.
+    await flush(STAFF_ORDERS_POLL_MS);
+    expect(mocks.fetchStaffOrders).toHaveBeenCalledTimes(4);
+  });
+
+  it("asks again at once on return to a tab left with a request open for too long", async () => {
+    vi.useFakeTimers();
+    mocks.fetchStaffOrders.mockResolvedValueOnce(paged([order(1)]));
+    render(<StaffWorkspace />);
+    await flush();
+
+    const stuck = deferred<Paged<ApiOrder>>();
+    mocks.fetchStaffOrders.mockReturnValueOnce(stuck.promise);
+    await flush(STAFF_ORDERS_POLL_MS);
+    expect(mocks.fetchStaffOrders).toHaveBeenCalledTimes(2);
+
+    // The laptop sleeps with the request open: no polls, but the clock moves on.
+    act(() => setVisibility("hidden"));
+    await flush(STAFF_ORDERS_STALLED_MS);
+    expect(mocks.fetchStaffOrders).toHaveBeenCalledTimes(2);
+
+    mocks.fetchStaffOrders.mockResolvedValueOnce(paged([order(2), order(1)]));
+    act(() => setVisibility("visible"));
+    expect(mocks.fetchStaffOrders).toHaveBeenCalledTimes(3);
+    await flush();
+    expect(screen.getByRole("heading", { name: "Order #2" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
 
 describe("partial staff permissions", () => {
   it("still shows orders when the courier list is forbidden", async () => {
-    mocks.fetchOrders.mockResolvedValue([
-      order(1, { assigned_courier_id: 4, assigned_courier_name: "Aziz" }),
-    ]);
+    mocks.fetchStaffOrders.mockResolvedValue(
+      paged([order(1, { assigned_courier_id: 4, assigned_courier_name: "Aziz" })]),
+    );
     mocks.fetchCouriers.mockRejectedValue(forbidden());
     render(<StaffWorkspace />);
 
     expect(await screen.findByRole("heading", { name: "Order #1" })).toBeInTheDocument();
     expect(
-      screen.getByText(
+      await screen.findByText(
         "Your staff account can't view couriers, so couriers can't be assigned here.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByLabelText("Courier for order #1")).not.toBeInTheDocument();
     expect(within(orderArticle(1)).getByText("Courier: Aziz")).toBeInTheDocument();
     // The courier filter still works from the couriers named on the orders.
-    expect(
-      within(screen.getByLabelText("Courier")).getByRole("option", { name: "Aziz" }),
-    ).toBeInTheDocument();
+    expect(within(filter("Courier")).getByRole("option", { name: "Aziz" })).toBeInTheDocument();
     expect(screen.queryByText("No orders yet")).not.toBeInTheDocument();
   });
 
   it("still shows orders when the dashboard is forbidden, without guessing its figures", async () => {
-    mocks.fetchOrders.mockResolvedValue([order(1), order(2)]);
+    mocks.fetchStaffOrders.mockResolvedValue(paged([order(1), order(2)]));
     mocks.fetchAdminDashboard.mockRejectedValue(forbidden());
     render(<StaffWorkspace />);
 
     expect(await screen.findByRole("heading", { name: "Order #1" })).toBeInTheDocument();
     expect(
-      screen.getByText("Your staff account doesn't include the sales dashboard."),
+      await screen.findByText("Your staff account doesn't include the sales dashboard."),
     ).toBeInTheDocument();
     const today = screen.getByText("Orders today").closest("div")!;
     expect(within(today).getByText("—")).toBeInTheDocument();
@@ -275,7 +721,7 @@ describe("partial staff permissions", () => {
   });
 
   it("explains when orders themselves cannot be loaded", async () => {
-    mocks.fetchOrders.mockRejectedValue(forbidden());
+    mocks.fetchStaffOrders.mockRejectedValue(forbidden());
     render(<StaffWorkspace />);
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -287,18 +733,14 @@ describe("partial staff permissions", () => {
 
 describe("order changes", () => {
   it("does not let a poll that started before a status change undo it", async () => {
-    mocks.fetchOrders.mockResolvedValueOnce([order(1)]);
+    mocks.fetchStaffOrders.mockResolvedValueOnce(paged([order(1)]));
     render(<StaffWorkspace />);
     const confirmed = await screen.findByRole("button", { name: "Confirmed" });
 
-    let resolvePoll!: (value: ApiOrder[]) => void;
-    mocks.fetchOrders.mockReturnValueOnce(
-      new Promise<ApiOrder[]>((resolve) => (resolvePoll = resolve)),
-    );
-    act(() => {
-      document.dispatchEvent(new Event("visibilitychange"));
-    });
-    expect(mocks.fetchOrders).toHaveBeenCalledTimes(2);
+    const poll = deferred<Paged<ApiOrder>>();
+    mocks.fetchStaffOrders.mockReturnValueOnce(poll.promise);
+    act(() => setVisibility("visible"));
+    expect(mocks.fetchStaffOrders).toHaveBeenCalledTimes(2);
 
     mocks.updateOrderStatus.mockResolvedValue(
       order(1, { status: "confirmed", status_display: "Confirmed" }),
@@ -315,29 +757,73 @@ describe("order changes", () => {
     // The step just taken disappears; focus stays on the order instead of falling to <body>.
     expect(screen.getByRole("heading", { name: "Order #1" })).toHaveFocus();
 
+    // The stale poll is dropped, and the page is fetched again now that the change is done.
+    mocks.fetchStaffOrders.mockResolvedValue(
+      paged([order(1, { status: "confirmed", status_display: "Confirmed" })]),
+    );
     await act(async () => {
-      resolvePoll([order(1)]);
+      poll.resolve(paged([order(1)]));
     });
     expect(statusSteps(1)).toEqual(["Preparing", "Courier picked up", "Delivered"]);
     expect(screen.getByRole("button", { name: "Confirmed" })).toBeDisabled();
+    await waitFor(() => expect(mocks.fetchStaffOrders).toHaveBeenCalledTimes(3));
+    expect(mocks.fetchStaffOrders).toHaveBeenLastCalledWith({ page: 1, page_size: 25 });
+    expect(statusSteps(1)).toEqual(["Preparing", "Courier picked up", "Delivered"]);
+  });
+
+  it("fetches a new filter's page again when an order changed while it loaded", async () => {
+    mocks.fetchStaffOrders.mockResolvedValueOnce(paged([order(1)]));
+    render(<StaffWorkspace />);
+    const confirmed = await screen.findByRole("button", { name: "Confirmed" });
+
+    const change = deferred<ApiOrder>();
+    mocks.updateOrderStatus.mockReturnValue(change.promise);
+    fireEvent.click(confirmed);
+    await waitFor(() => expect(mocks.updateOrderStatus).toHaveBeenCalledWith(1, "confirmed"));
+
+    // Staff switch filters while the change is in flight; the change lands before the new page.
+    const filtered = deferred<Paged<ApiOrder>>();
+    mocks.fetchStaffOrders.mockReturnValueOnce(filtered.promise);
+    fireEvent.change(filter("Payment method"), { target: { value: "cash" } });
+    await waitFor(() => expect(mocks.fetchStaffOrders).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      change.resolve(order(1, { status: "confirmed", status_display: "Confirmed" }));
+    });
+
+    // The new page may have been read before the change: it is shown, then fetched again.
+    mocks.fetchStaffOrders.mockResolvedValueOnce(
+      paged([order(1, { status: "confirmed", status_display: "Confirmed" })]),
+    );
+    await act(async () => {
+      filtered.resolve(paged([order(1)]));
+    });
+    await waitFor(() => expect(mocks.fetchStaffOrders).toHaveBeenCalledTimes(3));
+    expect(mocks.fetchStaffOrders).toHaveBeenLastCalledWith({
+      payment_method: "cash",
+      page: 1,
+      page_size: 25,
+    });
+    await waitFor(() =>
+      expect(statusSteps(1)).toEqual(["Preparing", "Courier picked up", "Delivered"]),
+    );
   });
 
   it("applies polls that start after the change", async () => {
-    mocks.fetchOrders.mockResolvedValueOnce([order(1)]);
+    mocks.fetchStaffOrders.mockResolvedValueOnce(paged([order(1)]));
     render(<StaffWorkspace />);
     await screen.findByRole("heading", { name: "Order #1" });
 
-    mocks.fetchOrders.mockResolvedValueOnce([
-      order(1, { status: "preparing", status_display: "Preparing" }),
-    ]);
+    mocks.fetchStaffOrders.mockResolvedValueOnce(
+      paged([order(1, { status: "preparing", status_display: "Preparing" })]),
+    );
     await act(async () => {
-      document.dispatchEvent(new Event("visibilitychange"));
+      setVisibility("visible");
     });
     await waitFor(() => expect(statusSteps(1)).toEqual(["Courier picked up", "Delivered"]));
   });
 
   it("shows a failed status change on that order", async () => {
-    mocks.fetchOrders.mockResolvedValue([order(1), order(2)]);
+    mocks.fetchStaffOrders.mockResolvedValue(paged([order(1), order(2)]));
     mocks.updateOrderStatus.mockRejectedValue(
       new ApiError(400, { status: ["Pending orders must be confirmed first."] }),
     );
@@ -351,10 +837,51 @@ describe("order changes", () => {
     expect(within(orderArticle(2)).queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("fetches the page again after a change, so an order that left the filters goes", async () => {
+    const server = orderServer([order(3), order(2), order(1)]);
+    mocks.updateOrderStatus.mockImplementation(async (id: number, status: ApiOrderStatus) =>
+      server.save(order(id, { status, status_display: statusDisplay[status] })),
+    );
+    render(<StaffWorkspace />);
+    await screen.findByRole("heading", { name: "Order #3" });
+    fireEvent.change(filter("Status"), { target: { value: "pending" } });
+    expect(await screen.findByText("Showing 3 matching orders.")).toBeInTheDocument();
+    const calls = mocks.fetchStaffOrders.mock.calls.length;
+
+    const confirm = within(orderArticle(2)).getByRole("button", { name: "Confirmed" });
+    confirm.focus();
+    fireEvent.click(confirm);
+
+    // Order #2 is no longer pending: the server's page and count apply at once, not at the next poll.
+    expect(await screen.findByText("Showing 2 matching orders.")).toBeInTheDocument();
+    expect(mocks.fetchStaffOrders).toHaveBeenCalledTimes(calls + 1);
+    expect(mocks.fetchStaffOrders).toHaveBeenLastCalledWith({
+      status: "pending",
+      page: 1,
+      page_size: 25,
+    });
+    expect(screen.queryByRole("heading", { name: "Order #2" })).not.toBeInTheDocument();
+    expect(mocks.store.showToast).toHaveBeenCalledWith("Order #2 marked confirmed", {
+      tone: "success",
+    });
+    // Focus moves to the order now in its place instead of falling back to the page.
+    expect(screen.getByRole("heading", { name: "Order #1" })).toHaveFocus();
+
+    // The last order on the page goes: focus moves to the order above it.
+    fireEvent.click(within(orderArticle(1)).getByRole("button", { name: "Confirmed" }));
+    expect(await screen.findByText("Showing 1 matching order.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Order #3" })).toHaveFocus();
+
+    // No order is left on the page: focus moves to the panel title.
+    fireEvent.click(within(orderArticle(3)).getByRole("button", { name: "Confirmed" }));
+    expect(await screen.findByText("No orders match these filters")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Delivery orders" })).toHaveFocus();
+  });
+
   it("assigns a courier from the order row", async () => {
-    mocks.fetchOrders.mockResolvedValue([order(1)]);
-    mocks.assignCourier.mockResolvedValue(
-      order(1, { assigned_courier_id: 9, assigned_courier_name: "Dilshod" }),
+    const server = orderServer([order(1)]);
+    mocks.assignCourier.mockImplementation(async (id: number, courierId: number | null) =>
+      server.save(order(id, { assigned_courier_id: courierId, assigned_courier_name: "Dilshod" })),
     );
     render(<StaffWorkspace />);
 
@@ -370,10 +897,12 @@ describe("order changes", () => {
 
 describe("order lifecycle (mirrors the backend's forward-only transitions)", () => {
   it("offers no status change for delivered or cancelled orders", async () => {
-    mocks.fetchOrders.mockResolvedValue([
-      order(1, { status: "delivered", status_display: "Delivered", payment_status: "paid" }),
-      order(2, { status: "cancelled", status_display: "Cancelled" }),
-    ]);
+    mocks.fetchStaffOrders.mockResolvedValue(
+      paged([
+        order(1, { status: "delivered", status_display: "Delivered", payment_status: "paid" }),
+        order(2, { status: "cancelled", status_display: "Cancelled" }),
+      ]),
+    );
     render(<StaffWorkspace />);
     await screen.findByRole("heading", { name: "Order #1" });
 
@@ -386,11 +915,13 @@ describe("order lifecycle (mirrors the backend's forward-only transitions)", () 
   });
 
   it("offers only forward steps", async () => {
-    mocks.fetchOrders.mockResolvedValue([
-      order(1, { status: "courier_picked_up", status_display: "Courier picked up" }),
-      order(2, { status: "shipped", status_display: "Shipped" }),
-      order(3, { status: "processing", status_display: "Processing" }),
-    ]);
+    mocks.fetchStaffOrders.mockResolvedValue(
+      paged([
+        order(1, { status: "courier_picked_up", status_display: "Courier picked up" }),
+        order(2, { status: "shipped", status_display: "Shipped" }),
+        order(3, { status: "processing", status_display: "Processing" }),
+      ]),
+    );
     render(<StaffWorkspace />);
     await screen.findByRole("heading", { name: "Order #1" });
 
@@ -401,16 +932,18 @@ describe("order lifecycle (mirrors the backend's forward-only transitions)", () 
   });
 
   it("holds card orders at confirmation until the payment is confirmed", async () => {
-    mocks.fetchOrders.mockResolvedValue([
-      order(1, { payment_method: "card", payment_status: "pending", payment_provider: "payme" }),
-      order(2, {
-        status: "confirmed",
-        status_display: "Confirmed",
-        payment_method: "card",
-        payment_status: "unpaid",
-      }),
-      order(3, { payment_method: "card", payment_status: "paid" }),
-    ]);
+    mocks.fetchStaffOrders.mockResolvedValue(
+      paged([
+        order(1, { payment_method: "card", payment_status: "pending", payment_provider: "payme" }),
+        order(2, {
+          status: "confirmed",
+          status_display: "Confirmed",
+          payment_method: "card",
+          payment_status: "unpaid",
+        }),
+        order(3, { payment_method: "card", payment_status: "paid" }),
+      ]),
+    );
     render(<StaffWorkspace />);
     await screen.findByRole("heading", { name: "Order #1" });
 
@@ -429,11 +962,11 @@ describe("order lifecycle (mirrors the backend's forward-only transitions)", () 
   });
 
   it("asks before marking an order delivered and returns focus when declined", async () => {
-    mocks.fetchOrders.mockResolvedValue([
+    const server = orderServer([
       order(1, { status: "courier_picked_up", status_display: "Courier picked up" }),
     ]);
-    mocks.updateOrderStatus.mockResolvedValue(
-      order(1, { status: "delivered", status_display: "Delivered" }),
+    mocks.updateOrderStatus.mockImplementation(async (id: number, status: ApiOrderStatus) =>
+      server.save(order(id, { status, status_display: statusDisplay[status] })),
     );
     render(<StaffWorkspace />);
 
@@ -470,12 +1003,10 @@ describe("order lifecycle (mirrors the backend's forward-only transitions)", () 
       payment_status: "refunded",
       payment_status_display: "Refunded",
     });
-    mocks.fetchOrders.mockResolvedValue([refunded, order(8)]);
-    mocks.cancelOrder.mockResolvedValue({
-      ...refunded,
-      status: "cancelled",
-      status_display: "Cancelled",
-    });
+    const server = orderServer([refunded, order(8)]);
+    mocks.cancelOrder.mockImplementation(async () =>
+      server.save({ ...refunded, status: "cancelled", status_display: "Cancelled" }),
+    );
     render(<StaffWorkspace />);
     await screen.findByRole("heading", { name: "Order #7" });
 
@@ -485,7 +1016,7 @@ describe("order lifecycle (mirrors the backend's forward-only transitions)", () 
     expect(statusSteps(7)).toEqual([]);
     expect(
       screen.getByText(
-        "1 order was refunded or not paid after it was started and needs a decision.",
+        /^1 order on this page was refunded, or its payment failed after it was started, and needs a decision\./,
       ),
     ).toBeInTheDocument();
 
@@ -519,14 +1050,16 @@ describe("order lifecycle (mirrors the backend's forward-only transitions)", () 
   });
 
   it("sends a write-off choice and shows a refused cancellation on the form", async () => {
-    mocks.fetchOrders.mockResolvedValue([
-      order(4, {
-        status: "courier_picked_up",
-        status_display: "Courier picked up",
-        payment_status: "failed",
-        payment_status_display: "Failed",
-      }),
-    ]);
+    mocks.fetchStaffOrders.mockResolvedValue(
+      paged([
+        order(4, {
+          status: "courier_picked_up",
+          status_display: "Courier picked up",
+          payment_status: "failed",
+          payment_status_display: "Failed",
+        }),
+      ]),
+    );
     mocks.cancelOrder.mockRejectedValue(
       new ApiError(400, {
         order: ["Payment confirmation is in progress. Check its status before cancelling."],
@@ -557,7 +1090,7 @@ describe("order lifecycle (mirrors the backend's forward-only transitions)", () 
   });
 
   it("cancels an order before fulfilment without asking about stock", async () => {
-    mocks.fetchOrders.mockResolvedValue([order(5)]);
+    mocks.fetchStaffOrders.mockResolvedValue(paged([order(5)]));
     mocks.cancelOrder.mockResolvedValue(
       order(5, { status: "cancelled", status_display: "Cancelled" }),
     );
@@ -572,24 +1105,69 @@ describe("order lifecycle (mirrors the backend's forward-only transitions)", () 
     await waitFor(() => expect(mocks.cancelOrder).toHaveBeenCalledWith(5, { reason: "" }));
   });
 
-  it("filters to the orders that need a decision", async () => {
-    mocks.fetchOrders.mockResolvedValue([
-      order(1, { status: "preparing", status_display: "Preparing", payment_status: "refunded" }),
-      order(2, { status: "delivered", status_display: "Delivered", payment_status: "refunded" }),
-      order(3),
-    ]);
+  it("shows every order that needs a decision from the notice, with the admin list as well", async () => {
+    mocks.fetchStaffOrders.mockResolvedValue(
+      paged(
+        [
+          order(1, {
+            status: "preparing",
+            status_display: "Preparing",
+            payment_status: "refunded",
+          }),
+          order(2, {
+            status: "delivered",
+            status_display: "Delivered",
+            payment_status: "refunded",
+          }),
+          order(3),
+        ],
+        80,
+      ),
+    );
     render(<StaffWorkspace />);
     await screen.findByRole("heading", { name: "Order #1" });
 
-    fireEvent.click(screen.getByRole("button", { name: "Show it" }));
-    expect(screen.getByRole("checkbox", { name: "Needs a decision" })).toBeChecked();
-    expect(orderHeadings().map((heading) => heading.textContent)).toEqual(["Order #1"]);
+    const notice = screen.getByText(/^1 order on this page was refunded/);
+    // The admin list stays on offer, in the panel header and in the notice.
+    const links = [
+      screen.getByRole("link", { name: /^Orders needing a decision/ }),
+      within(notice).getByRole("link", { name: /^open them in the admin/ }),
+    ];
+    for (const link of links) {
+      expect(link.getAttribute("href")).toMatch(/\/admin\/orders\/order\/\?attention=refund$/);
+      expect(link).toHaveAttribute("target", "_blank");
+    }
+
+    // The notice's own action filters the list on the server, across every page.
+    fireEvent.click(
+      within(notice).getByRole("button", { name: "Show every order that needs a decision" }),
+    );
+    await waitFor(() =>
+      expect(mocks.fetchStaffOrders).toHaveBeenLastCalledWith({
+        needs_decision: true,
+        page: 1,
+        page_size: 25,
+      }),
+    );
+    const needsDecision = within(filterGroup()).getByRole("checkbox", {
+      name: "Needs a decision only",
+    });
+    expect(needsDecision).toBeChecked();
+    // The button left with the page it was on: focus moves to the box it ticked.
+    expect(needsDecision).toHaveFocus();
+
+    const filtered = await screen.findByText(/^1 order on this page was refunded/);
+    expect(within(filtered).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(filtered).getByRole("link", { name: /^Open them in the admin/ })).toHaveAttribute(
+      "target",
+      "_blank",
+    );
   });
 });
 
 describe("dashboard labels", () => {
   it("counts every active order, not just the queue the API sends", async () => {
-    const queue = orders(10, { status: "confirmed", status_display: "Confirmed" });
+    const queue = run(10, 10, { status: "confirmed", status_display: "Confirmed" });
     mocks.fetchAdminDashboard.mockResolvedValue({
       ...dashboard,
       orders_by_status: [
@@ -657,40 +1235,24 @@ describe("staff support queue", () => {
 
   it("stops polling once the account turns out not to have access", async () => {
     vi.useFakeTimers();
-    try {
-      mocks.fetchAdminMessagesPage.mockRejectedValue(forbidden());
-      mocks.fetchAdminUnreadCount.mockRejectedValue(forbidden());
-      render(<StaffWorkspace />);
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(0);
-      });
-      expect(
-        screen.getByText("Your staff account can't view support messages."),
-      ).toBeInTheDocument();
-      expect(mocks.fetchAdminMessagesPage).toHaveBeenCalledTimes(1);
+    mocks.fetchAdminMessagesPage.mockRejectedValue(forbidden());
+    mocks.fetchAdminUnreadCount.mockRejectedValue(forbidden());
+    render(<StaffWorkspace />);
+    await flush();
+    expect(screen.getByText("Your staff account can't view support messages.")).toBeInTheDocument();
+    expect(mocks.fetchAdminMessagesPage).toHaveBeenCalledTimes(1);
 
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(STAFF_SUPPORT_POLL_MS * 3);
-      });
-      expect(mocks.fetchAdminMessagesPage).toHaveBeenCalledTimes(1);
-      expect(mocks.fetchAdminUnreadCount).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.useRealTimers();
-    }
+    await flush(STAFF_SUPPORT_POLL_MS * 3);
+    expect(mocks.fetchAdminMessagesPage).toHaveBeenCalledTimes(1);
+    expect(mocks.fetchAdminUnreadCount).toHaveBeenCalledTimes(1);
   });
 
   it("keeps polling through a temporary failure", async () => {
     vi.useFakeTimers();
-    try {
-      mocks.fetchAdminMessagesPage.mockRejectedValueOnce(new ApiError(503, {}));
-      render(<StaffWorkspace />);
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(STAFF_SUPPORT_POLL_MS);
-      });
-      expect(mocks.fetchAdminMessagesPage).toHaveBeenCalledTimes(2);
-      expect(screen.getByText("No customer messages yet.")).toBeInTheDocument();
-    } finally {
-      vi.useRealTimers();
-    }
+    mocks.fetchAdminMessagesPage.mockRejectedValueOnce(new ApiError(503, {}));
+    render(<StaffWorkspace />);
+    await flush(STAFF_SUPPORT_POLL_MS);
+    expect(mocks.fetchAdminMessagesPage).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("No customer messages yet.")).toBeInTheDocument();
   });
 });

@@ -227,7 +227,7 @@ describe("OAuth API authentication state", () => {
   });
 
   it("reuses the token rotated by another tab while waiting for the browser lock", async () => {
-    const requestLock = vi.fn(async (_name: string, callback: () => unknown) => {
+    const requestLock = vi.fn(async (_name: string, _options: unknown, callback: () => unknown) => {
       localStorage.setItem(
         authKey,
         JSON.stringify({
@@ -254,7 +254,7 @@ describe("OAuth API authentication state", () => {
   it("does not use another account's credentials after waiting for the browser lock", async () => {
     vi.stubGlobal("navigator", {
       locks: {
-        request: async (_name: string, callback: () => unknown) => {
+        request: async (_name: string, _options: unknown, callback: () => unknown) => {
           localStorage.setItem(
             authKey,
             JSON.stringify({

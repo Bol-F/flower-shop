@@ -20,6 +20,7 @@ import {
   primaryButtonClass,
   textButtonClass,
 } from "./ui";
+import { rateLimitMessage } from "./waitTime";
 
 export type AuthMode = "register" | "login";
 
@@ -48,6 +49,7 @@ function fieldsForError(error: unknown, isRegister: boolean): Field[] {
 export default function AuthCard({ initialMode }: { initialMode: AuthMode }) {
   const { language, currency, city, setUser, setName, showToast } = useStore();
   const t = copy[language].auth;
+  const accountText = copy[language].account;
   const router = useRouter();
   const ids = useId();
   const errorId = `${ids}-error`;
@@ -91,10 +93,23 @@ export default function AuthCard({ initialMode }: { initialMode: AuthMode }) {
       showToast(isRegister ? t.successRegister : t.successLogin, { tone: "success" });
       router.push("/");
     } catch (err) {
-      setError({
-        message: apiErrorMessage(err, err instanceof OfflineError ? t.offline : t.failed),
-        fields: fieldsForError(err, isRegister),
-      });
+      // Too many failed sign-ins: say how long to wait, and blame neither field.
+      const limited = isRegister
+        ? null
+        : rateLimitMessage(
+            err,
+            language,
+            accountText.loginRateLimited,
+            accountText.loginRateLimitedSoon,
+          );
+      setError(
+        limited
+          ? { message: limited, fields: [] }
+          : {
+              message: apiErrorMessage(err, err instanceof OfflineError ? t.offline : t.failed),
+              fields: fieldsForError(err, isRegister),
+            },
+      );
     } finally {
       setSubmitting(false);
     }

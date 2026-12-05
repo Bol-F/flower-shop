@@ -28,22 +28,38 @@ const apiOrigin = (() => {
   }
 })();
 
+const production = process.env.NODE_ENV === "production";
+
+/**
+ * Third-party origins the browser loads from, and nothing broader: a bare
+ * `https:` would let injected markup send page data to any host, e.g. through
+ * an image URL. Product images come from the API origin (Django media).
+ */
+// Leaflet's default subdomains ("abc") for the tile template in DeliveryMapPicker.
+const mapTileOrigins = ["a", "b", "c"].map(
+  (subdomain) => `https://${subdomain}.tile.openstreetmap.org`,
+);
+// Address search in DeliveryMapPicker.
+const geocoderOrigin = "https://nominatim.openstreetmap.org";
+
+// The pre-paint preferences script in app/layout.tsx is inline and relies on
+// 'unsafe-inline'. Never add a hash or nonce for one script: CSP2+ browsers then
+// ignore 'unsafe-inline' and block Next's own inline scripts on static pages.
 const contentSecurityPolicy = [
   "default-src 'self'",
   "base-uri 'self'",
   "frame-ancestors 'none'",
   "form-action 'self'",
   "object-src 'none'",
-  `script-src 'self' 'unsafe-inline'${
-    process.env.NODE_ENV === "production" ? "" : " 'unsafe-eval'"
-  }`,
+  `script-src 'self' 'unsafe-inline'${production ? "" : " 'unsafe-eval'"}`,
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self' data:",
-  `img-src 'self' data: blob: https: ${apiOrigin}`,
-  `connect-src 'self' ${apiOrigin} https://nominatim.openstreetmap.org${
-    process.env.NODE_ENV === "production" ? "" : " ws: wss:"
-  }`,
-  ...(process.env.NODE_ENV === "production" ? ["upgrade-insecure-requests"] : []),
+  // data: is Leaflet's blank tile; blob: only for dev tooling.
+  ["img-src 'self' data:", ...(production ? [] : ["blob:"]), apiOrigin, ...mapTileOrigins].join(
+    " ",
+  ),
+  `connect-src 'self' ${apiOrigin} ${geocoderOrigin}${production ? "" : " ws: wss:"}`,
+  ...(production ? ["upgrade-insecure-requests"] : []),
 ].join("; ");
 
 const nextConfig: NextConfig = {

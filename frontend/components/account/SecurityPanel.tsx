@@ -1,15 +1,21 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import {
   ApiError,
   apiErrorMessage,
+  beginOAuthSignIn,
   changePassword,
   logoutEverywhere,
+  setAccountPassword,
   type AuthUser,
   type OAuthProvider,
 } from "@/lib/api";
+import { copy, fill } from "@/lib/i18n";
 import { useStore } from "@/lib/store";
+import { busyButtonClass } from "./EmailVerificationNotice";
+import { leaveFor } from "./navigation";
 import {
   FormError,
   describedBy,
@@ -167,11 +173,199 @@ function PasswordChangeForm() {
   );
 }
 
-/** Disabled for pointer and keyboard, but still focusable, so focus is not lost while busy. */
-const busyButtonClass = "aria-disabled:cursor-not-allowed aria-disabled:opacity-60";
+const alertActionClass =
+  "inline-flex min-h-11 items-center font-semibold text-berrydeep underline underline-offset-4 aria-disabled:cursor-not-allowed aria-disabled:opacity-60";
+
+/** Validator messages the server gave for the new password (there can be several). */
+function newPasswordMessages(error: unknown): string[] {
+  if (!(error instanceof ApiError)) return [];
+  const value = error.details.new_password;
+  return (Array.isArray(value) ? value : [value]).filter(
+    (message): message is string => typeof message === "string" && Boolean(message.trim()),
+  );
+}
+
+/**
+ * For accounts that sign in only through a provider. Setting a password needs a
+ * recent sign-in; when that is too old, offer to sign in again with a provider.
+ */
+function SetPasswordForm({ user, onDone }: { user: AuthUser; onDone: () => void }) {
+  const { language, showToast, signOut } = useStore();
+  const t = copy[language].account;
+  const router = useRouter();
+  const ids = useId();
+  const errorId = `${ids}-error`;
+  const [newPassword, setNewPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [leavingFor, setLeavingFor] = useState<OAuthProvider | null>(null);
+  const [error, setError] = useState<{
+    message: string;
+    fields: Array<"new" | "confirm">;
+    signInAgain?: boolean;
+  } | null>(null);
+  const providers = [...new Set((user.social_identities ?? []).map((item) => item.provider))];
+
+  useEffect(() => {
+    // Coming back from the provider through the back/forward cache restores this state.
+    const reset = (event: PageTransitionEvent) => {
+      if (event.persisted) setLeavingFor(null);
+    };
+    window.addEventListener("pageshow", reset);
+    return () => window.removeEventListener("pageshow", reset);
+  }, []);
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) return;
+    setError(null);
+    if (newPassword !== confirm) {
+      setError({ message: t.passwordsMismatch, fields: ["new", "confirm"] });
+      return;
+    }
+    setSaving(true);
+    try {
+      // Stores the new pair (other sessions end); the panel then offers a password change.
+      await setAccountPassword(newPassword);
+      setNewPassword("");
+      setConfirm("");
+      showToast(t.passwordSet, { tone: "success" });
+      onDone();
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "reauthentication_required") {
+        setError({ message: t.reauthRequired, fields: [], signInAgain: true });
+      } else if (err instanceof ApiError && err.code === "password_already_set") {
+        // The stored user now says so too, which swaps this form for the change form.
+        showToast(t.passwordAlreadySet, { tone: "info" });
+        onDone();
+      } else {
+        const messages = newPasswordMessages(err);
+        setError(
+          messages.length
+            ? { message: messages.join(" "), fields: ["new"] }
+            : { message: apiErrorMessage(err, t.setPasswordFailed), fields: [] },
+        );
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function signInAgainWith(provider: OAuthProvider) {
+    if (leavingFor) return;
+    setLeavingFor(provider);
+    try {
+      leaveFor(await beginOAuthSignIn(provider, "/profile"));
+    } catch (err) {
+      setLeavingFor(null);
+      setError({
+        message: err instanceof Error && err.message ? err.message : t.setPasswordFailed,
+        fields: [],
+        signInAgain: true,
+      });
+    }
+  }
+
+  const fieldProps = (field: "new" | "confirm", hintId?: string) => {
+    const invalid = Boolean(error?.fields.includes(field));
+    return {
+      "aria-invalid": invalid || undefined,
+      "aria-describedby": describedBy(hintId, invalid && errorId),
+    };
+  };
+
+  return (
+    <form onSubmit={onSubmit} className="mt-5 grid gap-4" aria-label={t.setPasswordButton}>
+      <p className="text-sm text-stone">{t.setPasswordIntro}</p>
+      <div>
+        <label htmlFor={`${ids}-new`} className={labelClass}>
+          {t.newPassword}
+        </label>
+        <input
+          id={`${ids}-new`}
+          type="password"
+          required
+          minLength={8}
+          autoComplete="new-password"
+          value={newPassword}
+          onChange={(event) => setNewPassword(event.target.value)}
+          className={inputClass}
+          {...fieldProps("new", `${ids}-hint`)}
+        />
+        <p id={`${ids}-hint`} className="mt-1.5 text-sm text-stone">
+          {t.passwordHint}
+        </p>
+      </div>
+
+      <div>
+        <label htmlFor={`${ids}-confirm`} className={labelClass}>
+          {t.confirmNewPassword}
+        </label>
+        <input
+          id={`${ids}-confirm`}
+          type="password"
+          required
+          minLength={8}
+          autoComplete="new-password"
+          value={confirm}
+          onChange={(event) => setConfirm(event.target.value)}
+          className={inputClass}
+          {...fieldProps("confirm")}
+        />
+      </div>
+
+      <FormError id={errorId} message={error?.message ?? ""}>
+        {error?.signInAgain && (
+          <div className="flex flex-wrap gap-x-4">
+            {providers.length ? (
+              providers.map((provider) => {
+                const label = providerLabels[provider] ?? provider;
+                return (
+                  <button
+                    key={provider}
+                    type="button"
+                    aria-disabled={leavingFor !== null || undefined}
+                    onClick={() => void signInAgainWith(provider)}
+                    className={alertActionClass}
+                  >
+                    {leavingFor === provider
+                      ? fill(t.openingProvider, { provider: label })
+                      : fill(t.signInAgainWith, { provider: label })}
+                  </button>
+                );
+              })
+            ) : (
+              <button
+                type="button"
+                className={alertActionClass}
+                onClick={() => {
+                  signOut();
+                  router.push("/profile?mode=login");
+                }}
+              >
+                {t.signInAgain}
+              </button>
+            )}
+          </div>
+        )}
+      </FormError>
+
+      <div>
+        <button
+          type="submit"
+          aria-disabled={saving || undefined}
+          className={`${primaryButtonClass} ${busyButtonClass}`}
+        >
+          {saving ? t.settingPassword : t.setPasswordButton}
+        </button>
+      </div>
+    </form>
+  );
+}
 
 function SignOutEverywhere({ hasPassword }: { hasPassword: boolean }) {
-  const { setUser, showToast } = useStore();
+  const { language, setUser, showToast } = useStore();
+  const t = copy[language].account;
   const ids = useId();
   const [confirming, setConfirming] = useState(false);
   const [working, setWorking] = useState(false);
@@ -200,10 +394,8 @@ function SignOutEverywhere({ hasPassword }: { hasPassword: boolean }) {
       await logoutEverywhere();
       // Local auth is already cleared; make the store follow immediately.
       setUser(null);
-      // Other devices keep their current access (at most an hour) until it expires.
-      showToast("You're signed out. Other devices are signed out within an hour.", {
-        tone: "success",
-      });
+      // The server rejects every earlier access and refresh token at once.
+      showToast(t.signedOutEverywhere, { tone: "success" });
     } catch (err) {
       setWorking(false);
       setError(
@@ -221,10 +413,8 @@ function SignOutEverywhere({ hasPassword }: { hasPassword: boolean }) {
         Signed in somewhere else?
       </h3>
       <p id={`${ids}-text`} className="mt-1 text-sm text-stone">
-        Sign out of every browser and device, including this one. Other devices are signed out
-        within an hour, when their current sign-in expires.
-        {hasPassword &&
-          " If you think someone else is using your account, change your password instead: that signs other devices out straight away."}
+        {t.signOutEverywhereText}
+        {hasPassword && ` ${t.signOutEverywherePasswordTip}`}
       </p>
       {confirming ? (
         <div
@@ -272,6 +462,7 @@ function SignOutEverywhere({ hasPassword }: { hasPassword: boolean }) {
 
 export default function SecurityPanel({ user }: { user: AuthUser }) {
   const ids = useId();
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const hasPassword = user.has_password !== false;
   const signInProviders = (user.social_identities ?? []).map(
     (identity) => providerLabels[identity.provider] ?? identity.provider,
@@ -279,7 +470,7 @@ export default function SecurityPanel({ user }: { user: AuthUser }) {
 
   return (
     <section aria-labelledby={`${ids}-title`} className={panelClass}>
-      <h2 id={`${ids}-title`} className={headingClass}>
+      <h2 id={`${ids}-title`} ref={headingRef} tabIndex={-1} className={headingClass}>
         Password and sign-in
       </h2>
       {hasPassword ? (
@@ -290,11 +481,15 @@ export default function SecurityPanel({ user }: { user: AuthUser }) {
           <PasswordChangeForm />
         </>
       ) : (
-        <p className="mt-2 text-sm text-stone">
-          {signInProviders.length
-            ? `You sign in with ${signInProviders.join(" or ")}. This account doesn't use a password.`
-            : "This account doesn't use a password."}
-        </p>
+        <>
+          <p className="mt-2 text-sm text-stone">
+            {signInProviders.length
+              ? `You sign in with ${signInProviders.join(" or ")}. This account doesn't use a password.`
+              : "This account doesn't use a password."}
+          </p>
+          {/* The form is replaced once a password exists: keep focus in this panel. */}
+          <SetPasswordForm user={user} onDone={() => headingRef.current?.focus()} />
+        </>
       )}
       <SignOutEverywhere hasPassword={hasPassword} />
     </section>

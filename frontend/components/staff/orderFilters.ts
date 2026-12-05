@@ -1,5 +1,16 @@
-import type { ApiOrder, ApiOrderStatus, ApiPaymentMethod, ApiPaymentStatus } from "@/lib/api";
+import type {
+  ApiDeliveryZone,
+  ApiOrder,
+  ApiOrderStatus,
+  ApiPaymentMethod,
+  ApiPaymentStatus,
+  StaffOrderQuery,
+} from "@/lib/api";
 
+/**
+ * The staff order filters. Each one is a query parameter of the order list
+ * (backend apps/orders/filters.py), so the server filters, pages and counts.
+ */
 export interface StaffOrderFilters {
   status: ApiOrderStatus | "all";
   paymentMethod: ApiPaymentMethod | "all";
@@ -12,7 +23,11 @@ export interface StaffOrderFilters {
   courier: string;
   /** Delivery date as YYYY-MM-DD, or empty for any date. */
   date: string;
-  /** Only orders that are stuck until staff cancel them (see needsStaffDecision). */
+  /**
+   * Only orders waiting on a staff decision, by the server's rule (the admin's
+   * ?attention=refund): refunded, or a failed payment once fulfilment started.
+   * Unticked lists every order.
+   */
   needsDecision: boolean;
 }
 
@@ -26,6 +41,47 @@ export const defaultStaffOrderFilters: StaffOrderFilters = {
   date: "",
   needsDecision: false,
 };
+
+/** Orders per page staff can choose from; the first is the default. */
+export const STAFF_ORDER_PAGE_SIZES = [25, 50] as const;
+export type StaffOrderPageSize = (typeof STAFF_ORDER_PAGE_SIZES)[number];
+
+export function isStaffOrderPageSize(value: number): value is StaffOrderPageSize {
+  return (STAFF_ORDER_PAGE_SIZES as readonly number[]).includes(value);
+}
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A positive id, "none", or undefined for "all" (and anything the server would refuse). */
+function idOrNone(value: string): number | "none" | undefined {
+  if (value === "none") return "none";
+  if (!/^[1-9]\d*$/.test(value)) return undefined;
+  const id = Number(value);
+  return Number.isSafeInteger(id) ? id : undefined;
+}
+
+/** The order list query parameters for these filters, without the page. */
+export function staffOrderFilterQuery(filters: StaffOrderFilters): StaffOrderQuery {
+  const query: StaffOrderQuery = {};
+  if (filters.status !== "all") query.status = filters.status;
+  if (filters.paymentMethod !== "all") query.payment_method = filters.paymentMethod;
+  if (filters.paymentStatus !== "all") query.payment_status = filters.paymentStatus;
+  const zone = idOrNone(filters.zone);
+  if (zone !== undefined) query.delivery_zone = zone;
+  if (filters.city && filters.city !== "all") query.city = filters.city;
+  const courier = idOrNone(filters.courier);
+  if (courier !== undefined) query.assigned_courier = courier;
+  if (ISO_DATE.test(filters.date)) query.delivery_date = filters.date;
+  // Unticked sends nothing: needs_decision=false would hide these orders instead.
+  if (filters.needsDecision) query.needs_decision = true;
+  return query;
+}
+
+export function sameStaffOrderFilters(a: StaffOrderFilters, b: StaffOrderFilters) {
+  return (Object.keys(defaultStaffOrderFilters) as Array<keyof StaffOrderFilters>).every(
+    (key) => a[key] === b[key],
+  );
+}
 
 export const staffOrderStatuses: Array<{ id: ApiOrderStatus; label: string }> = [
   { id: "pending", label: "Pending" },
@@ -51,24 +107,7 @@ export const paymentStatusOptions: Array<{ id: ApiPaymentStatus; label: string }
 ];
 
 export function hasActiveFilters(filters: StaffOrderFilters) {
-  return (Object.keys(defaultStaffOrderFilters) as Array<keyof StaffOrderFilters>).some(
-    (key) => filters[key] !== defaultStaffOrderFilters[key],
-  );
-}
-
-export function filterOrders(orders: ApiOrder[], filters: StaffOrderFilters) {
-  return orders.filter(
-    (order) =>
-      (filters.status === "all" || order.status === filters.status) &&
-      (filters.paymentMethod === "all" || order.payment_method === filters.paymentMethod) &&
-      (filters.paymentStatus === "all" || order.payment_status === filters.paymentStatus) &&
-      (filters.zone === "all" || String(order.delivery_zone?.id ?? "none") === filters.zone) &&
-      (!filters.date || order.delivery_date === filters.date) &&
-      (filters.city === "all" || (order.city_slug ?? "none") === filters.city) &&
-      (filters.courier === "all" ||
-        String(order.assigned_courier_id ?? "none") === filters.courier) &&
-      (!filters.needsDecision || needsStaffDecision(order)),
-  );
+  return !sameStaffOrderFilters(filters, defaultStaffOrderFilters);
 }
 
 /*
@@ -125,25 +164,62 @@ export function staffCancelKind(order: ApiOrder): "before" | "during" | null {
   return null;
 }
 
-/** A started order whose payment was refunded or failed: it can only be cancelled. */
+/** A refunded order, or a started order whose payment failed: it can only be cancelled. */
 export function needsStaffDecision(order: ApiOrder) {
-  return IN_FULFILLMENT.includes(order.status) && fulfillmentBlock(order) !== null;
+  // Mirrors needing_staff_decision() in backend/apps/orders/fulfillment.py, which
+  // the server's needs_decision filter and the admin's ?attention=refund use.
+  if (order.status === "delivered" || order.status === "cancelled") return false;
+  return (
+    order.payment_status === "refunded" ||
+    (order.payment_status === "failed" && IN_FULFILLMENT.includes(order.status))
+  );
 }
 
-/** Distinct values present in the loaded orders, for the filter menus. */
-export function optionsFromOrders(orders: ApiOrder[]) {
-  const zones = new Map<string, string>();
-  const cities = new Map<string, string>();
-  const couriers = new Map<string, string>();
+/** A filter menu entry: the query value and its label. */
+export type FilterOption = [value: string, label: string];
+
+export interface StaffOrderFilterOptions {
+  zones: FilterOption[];
+  cities: FilterOption[];
+  couriers: FilterOption[];
+}
+
+export const emptyFilterOptions: StaffOrderFilterOptions = { zones: [], cities: [], couriers: [] };
+
+/** Zone names repeat across cities, so the menu names the city too. */
+export function zoneLabel(zone: Pick<ApiDeliveryZone, "name" | "city">) {
+  return zone.city ? `${zone.name} (${zone.city})` : zone.name;
+}
+
+/** Joins option lists by value (the first list to name a value labels it), sorted by label. */
+export function mergeFilterOptions(...lists: FilterOption[][]): FilterOption[] {
+  const merged = new Map<string, string>();
+  for (const list of lists) {
+    for (const [value, label] of list) if (!merged.has(value)) merged.set(value, label);
+  }
+  return [...merged].sort(([, a], [, b]) => a.localeCompare(b));
+}
+
+/** Zones, cities and couriers named on these orders, for the filter menus. */
+export function optionsFromOrders(orders: ApiOrder[]): StaffOrderFilterOptions {
+  const zones: FilterOption[] = [];
+  const cities: FilterOption[] = [];
+  const couriers: FilterOption[] = [];
   for (const order of orders) {
-    if (order.delivery_zone) zones.set(String(order.delivery_zone.id), order.delivery_zone.name);
-    if (order.city_slug) cities.set(order.city_slug, order.city_name || order.city_slug);
-    if (order.assigned_courier_id !== null) {
-      couriers.set(
+    if (order.delivery_zone) {
+      zones.push([String(order.delivery_zone.id), zoneLabel(order.delivery_zone)]);
+    }
+    if (order.city_slug) cities.push([order.city_slug, order.city_name || order.city_slug]);
+    if (order.assigned_courier_id != null) {
+      couriers.push([
         String(order.assigned_courier_id),
         order.assigned_courier_name || `Courier ${order.assigned_courier_id}`,
-      );
+      ]);
     }
   }
-  return { zones: [...zones], cities: [...cities], couriers: [...couriers] };
+  return {
+    zones: mergeFilterOptions(zones),
+    cities: mergeFilterOptions(cities),
+    couriers: mergeFilterOptions(couriers),
+  };
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { API_BASE, type ApiCourier, type ApiOrder, type ApiOrderStatus } from "@/lib/api";
 import type { Currency } from "@/lib/types";
 import {
@@ -8,33 +8,56 @@ import {
   FormError,
   LoadingRows,
   headingClass,
+  inputClass,
   labelClass,
   panelClass,
   secondaryButtonClass,
   selectClass,
-  inputClass,
   textButtonClass,
 } from "../account/ui";
 import {
+  STAFF_ORDER_PAGE_SIZES,
   defaultStaffOrderFilters,
-  filterOrders,
   hasActiveFilters,
+  isStaffOrderPageSize,
   needsStaffDecision,
-  optionsFromOrders,
   paymentMethodOptions,
   paymentStatusOptions,
   staffOrderStatuses,
+  type FilterOption,
+  type StaffOrderFilterOptions,
   type StaffOrderFilters,
+  type StaffOrderPageSize,
 } from "./orderFilters";
 import StaffOrderRow, { type StaffCancelOptions } from "./StaffOrderRow";
-import { STAFF_ORDERS_FETCH_LIMIT } from "./useStaffOrders";
 
-export const STAFF_ORDERS_PAGE_SIZE = 20;
+/** Unavailable but still focusable, so focus is not lost when a control turns off. */
+const unavailableButtonClass = "aria-disabled:cursor-not-allowed aria-disabled:opacity-50";
+
+/** The admin list of refunded orders, and started orders whose payment failed. */
+const NEEDS_DECISION_URL = `${API_BASE}/admin/orders/order/?attention=refund`;
+
+/** A link or button inside a sentence. */
+const inlineActionClass = "font-semibold text-pine underline-offset-4 hover:underline";
+
+/** Keeps the chosen value in its menu even when no loaded list names it. */
+function withSelected(options: FilterOption[], value: string, label: string): FilterOption[] {
+  if (value === "all" || value === "none" || options.some(([id]) => id === value)) return options;
+  return [...options, [value, label]];
+}
 
 export default function StaffOrdersPanel({
   orders,
   ordersLoaded,
+  ordersCount,
   ordersError,
+  filters,
+  page,
+  pageSize,
+  filterOptions,
+  onFiltersChange,
+  onPageChange,
+  onPageSizeChange,
   couriers,
   couriersError,
   currency,
@@ -43,9 +66,19 @@ export default function StaffOrdersPanel({
   onCourierChange,
   onCancel,
 }: {
+  /** The page on screen; empty until it loads. */
   orders: ApiOrder[];
   ordersLoaded: boolean;
+  /** The server's count for the current filters, or null while unknown. */
+  ordersCount: number | null;
   ordersError: string;
+  filters: StaffOrderFilters;
+  page: number;
+  pageSize: StaffOrderPageSize;
+  filterOptions: StaffOrderFilterOptions;
+  onFiltersChange: (filters: StaffOrderFilters) => void;
+  onPageChange: (page: number) => void;
+  onPageSizeChange: (pageSize: StaffOrderPageSize) => void;
   couriers: ApiCourier[] | null;
   couriersError: string;
   currency: Currency;
@@ -55,28 +88,119 @@ export default function StaffOrdersPanel({
   onCancel: (orderId: number, options: StaffCancelOptions) => Promise<ApiOrder>;
 }) {
   const ids = useId();
-  const [filters, setFilters] = useState<StaffOrderFilters>(defaultStaffOrderFilters);
-  const [visibleCount, setVisibleCount] = useState(STAFF_ORDERS_PAGE_SIZE);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const listRef = useRef<HTMLOListElement>(null);
+  const pagerRef = useRef<HTMLElement>(null);
+  const needsDecisionRef = useRef<HTMLInputElement>(null);
+  /** The page staff turned to, so focus can follow them there once it loads. */
+  const focusNewPage = useRef<number | null>(null);
+  /** Set when the notice turns the needs-decision filter on, so focus can move to it. */
+  const focusNeedsDecision = useRef(false);
+  /** The ids of the orders on screen, in order, as last rendered. */
+  const shownIds = useRef<number[]>([]);
+  /** Where an order that left the page while it held focus was listed. */
+  const removedWithFocusAt = useRef<number | null>(null);
 
-  const filtered = useMemo(() => filterOrders(orders, filters), [orders, filters]);
-  const options = useMemo(() => optionsFromOrders(orders), [orders]);
-  const courierOptions: Array<[string, string]> = couriers
-    ? couriers.map((courier) => [String(courier.id), courier.user_username || courier.user_email])
-    : options.couriers;
-  const visible = filtered.slice(0, visibleCount);
-  const remaining = filtered.length - visible.length;
+  const onRowRemovedWithFocus = useCallback((orderId: number) => {
+    removedWithFocusAt.current = Math.max(0, shownIds.current.indexOf(orderId));
+  }, []);
+
+  // An order holding focus left the page (a refresh found it no longer matches
+  // the filters, say): focus moves to the order now in its place, or to the
+  // panel title when none is left, instead of falling back to the page.
+  useLayoutEffect(() => {
+    const removedAt = removedWithFocusAt.current;
+    removedWithFocusAt.current = null;
+    shownIds.current = orders.map((order) => order.id);
+    if (removedAt === null) return;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    const headings = listRef.current?.querySelectorAll<HTMLElement>("h3[tabindex='-1']");
+    const next = headings?.length ? headings[Math.min(removedAt, headings.length - 1)] : null;
+    (next ?? titleRef.current)?.focus();
+  });
+
   const filtersActive = hasActiveFilters(filters);
-  // Started orders whose payment was refunded or failed cannot move on until staff cancel them.
-  const decisionCount = useMemo(() => orders.filter(needsStaffDecision).length, [orders]);
+  const totalPages = ordersCount === null ? null : Math.max(1, Math.ceil(ordersCount / pageSize));
+  const firstShown = (page - 1) * pageSize + 1;
+  const lastShown = firstShown + orders.length - 1;
+  const showPager = ordersCount !== null && (ordersCount > STAFF_ORDER_PAGE_SIZES[0] || page > 1);
+  const atFirstPage = page <= 1;
+  const atLastPage = totalPages === null || page >= totalPages;
+  // Refunded orders, and started orders whose payment failed, wait for staff to cancel them.
+  const decisionCount = orders.filter(needsStaffDecision).length;
+
+  const zoneOptions = withSelected(filterOptions.zones, filters.zone, `Zone ${filters.zone}`);
+  const cityOptions = withSelected(filterOptions.cities, filters.city, filters.city);
+  const courierOptions = withSelected(
+    filterOptions.couriers,
+    filters.courier,
+    `Courier ${filters.courier}`,
+  );
+
+  let summary = "";
+  if (ordersLoaded && ordersCount !== null && orders.length > 0) {
+    const noun = `${filtersActive ? "matching " : ""}${ordersCount === 1 ? "order" : "orders"}`;
+    summary =
+      orders.length >= ordersCount
+        ? `Showing ${ordersCount} ${noun}.`
+        : `Showing ${firstShown}–${lastShown} of ${ordersCount} ${noun}.`;
+  }
+
+  useEffect(() => {
+    // Only for the page staff turned to. An effect still pending from the page
+    // on screen when they clicked runs with that old page, and must neither move
+    // focus into a list about to be replaced nor use up the request.
+    if (focusNewPage.current === null || focusNewPage.current !== page) return;
+    if (ordersError) {
+      focusNewPage.current = null;
+      return;
+    }
+    if (!ordersLoaded) return;
+    focusNewPage.current = null;
+    // Move to the first order of the new page, unless focus has gone somewhere else meanwhile.
+    if (!pagerRef.current?.contains(document.activeElement)) return;
+    listRef.current?.querySelector<HTMLElement>("h3[tabindex='-1']")?.focus();
+  }, [ordersLoaded, ordersError, orders, page]);
+
+  // The notice's button leaves the page with the list it belongs to: focus goes
+  // to the checkbox it ticked, once it shows as ticked.
+  useLayoutEffect(() => {
+    if (!focusNeedsDecision.current || !filters.needsDecision) return;
+    focusNeedsDecision.current = false;
+    needsDecisionRef.current?.focus();
+  }, [filters.needsDecision]);
+
+  function changeFilters(next: StaffOrderFilters) {
+    // New filters start again from the first page: a page turn still loading is dropped.
+    focusNewPage.current = null;
+    onFiltersChange(next);
+  }
 
   function updateFilter<K extends keyof StaffOrderFilters>(key: K, value: StaffOrderFilters[K]) {
-    setFilters((current) => ({ ...current, [key]: value }));
-    setVisibleCount(STAFF_ORDERS_PAGE_SIZE);
+    changeFilters({ ...filters, [key]: value });
+  }
+
+  function showOrdersNeedingDecision() {
+    focusNeedsDecision.current = true;
+    updateFilter("needsDecision", true);
   }
 
   function clearFilters() {
-    setFilters(defaultStaffOrderFilters);
-    setVisibleCount(STAFF_ORDERS_PAGE_SIZE);
+    if (filtersActive) changeFilters(defaultStaffOrderFilters);
+  }
+
+  function clearFiltersFromEmptyPanel() {
+    clearFilters();
+    // The empty panel, and this button with it, leaves while the unfiltered list
+    // loads; keep keyboard focus in the orders panel instead of the page body.
+    titleRef.current?.focus();
+  }
+
+  function goToPage(next: number) {
+    if (next === page || next < 1 || totalPages === null || next > totalPages) return;
+    focusNewPage.current = next;
+    onPageChange(next);
   }
 
   const filterField = (key: string, label: string, control: ReactNode) => (
@@ -92,25 +216,47 @@ export default function StaffOrdersPanel({
     <section aria-labelledby={`${ids}-title`} className={panelClass}>
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <div>
-          <h2 id={`${ids}-title`} className={headingClass}>
+          <h2
+            ref={titleRef}
+            id={`${ids}-title`}
+            tabIndex={-1}
+            className={`${headingClass} focus:outline-none`}
+          >
             Delivery orders
           </h2>
           <p className="mt-1 text-sm text-stone">
             Card and online payments update on their own once the payment provider confirms them.
           </p>
         </div>
-        <a
-          href={`${API_BASE}/admin/orders/order/delivery-map/`}
-          target="_blank"
-          rel="noreferrer"
-          className={textButtonClass}
-        >
-          Delivery map <span className="sr-only">(opens in a new tab)</span>
-        </a>
+        <div className="flex flex-wrap gap-x-6">
+          <a href={NEEDS_DECISION_URL} target="_blank" rel="noreferrer" className={textButtonClass}>
+            Orders needing a decision <span className="sr-only">(opens in a new tab)</span>
+          </a>
+          <a
+            href={`${API_BASE}/admin/orders/order/delivery-map/`}
+            target="_blank"
+            rel="noreferrer"
+            className={textButtonClass}
+          >
+            Delivery map <span className="sr-only">(opens in a new tab)</span>
+          </a>
+        </div>
       </div>
 
       <fieldset className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <legend className="sr-only">Filter orders</legend>
+        <div className="sm:col-span-2 lg:col-span-4">
+          <label className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-ink">
+            <input
+              ref={needsDecisionRef}
+              type="checkbox"
+              checked={filters.needsDecision}
+              onChange={(event) => updateFilter("needsDecision", event.target.checked)}
+              className="size-4 accent-pine"
+            />
+            Needs a decision only
+          </label>
+        </div>
         {filterField(
           "status",
           "Status",
@@ -197,7 +343,7 @@ export default function StaffOrdersPanel({
           >
             <option value="all">All zones</option>
             <option value="none">No zone</option>
-            {options.zones.map(([id, name]) => (
+            {zoneOptions.map(([id, name]) => (
               <option key={id} value={id}>
                 {name}
               </option>
@@ -215,7 +361,7 @@ export default function StaffOrdersPanel({
           >
             <option value="all">All cities</option>
             <option value="none">No city</option>
-            {options.cities.map(([slug, name]) => (
+            {cityOptions.map(([slug, name]) => (
               <option key={slug} value={slug}>
                 {name}
               </option>
@@ -240,42 +386,45 @@ export default function StaffOrdersPanel({
             ))}
           </select>,
         )}
-        <label className="flex min-h-11 items-center gap-2 self-end text-sm text-ink">
-          <input
-            type="checkbox"
-            checked={filters.needsDecision}
-            onChange={(event) => updateFilter("needsDecision", event.target.checked)}
-            className="size-4 accent-pine"
-          />
-          Needs a decision
-        </label>
         <div className="flex items-end">
           <button
             type="button"
             onClick={clearFilters}
-            disabled={!filtersActive}
-            className={`${secondaryButtonClass} w-full`}
+            aria-disabled={!filtersActive || undefined}
+            className={`${secondaryButtonClass} ${unavailableButtonClass} w-full`}
           >
             Clear filters
           </button>
         </div>
       </fieldset>
 
-      {decisionCount > 0 && !filters.needsDecision && (
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-sm border border-line bg-paper px-4 py-3">
-          <p className="text-sm text-ink">
-            {decisionCount === 1
-              ? "1 order was refunded or not paid after it was started and needs a decision."
-              : `${decisionCount} orders were refunded or not paid after they were started and need a decision.`}
-          </p>
-          <button
-            type="button"
-            onClick={() => updateFilter("needsDecision", true)}
-            className={secondaryButtonClass}
+      {decisionCount > 0 && (
+        <p className="mt-4 rounded-sm border border-line bg-paper px-4 py-3 text-sm text-ink">
+          {decisionCount === 1
+            ? "1 order on this page was refunded, or its payment failed after it was started, and needs a decision."
+            : `${decisionCount} orders on this page were refunded, or their payment failed after they were started, and need a decision.`}{" "}
+          {filters.needsDecision ? null : (
+            <>
+              <button
+                type="button"
+                onClick={showOrdersNeedingDecision}
+                className={inlineActionClass}
+              >
+                Show every order that needs a decision
+              </button>{" "}
+              or{" "}
+            </>
+          )}
+          <a
+            href={NEEDS_DECISION_URL}
+            target="_blank"
+            rel="noreferrer"
+            className={inlineActionClass}
           >
-            Show {decisionCount === 1 ? "it" : "them"}
-          </button>
-        </div>
+            {filters.needsDecision ? "Open them in the admin" : "open them in the admin"}{" "}
+            <span className="sr-only">(opens in a new tab)</span>
+          </a>
+        </p>
       )}
 
       <FormError message={ordersError} className="mt-4" />
@@ -286,16 +435,12 @@ export default function StaffOrdersPanel({
       )}
 
       <p className="mt-5 text-sm text-stone" aria-live="polite">
-        {ordersLoaded && filtered.length > 0
-          ? `Showing ${visible.length} of ${filtered.length} ${filtersActive ? "matching " : ""}${
-              filtered.length === 1 ? "order" : "orders"
-            }.`
-          : ""}
+        {summary}
       </p>
 
       {!ordersLoaded && !ordersError && <LoadingRows label="Loading delivery orders" />}
 
-      {ordersLoaded && filtered.length === 0 && (
+      {ordersLoaded && orders.length === 0 && (
         <EmptyPanel
           title={filtersActive ? "No orders match these filters" : "No orders yet"}
           text={
@@ -305,7 +450,11 @@ export default function StaffOrdersPanel({
           }
           action={
             filtersActive ? (
-              <button type="button" onClick={clearFilters} className={secondaryButtonClass}>
+              <button
+                type="button"
+                onClick={clearFiltersFromEmptyPanel}
+                className={secondaryButtonClass}
+              >
                 Clear filters
               </button>
             ) : undefined
@@ -313,9 +462,9 @@ export default function StaffOrdersPanel({
         />
       )}
 
-      {visible.length > 0 && (
-        <ol className="mt-3 divide-y divide-line border-t border-line">
-          {visible.map((order) => (
+      {ordersLoaded && orders.length > 0 && (
+        <ol ref={listRef} className="mt-3 divide-y divide-line border-t border-line">
+          {orders.map((order) => (
             <StaffOrderRow
               key={order.id}
               order={order}
@@ -325,37 +474,63 @@ export default function StaffOrdersPanel({
               onStatusChange={onStatusChange}
               onCourierChange={onCourierChange}
               onCancel={onCancel}
+              onRemovedWithFocus={onRowRemovedWithFocus}
             />
           ))}
         </ol>
       )}
 
-      {remaining > 0 && (
-        <div className="mt-4 border-t border-line pt-4">
-          <button
-            type="button"
-            onClick={() => setVisibleCount((count) => count + STAFF_ORDERS_PAGE_SIZE)}
-            className={secondaryButtonClass}
-          >
-            Show {Math.min(remaining, STAFF_ORDERS_PAGE_SIZE)} more{" "}
-            {Math.min(remaining, STAFF_ORDERS_PAGE_SIZE) === 1 ? "order" : "orders"}
-          </button>
-        </div>
-      )}
-
-      {orders.length >= STAFF_ORDERS_FETCH_LIMIT && (
-        <p className="mt-4 text-sm text-stone">
-          Only the {STAFF_ORDERS_FETCH_LIMIT} most recent orders load here. Find older orders on the{" "}
-          <a
-            href={`${API_BASE}/admin/orders/order/`}
-            target="_blank"
-            rel="noreferrer"
-            className="font-semibold text-pine underline-offset-4 hover:underline"
-          >
-            admin site <span className="sr-only">(opens in a new tab)</span>
-          </a>
-          .
-        </p>
+      {showPager && totalPages !== null && (
+        <nav
+          ref={pagerRef}
+          aria-label="Order pages"
+          className="mt-4 flex flex-wrap items-end justify-between gap-3 border-t border-line pt-4"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => goToPage(page - 1)}
+              aria-disabled={atFirstPage || undefined}
+              className={`${secondaryButtonClass} ${unavailableButtonClass}`}
+            >
+              Previous page
+            </button>
+            <p className="px-2 text-sm text-ink">
+              Page {page} of {totalPages}
+            </p>
+            <button
+              type="button"
+              onClick={() => goToPage(page + 1)}
+              aria-disabled={atLastPage || undefined}
+              className={`${secondaryButtonClass} ${unavailableButtonClass}`}
+            >
+              Next page
+            </button>
+          </div>
+          <div className="w-full sm:w-44">
+            <label htmlFor={`${ids}-page-size`} className={labelClass}>
+              Orders per page
+            </label>
+            <select
+              id={`${ids}-page-size`}
+              value={pageSize}
+              onChange={(event) => {
+                const size = Number(event.target.value);
+                if (!isStaffOrderPageSize(size)) return;
+                // Focus stays on this menu, even if a page turn is still loading.
+                focusNewPage.current = null;
+                onPageSizeChange(size);
+              }}
+              className={selectClass}
+            >
+              {STAFF_ORDER_PAGE_SIZES.map((size) => (
+                <option key={size} value={size}>
+                  {size}
+                </option>
+              ))}
+            </select>
+          </div>
+        </nav>
       )}
     </section>
   );

@@ -12,6 +12,7 @@ import {
   type AuthUser,
 } from "@/lib/api";
 import { palettes } from "@/lib/data";
+import { copy } from "@/lib/i18n";
 import type { Product } from "@/lib/types";
 import ProfileSettings from "./ProfileSettings";
 
@@ -31,6 +32,9 @@ const mocks = vi.hoisted(() => ({
   unlinkOAuthProvider: vi.fn(),
   refreshCurrentUser: vi.fn(),
   initializePayment: vi.fn(),
+  setAccountPassword: vi.fn(),
+  beginOAuthSignIn: vi.fn(),
+  requestEmailVerification: vi.fn(),
   leaveFor: vi.fn(),
   staffModuleLoaded: vi.fn(),
   push: vi.fn(),
@@ -60,6 +64,9 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   unlinkOAuthProvider: mocks.unlinkOAuthProvider,
   refreshCurrentUser: mocks.refreshCurrentUser,
   initializePayment: mocks.initializePayment,
+  setAccountPassword: mocks.setAccountPassword,
+  beginOAuthSignIn: mocks.beginOAuthSignIn,
+  requestEmailVerification: mocks.requestEmailVerification,
 }));
 vi.mock("./account/navigation", () => ({ leaveFor: mocks.leaveFor }));
 // The factory runs only when the module is imported, which shows whether it was downloaded.
@@ -474,6 +481,48 @@ describe("public authentication", () => {
     expect(mocks.register).not.toHaveBeenCalled();
   });
 
+  it("says how long to wait after too many failed sign-ins, without blaming a field", async () => {
+    mocks.login.mockRejectedValue(
+      new ApiError(429, { code: "login_rate_limited", detail: "Too many failed attempts." }, 600),
+    );
+    render(<ProfileSettings initialMode="login" />);
+    fireEvent.change(screen.getByLabelText(/^Email/), { target: { value: "a@example.test" } });
+    fireEvent.change(screen.getByLabelText(/^Password/), { target: { value: "password-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Too many sign-in attempts. Try again in 10 minutes.",
+    );
+    expect(screen.getByLabelText(/^Email/)).not.toHaveAttribute("aria-invalid");
+    expect(screen.getByLabelText(/^Password/)).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("asks to wait a few minutes when the server gives no wait time", async () => {
+    mocks.login.mockRejectedValue(new ApiError(429, { code: "login_rate_limited" }));
+    mocks.store.language = "RU";
+    render(<ProfileSettings initialMode="login" />);
+    fireEvent.change(screen.getByLabelText(/^Email/), { target: { value: "a@example.test" } });
+    fireEvent.change(screen.getByLabelText(/^Пароль/), { target: { value: "password-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Войти" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      copy.RU.account.loginRateLimitedSoon,
+    );
+  });
+
+  it("words the wait in the interface language", async () => {
+    mocks.login.mockRejectedValue(new ApiError(429, { code: "login_rate_limited" }, 45));
+    mocks.store.language = "RU";
+    render(<ProfileSettings initialMode="login" />);
+    fireEvent.change(screen.getByLabelText(/^Email/), { target: { value: "a@example.test" } });
+    fireEvent.change(screen.getByLabelText(/^Пароль/), { target: { value: "password-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Войти" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Слишком много попыток входа. Время ожидания: 45 секунд.",
+    );
+  });
+
   it("identifies input purposes for password managers and autofill", () => {
     const { unmount } = render(<ProfileSettings initialMode="login" />);
     expect(screen.getByLabelText(/^Email/)).toHaveAttribute("autocomplete", "email");
@@ -751,20 +800,18 @@ describe("password and sessions", () => {
 
     await waitFor(() => expect(mocks.logoutEverywhere).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(mocks.store.setUser).toHaveBeenCalledWith(null));
-    // Other devices keep their current access token (up to an hour); do not promise more.
-    expect(mocks.store.showToast).toHaveBeenCalledWith(
-      "You're signed out. Other devices are signed out within an hour.",
-      { tone: "success" },
-    );
-    expect(document.body).not.toHaveTextContent(/signed out on all devices/i);
+    // The server now rejects every earlier access token at once.
+    expect(mocks.store.showToast).toHaveBeenCalledWith("You're signed out on all devices.", {
+      tone: "success",
+    });
   });
 
-  it("says how long other devices stay signed in and when a password change is faster", () => {
+  it("no longer says other devices stay signed in for an hour", () => {
     mocks.store = customerStore();
     const { unmount } = render(<ProfileSettings />);
-    expect(screen.getByText(/Other devices are signed out within an hour/)).toHaveTextContent(
-      /change your password instead/,
-    );
+    const explanation = screen.getByText(/Sign out of every browser and device/);
+    expect(explanation).toHaveTextContent(/change it as well/);
+    expect(document.body).not.toHaveTextContent(/within an hour/);
     unmount();
 
     mocks.store = customerStore({
@@ -772,7 +819,7 @@ describe("password and sessions", () => {
       social_identities: [{ provider: "google", email: "c@gmail.test", email_verified: true }],
     });
     render(<ProfileSettings />);
-    expect(screen.getByText(/Other devices are signed out within an hour/)).not.toHaveTextContent(
+    expect(screen.getByText(/Sign out of every browser and device/)).not.toHaveTextContent(
       /password/,
     );
   });
@@ -828,6 +875,238 @@ describe("password and sessions", () => {
       "We couldn't sign you out everywhere",
     );
     expect(mocks.store.setUser).not.toHaveBeenCalled();
+  });
+});
+
+describe("setting a first password", () => {
+  const oauthOnly = {
+    has_password: false,
+    social_identities: [
+      { provider: "google" as const, email: "c@gmail.test", email_verified: true },
+    ],
+  };
+
+  function fillPasswords(first: string, second = first) {
+    fireEvent.change(screen.getByLabelText("New password"), { target: { value: first } });
+    fireEvent.change(screen.getByLabelText("Confirm new password"), { target: { value: second } });
+    fireEvent.click(screen.getByRole("button", { name: "Set a password" }));
+  }
+
+  it("lets an account without a password set one and keeps it signed in", async () => {
+    mocks.setAccountPassword.mockResolvedValue(undefined);
+    mocks.store = customerStore(oauthOnly);
+    render(<ProfileSettings />);
+
+    expect(screen.queryByLabelText("Current password")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("New password")).toHaveAttribute("autocomplete", "new-password");
+    fillPasswords("a-long-new-password");
+
+    await waitFor(() =>
+      expect(mocks.setAccountPassword).toHaveBeenCalledWith("a-long-new-password"),
+    );
+    await waitFor(() =>
+      expect(mocks.store.showToast).toHaveBeenCalledWith(
+        "Password set. Other devices are now signed out.",
+        { tone: "success" },
+      ),
+    );
+    expect(screen.getByRole("heading", { name: "Password and sign-in" })).toHaveFocus();
+    expect(mocks.store.signOut).not.toHaveBeenCalled();
+  });
+
+  it("checks that both passwords match before asking the server", async () => {
+    mocks.store = customerStore(oauthOnly);
+    render(<ProfileSettings />);
+
+    fillPasswords("a-long-new-password", "another-password");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The passwords don't match");
+    expect(screen.getByLabelText("Confirm new password")).toHaveAttribute("aria-invalid", "true");
+    expect(mocks.setAccountPassword).not.toHaveBeenCalled();
+  });
+
+  it("shows every reason the server rejected the password on that field", async () => {
+    mocks.setAccountPassword.mockRejectedValue(
+      new ApiError(400, {
+        new_password: ["This password is too common.", "This password is entirely numeric."],
+      }),
+    );
+    mocks.store = customerStore(oauthOnly);
+    render(<ProfileSettings />);
+
+    fillPasswords("12345678");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "This password is too common. This password is entirely numeric.",
+    );
+    const field = screen.getByLabelText("New password");
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(field.getAttribute("aria-describedby")).toContain(alert.id);
+  });
+
+  it("offers to sign in again with the provider when the sign-in is too old", async () => {
+    mocks.setAccountPassword.mockRejectedValue(
+      new ApiError(403, { code: "reauthentication_required", detail: "Sign in again." }),
+    );
+    mocks.beginOAuthSignIn.mockResolvedValue(
+      "https://api.example.test/api/auth/oauth/google/start/",
+    );
+    mocks.store = customerStore(oauthOnly);
+    render(<ProfileSettings />);
+
+    fillPasswords("a-long-new-password");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "For your security, sign in again before setting a password.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Sign in again with Google" }));
+
+    await waitFor(() =>
+      expect(mocks.leaveFor).toHaveBeenCalledWith(
+        "https://api.example.test/api/auth/oauth/google/start/",
+      ),
+    );
+    expect(mocks.beginOAuthSignIn).toHaveBeenCalledWith("google", "/profile");
+    expect(mocks.store.signOut).not.toHaveBeenCalled();
+  });
+
+  it("explains when this browser cannot start the provider sign-in", async () => {
+    mocks.setAccountPassword.mockRejectedValue(
+      new ApiError(403, { code: "reauthentication_required" }),
+    );
+    mocks.beginOAuthSignIn.mockRejectedValue(new Error("Allow site data and try again."));
+    mocks.store = customerStore(oauthOnly);
+    render(<ProfileSettings />);
+
+    fillPasswords("a-long-new-password");
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in again with Google" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Allow site data and try again.");
+    expect(mocks.leaveFor).not.toHaveBeenCalled();
+  });
+
+  it("sends accounts without a linked provider to the sign-in page instead", async () => {
+    mocks.setAccountPassword.mockRejectedValue(
+      new ApiError(403, { code: "reauthentication_required" }),
+    );
+    mocks.store = customerStore({ has_password: false, social_identities: [] });
+    render(<ProfileSettings />);
+
+    fillPasswords("a-long-new-password");
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in again" }));
+
+    expect(mocks.store.signOut).toHaveBeenCalled();
+    expect(mocks.push).toHaveBeenCalledWith("/profile?mode=login");
+  });
+
+  it("says so when the account already has a password", async () => {
+    mocks.setAccountPassword.mockRejectedValue(
+      new ApiError(409, { code: "password_already_set", detail: "Already set." }),
+    );
+    mocks.store = customerStore(oauthOnly);
+    render(<ProfileSettings />);
+
+    fillPasswords("a-long-new-password");
+
+    await waitFor(() =>
+      expect(mocks.store.showToast).toHaveBeenCalledWith(
+        "This account already has a password. You can change it here.",
+        { tone: "info" },
+      ),
+    );
+  });
+});
+
+describe("email confirmation", () => {
+  it("prompts an unconfirmed account and sends a new link", async () => {
+    mocks.requestEmailVerification.mockResolvedValue(undefined);
+    mocks.store = customerStore({ email_verified: false });
+    render(<ProfileSettings />);
+
+    expect(screen.getByRole("heading", { name: "Confirm your email address" })).toBeInTheDocument();
+    expect(screen.getByText(/customer@example\.test isn't confirmed yet/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Send link again" }));
+
+    expect(
+      await screen.findByText(
+        "We sent a new link to customer@example.test. It can take a few minutes to arrive.",
+      ),
+    ).toBeInTheDocument();
+    expect(mocks.requestEmailVerification).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["confirmed", { email_verified: true }],
+    ["not yet reported by the server", {}],
+  ])("does not prompt an account whose email is %s", async (_name, overrides) => {
+    mocks.store = customerStore(overrides);
+    render(<ProfileSettings />);
+    await settleProfile();
+
+    expect(screen.queryByRole("button", { name: "Send link again" })).not.toBeInTheDocument();
+  });
+
+  it("confirms instead of sending when the address is already confirmed", async () => {
+    mocks.requestEmailVerification.mockRejectedValue(
+      new ApiError(409, { code: "already_verified", detail: "Already confirmed." }),
+    );
+    mocks.store = customerStore({ email_verified: false });
+    render(<ProfileSettings />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Send link again" }));
+
+    await waitFor(() =>
+      expect(mocks.store.showToast).toHaveBeenCalledWith(
+        "Your email address is already confirmed.",
+        { tone: "success" },
+      ),
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      "email is not available",
+      new ApiError(503, { code: "email_unavailable" }),
+      "We can't send emails right now. Please try again later.",
+    ],
+    [
+      "too many links were requested",
+      new ApiError(429, { detail: "Request was throttled." }, 120),
+      "You've asked for several links. Try again in 2 minutes.",
+    ],
+    [
+      "the connection fails",
+      new OfflineError(),
+      "We couldn't send the link. Check your connection and try again.",
+    ],
+  ])("explains when %s", async (_name, error, message) => {
+    mocks.requestEmailVerification.mockRejectedValue(error);
+    mocks.store = customerStore({ email_verified: false });
+    render(<ProfileSettings />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Send link again" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  });
+
+  it("sends one request while a send is in progress", async () => {
+    let finish!: () => void;
+    mocks.requestEmailVerification.mockReturnValue(
+      new Promise<void>((resolve) => (finish = resolve)),
+    );
+    mocks.store = customerStore({ email_verified: false });
+    render(<ProfileSettings />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Send link again" }));
+    const busy = await screen.findByRole("button", { name: "Sending…" });
+    expect(busy).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(busy);
+    expect(mocks.requestEmailVerification).toHaveBeenCalledTimes(1);
+
+    finish();
+    expect(await screen.findByRole("button", { name: "Send link again" })).toBeInTheDocument();
   });
 });
 

@@ -1,7 +1,9 @@
 /**
  * Thin client for the Django REST backend (apps.users + apps.contact).
  * Tokens live in localStorage and are refreshed once on 401, mirroring
- * what SimpleJWT expects. All functions throw ApiError on failure so
+ * what SimpleJWT expects; one tab at a time rotates them. A session the
+ * server ended (revoked, reused or expired) is cleared here and announced
+ * through subscribeSessionEnd. All functions throw ApiError on failure so
  * UI code can show field-level messages from DRF serializers.
  */
 
@@ -56,6 +58,11 @@ export interface AuthUser {
   date_joined: string;
   /** False for accounts created through OAuth that never set a password. */
   has_password?: boolean;
+  /**
+   * Whether the account's own email address is confirmed. Missing on users
+   * stored before the server reported it; treat that as unknown, not false.
+   */
+  email_verified?: boolean;
   social_identities?: Array<{
     provider: OAuthProvider;
     email: string;
@@ -402,9 +409,15 @@ interface AuthSnapshot {
   generation: number;
 }
 
+/** Why this browser's session ended without the visitor signing out here. */
+export type SessionEndReason = "expired" | "revoked" | "reused";
+
 type RefreshResult =
   | { status: "ok"; access: string; refresh?: string }
-  | { status: "invalid" }
+  /** The server ended the session: the refresh token will never work again. */
+  | { status: "ended"; reason: SessionEndReason; details: Record<string, unknown> }
+  /** Another tab presented this refresh token moments ago and holds its successor. */
+  | { status: "rotated" }
   | { status: "retryable"; error: ApiError | OfflineError };
 
 let volatileAuth: StoredAuth | null = null;
@@ -476,13 +489,31 @@ export class ApiError extends Error {
   status: number;
   /** Machine-readable backend code, e.g. "reauthentication_required". */
   code?: string;
+  /** Seconds to wait before trying again, from a readable Retry-After header. */
+  retryAfter?: number;
 
-  constructor(status: number, details: Record<string, unknown>) {
+  constructor(status: number, details: Record<string, unknown>, retryAfter?: number) {
     super(errorBodyMessage(details) ?? `Request failed (${status})`);
     this.status = status;
     this.details = details;
     if (typeof details.code === "string") this.code = details.code;
+    if (retryAfter !== undefined) this.retryAfter = retryAfter;
   }
+}
+
+/**
+ * Retry-After as whole seconds (delta-seconds or an HTTP date). Undefined when
+ * absent, malformed, or not exposed to this origin by CORS.
+ */
+function retryAfterSeconds(response: Response): number | undefined {
+  const value = response.headers.get("Retry-After")?.trim();
+  if (!value) return undefined;
+  if (/^\d+$/.test(value)) return Number(value);
+  // An HTTP date names its weekday and month; bare numbers like "-5" are not dates.
+  if (!/^[A-Za-z]{3}, /.test(value)) return undefined;
+  const date = Date.parse(value);
+  if (Number.isNaN(date)) return undefined;
+  return Math.max(0, Math.ceil((date - Date.now()) / 1000));
 }
 
 /** thrown when the backend can't be reached at all */
@@ -538,8 +569,19 @@ function completeAuthentication(data: unknown, snapshot: AuthSnapshot): AuthUser
   if (!isStoredAuth(data)) {
     throw new ApiError(502, { detail: "The sign-in response was invalid. Please try again." });
   }
+  const replaced = loadAuth();
   noteUserWrite();
   saveAuth(data, true);
+  // Signing in over a stored session (for example signing in again with a
+  // provider) leaves no copy of the old tokens here: end that session on the
+  // server, after the new pair is stored, unless it is the one just stored.
+  if (
+    replaced &&
+    replaced.refresh !== data.refresh &&
+    !sameSession(replaced.refresh, data.refresh)
+  ) {
+    void revokeRefreshToken(replaced.refresh);
+  }
   return data.user;
 }
 
@@ -630,7 +672,7 @@ function replaceSessionTokens(
 
 const LOGOUT_TIMEOUT_MS = 5000;
 
-/** Best-effort server-side revocation of a refresh token; never throws. */
+/** Best-effort server-side end of a refresh token's session; never throws. */
 async function revokeRefreshToken(refresh: string): Promise<void> {
   const controller = typeof AbortController === "function" ? new AbortController() : undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -692,6 +734,130 @@ export function subscribeAuth(listener: (auth: StoredAuth | null) => void) {
   };
 }
 
+const SESSION_ENDED_EVENT = "bloompetal:session-ended";
+const SESSION_REVOKED = "session_revoked";
+
+function sessionEndReason(code: unknown): SessionEndReason {
+  if (code === SESSION_REVOKED) return "revoked";
+  if (code === "token_reused") return "reused";
+  // session_expired, token_not_valid and anything else that rejects the refresh token.
+  return "expired";
+}
+
+/**
+ * The server ended `ended` (revoked, reused or expired). Sign out locally when
+ * it is still the stored session and tell listeners why; a pair stored since
+ * then (another tab signed in or rotated) is left alone.
+ */
+function endSession(ended: StoredAuth, reason: SessionEndReason) {
+  const current = loadAuth();
+  if (!current || current.user.id !== ended.user.id || current.refresh !== ended.refresh) return;
+  saveAuth(null, true);
+  window.dispatchEvent(new CustomEvent(SESSION_ENDED_EVENT, { detail: reason }));
+}
+
+/**
+ * Called after the server ended this tab's session (not after signing out
+ * here), once local auth is already cleared, so the UI can say why.
+ */
+export function subscribeSessionEnd(listener: (reason: SessionEndReason) => void) {
+  const handle = (event: Event) => {
+    const reason = (event as CustomEvent<unknown>).detail;
+    if (reason === "expired" || reason === "revoked" || reason === "reused") listener(reason);
+  };
+  window.addEventListener(SESSION_ENDED_EVENT, handle);
+  return () => window.removeEventListener(SESSION_ENDED_EVENT, handle);
+}
+
+/**
+ * The unverified "sid" claim of a JWT. Used only to avoid revoking a session
+ * that is still in use, never to trust a token.
+ */
+function tokenSessionId(token: string | undefined): string | null {
+  const payload = token?.split(".")[1];
+  if (!payload) return null;
+  try {
+    const base64 = payload.replace(/-/g, "+").replace(/_/g, "/");
+    const claims: unknown = JSON.parse(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "=")));
+    const sid = claims && typeof claims === "object" ? (claims as { sid?: unknown }).sid : null;
+    return typeof sid === "string" && sid ? sid : null;
+  } catch {
+    return null;
+  }
+}
+
+function sameSession(first: string | undefined, second: string | undefined) {
+  const sid = tokenSessionId(first);
+  return sid !== null && sid === tokenSessionId(second);
+}
+
+/** Stored credentials of the same account that differ from `used`, if any. */
+function newerStoredSession(used: StoredAuth): StoredAuth | null {
+  const latest = loadAuth();
+  if (!latest || latest.user.id !== used.user.id) return null;
+  return latest.refresh !== used.refresh || latest.access !== used.access ? latest : null;
+}
+
+// How long a tab waits for another tab to store the pair it rotated.
+const ROTATED_TOKEN_WAIT_MS = 2000;
+
+/**
+ * Resolve once storage no longer holds `token` (another tab stored its
+ * successor), the session changed, or the wait ran out.
+ */
+function storedTokenChange(token: string, userId: number, generation: number): Promise<void> {
+  const changed = () => {
+    const latest = loadAuth();
+    return authGeneration !== generation || latest?.user.id !== userId || latest.refresh !== token;
+  };
+  if (changed()) return Promise.resolve();
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      window.removeEventListener("storage", onChange);
+      window.removeEventListener(AUTH_CHANGED_EVENT, onChange);
+      resolve();
+    };
+    const onChange = () => {
+      if (changed()) finish();
+    };
+    const timer = setTimeout(finish, ROTATED_TOKEN_WAIT_MS);
+    // `storage` fires for another tab's write, the auth event for this tab's.
+    window.addEventListener("storage", onChange);
+    window.addEventListener(AUTH_CHANGED_EVENT, onChange);
+  });
+}
+
+const REFRESH_LOCK = "bloompetal:refresh";
+// A tab whose refresh hangs must not block every other tab for good.
+const REFRESH_LOCK_WAIT_MS = 15_000;
+
+/**
+ * Run `task` holding the browser-wide refresh lock, so only one tab rotates
+ * at a time. Without the Web Locks API (old browsers, insecure origins), or
+ * when the lock cannot be had in time, `task` runs unlocked: the server's
+ * token_rotated answer then covers the race the lock would have prevented.
+ */
+async function withRefreshLock<T>(task: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+  if (!locks || typeof locks.request !== "function") return task();
+  const controller = typeof AbortController === "function" ? new AbortController() : undefined;
+  const timer = controller ? setTimeout(() => controller.abort(), REFRESH_LOCK_WAIT_MS) : undefined;
+  let acquired = false;
+  try {
+    return await locks.request(REFRESH_LOCK, { signal: controller?.signal }, () => {
+      acquired = true;
+      clearTimeout(timer);
+      return task();
+    });
+  } catch (error) {
+    if (acquired) throw error;
+    return task();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function request<T>(
   path: string,
   options: { method?: string; body?: unknown; auth?: boolean } = {},
@@ -720,25 +886,60 @@ async function request<T>(
     }
   };
 
+  /**
+   * Refreshing a revoked session cannot work. A password change or unlink (here
+   * or in another tab) revokes the old session just before its new pair is
+   * stored, so wait briefly for that pair; otherwise sign out locally.
+   */
+  const afterRevocation = async (used: StoredAuth) => {
+    let newer = newerStoredSession(used);
+    if (!newer) {
+      await storedTokenChange(used.refresh, used.user.id, snapshot.generation);
+      assertRequestAccount();
+      newer = newerStoredSession(used);
+    }
+    if (!newer) endSession(used, "revoked");
+    return newer;
+  };
+
   let res = await doFetch(stored?.access);
   assertRequestAccount();
+  // The body of a 401 is read once, to see why the access token was refused.
+  let failure: Record<string, unknown> | null = null;
 
-  // expired access token → refresh once and retry
   if (res.status === 401 && stored?.refresh) {
-    const refreshed = await refreshAuth(stored);
+    failure = await responseDetails(res);
     assertRequestAccount();
-    if (refreshed) {
-      if (refreshed.user.id !== snapshot.userId) throw accountChangedError();
-      stored = refreshed;
+    let renewed: StoredAuth | null;
+    if (failure.code === SESSION_REVOKED) {
+      renewed = await afterRevocation(stored);
+      if (!renewed) throw new ApiError(401, failure);
+    } else {
+      // expired access token → refresh once and retry
+      renewed = await refreshAuth(stored);
+      assertRequestAccount();
+    }
+    if (renewed) {
+      if (renewed.user.id !== snapshot.userId) throw accountChangedError();
+      stored = renewed;
+      failure = null;
       res = await doFetch(stored.access);
       assertRequestAccount();
+      if (res.status === 401) {
+        failure = await responseDetails(res);
+        assertRequestAccount();
+        // Retried once already: keep a newer pair for later requests, or sign out.
+        if (failure.code === SESSION_REVOKED && !(await afterRevocation(stored))) {
+          throw new ApiError(401, failure);
+        }
+      }
     }
   }
 
   if (!res.ok) {
-    const details = await responseDetails(res);
+    const details = failure ?? (await responseDetails(res));
     assertRequestAccount();
-    throw new ApiError(res.status, details);
+    throw new ApiError(res.status, details, retryAfterSeconds(res));
   }
   if (res.status === 204) return undefined as T;
   const data = (await res.json()) as T;
@@ -757,16 +958,38 @@ async function refreshAuth(stored: StoredAuth): Promise<StoredAuth | null> {
 
   const token = stored.refresh;
   const generation = authGeneration;
-  const rotate = async () => {
+  const rotate = async (): Promise<StoredAuth | null> => {
     const latest = loadAuth();
     if (!latest || latest.user.id !== stored.user.id || authGeneration !== generation) return null;
+    // Another request or tab rotated this token while this one waited for the lock.
     if (latest.refresh !== token || latest.access !== stored.access) return latest;
-    const result = await doFetchRefresh(token);
+    let result = await doFetchRefresh(token);
+    if (result.status === "rotated" || (result.status === "ended" && result.reason === "revoked")) {
+      // Another tab presented this token moments earlier (no shared lock), or a
+      // password change or unlink revoked this session, and a newer pair is
+      // being stored: wait briefly for it, then continue with that pair.
+      await storedTokenChange(token, stored.user.id, generation);
+    }
+    if (result.status === "rotated") {
+      result = {
+        status: "retryable",
+        error: new ApiError(401, {
+          code: "token_rotated",
+          detail: "Your sign-in was renewed in another tab. Please try again.",
+        }),
+      };
+    }
     const current = loadAuth();
     // A rotated token that is never stored (sign-out or account switch while the
-    // refresh was in flight) would otherwise stay valid on the server.
+    // refresh was in flight) would otherwise stay valid on the server. Revoking
+    // it ends its whole session, so never when that session is the stored one.
     const discard = <T>(value: T): T => {
-      if (result.status === "ok" && result.refresh && result.refresh !== token) {
+      if (
+        result.status === "ok" &&
+        result.refresh &&
+        result.refresh !== token &&
+        !sameSession(result.refresh, current?.refresh)
+      ) {
         void revokeRefreshToken(result.refresh);
       }
       return value;
@@ -782,9 +1005,12 @@ async function refreshAuth(stored: StoredAuth): Promise<StoredAuth | null> {
       return discard(null);
     }
     if (result.status === "retryable") throw result.error;
-    if (result.status === "invalid") {
-      saveAuth(null, true);
-      throw new ApiError(401, { detail: "Your session expired. Please sign in again." });
+    if (result.status === "ended") {
+      endSession(current, result.reason);
+      throw new ApiError(401, {
+        ...result.details,
+        detail: errorBodyMessage(result.details) ?? "Your session has ended. Please sign in again.",
+      });
     }
     const updated = {
       ...current,
@@ -795,13 +1021,8 @@ async function refreshAuth(stored: StoredAuth): Promise<StoredAuth | null> {
     return updated;
   };
   // Serialize token rotation across tabs as well as within this module.
-  // Re-read storage after acquiring the lock, so waiting tabs reuse the result.
-  const promise: Promise<StoredAuth | null> = (async () => {
-    if (typeof navigator !== "undefined" && navigator.locks) {
-      return await navigator.locks.request("bloompetal:refresh", rotate);
-    }
-    return rotate();
-  })();
+  // rotate() re-reads storage once it holds the lock, so waiting tabs reuse the result.
+  const promise = withRefreshLock(rotate);
   refreshFlight = { token, userId: stored.user.id, generation, promise };
   try {
     return await promise;
@@ -824,8 +1045,14 @@ async function doFetchRefresh(refresh: string): Promise<RefreshResult> {
 
   const details = await responseDetails(res);
   if (!res.ok) {
-    if (res.status === 400 || res.status === 401) return { status: "invalid" };
-    return { status: "retryable", error: new ApiError(res.status, details) };
+    if (res.status === 401 && details.code === "token_rotated") return { status: "rotated" };
+    if (res.status === 400 || res.status === 401) {
+      return { status: "ended", reason: sessionEndReason(details.code), details };
+    }
+    return {
+      status: "retryable",
+      error: new ApiError(res.status, details, retryAfterSeconds(res)),
+    };
   }
   if (typeof details.access !== "string" || !details.access.trim()) {
     return {
@@ -1085,7 +1312,7 @@ export async function logout(): Promise<void> {
 }
 
 /**
- * Revoke every refresh token of the signed-in account, then sign out here.
+ * End every session of the signed-in account at once, then sign out here.
  * On failure the session is kept and the ApiError/OfflineError is rethrown.
  */
 export async function logoutEverywhere(): Promise<void> {
@@ -1182,6 +1409,70 @@ export async function changePassword(payload: {
     auth: true,
   });
   replaceSessionTokens(data, snapshot);
+}
+
+/** Record a fact the server just stated about the signed-in account. */
+function updateStoredUser(snapshot: AuthSnapshot, patch: Partial<AuthUser>) {
+  const current = loadAuth();
+  if (!current || current.user.id !== snapshot.userId) return;
+  if (authGeneration !== snapshot.generation) return;
+  saveCurrentUser({ ...current.user, ...patch }, snapshot);
+}
+
+/**
+ * Give an account that signs in only through a provider a password. Needs a
+ * recent sign-in (403 "reauthentication_required" otherwise). The server ends
+ * every other session and returns a new pair, which keeps this tab signed in.
+ * A 409 "password_already_set" is rethrown after marking the stored user.
+ */
+export async function setAccountPassword(newPassword: string): Promise<void> {
+  const snapshot = authSnapshot();
+  let data: unknown;
+  try {
+    data = await request<unknown>("/api/auth/profile/password/set/", {
+      method: "POST",
+      body: { new_password: newPassword },
+      auth: true,
+    });
+  } catch (error) {
+    if (error instanceof ApiError && error.code === "password_already_set") {
+      updateStoredUser(snapshot, { has_password: true });
+    }
+    throw error;
+  }
+  replaceSessionTokens(data, snapshot, (user) => ({ ...user, has_password: true }));
+}
+
+/**
+ * Confirm an email address with the token from a verification link. Needs no
+ * sign-in. Rejects with ApiError code "invalid_token" or "expired_token".
+ */
+export async function verifyEmail(token: string): Promise<void> {
+  await request<unknown>("/api/auth/email/verify/", { method: "POST", body: { token } });
+  // The stored user may be the account just confirmed. A profile read already in
+  // flight may predate the confirmation, so it must not be stored or reused.
+  noteUserWrite();
+}
+
+/**
+ * Email the signed-in account a new verification link. Rejects with ApiError
+ * code "already_verified" (409, after marking the stored user verified),
+ * "email_unavailable" (503) or a 429 carrying retryAfter.
+ */
+export async function requestEmailVerification(): Promise<void> {
+  const snapshot = authSnapshot();
+  try {
+    await request<unknown>("/api/auth/email/verification/", {
+      method: "POST",
+      body: {},
+      auth: true,
+    });
+  } catch (error) {
+    if (error instanceof ApiError && error.code === "already_verified") {
+      updateStoredUser(snapshot, { email_verified: true });
+    }
+    throw error;
+  }
 }
 
 /* ── support chat (apps.contact) ──────────────────────────────── */
@@ -1488,6 +1779,11 @@ export interface StaffOrderQuery {
   assigned_courier?: number | "none";
   /** YYYY-MM-DD */
   delivery_date?: string;
+  /**
+   * true: only orders that need a staff decision (refunded, or a failed payment
+   * once fulfilment started), the admin's ?attention=refund; false: all others.
+   */
+  needs_decision?: boolean;
 }
 
 /**

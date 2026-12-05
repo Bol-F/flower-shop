@@ -6,8 +6,9 @@ import { useEffect, useState } from "react";
 import { loadCatalogCategories } from "@/lib/catalog";
 import { categoryName, copy } from "@/lib/i18n";
 import { useStore } from "@/lib/store";
-import { SUPPORT_TELEGRAM_URL } from "@/lib/support";
+import { openSupportChat, SUPPORT_TELEGRAM_URL } from "@/lib/support";
 import type { Category } from "@/lib/types";
+import { supportChatAvailable } from "./SupportChat";
 
 /** Footer category shortcuts; the full list stays in the catalog rail. */
 const MAX_FOOTER_CATEGORIES = 6;
@@ -17,10 +18,11 @@ const linkClass =
 
 export default function Footer() {
   const pathname = usePathname();
-  const { language, user, setCategory } = useStore();
+  const { language, user, hydrated, setCategory } = useStore();
   const t = copy[language].footer;
   const [categories, setCategories] = useState<Category[]>([]);
   const isAdmin = pathname?.startsWith("/admin") ?? false;
+  const chatAvailable = supportChatAvailable(pathname, user, hydrated);
 
   useEffect(() => {
     if (isAdmin) return;
@@ -112,6 +114,22 @@ export default function Footer() {
           <h2 className="text-sm font-semibold text-ink">{t.help}</h2>
           <p className="mt-2 text-sm text-stone">{t.supportNote}</p>
           <ul className="mt-1">
+            {chatAvailable && (
+              <li>
+                <button
+                  type="button"
+                  onClick={() => {
+                    // The widget decides; where it is not shown, Telegram is the channel.
+                    if (!openSupportChat()) {
+                      window.open(SUPPORT_TELEGRAM_URL, "_blank", "noopener,noreferrer");
+                    }
+                  }}
+                  className={`${linkClass} cursor-pointer text-left`}
+                >
+                  {t.chat}
+                </button>
+              </li>
+            )}
             <li>
               <a href={SUPPORT_TELEGRAM_URL} target="_blank" rel="noreferrer" className={linkClass}>
                 {t.support}

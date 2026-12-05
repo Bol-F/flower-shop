@@ -5,7 +5,8 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { fetchAdminUnreadCount, fetchCities, type ApiCity } from "@/lib/api";
 import { activeCities, findServedCity } from "@/lib/cities";
-import { copy, languages } from "@/lib/i18n";
+import { copy, fill, languages } from "@/lib/i18n";
+import { subscribeAccountPoll } from "@/lib/polling";
 import { useStore } from "@/lib/store";
 import { CartIcon, ChevronIcon, MenuIcon, PinIcon, UserIcon } from "./icons";
 
@@ -19,7 +20,7 @@ function LanguageSwitch() {
       <select
         value={language}
         onChange={(event) => setLanguage(event.target.value as typeof language)}
-        aria-label="Interface language"
+        aria-label={copy[language].nav.language}
         className="h-10 cursor-pointer appearance-none bg-transparent py-2 pl-3.5 pr-8 outline-none"
       >
         {languages.map((item) => (
@@ -69,7 +70,7 @@ function CitySwitch({ className = "" }: { className?: string }) {
       <select
         value={served?.name ?? city}
         onChange={(event) => setCity(event.target.value)}
-        aria-label="Delivery city"
+        aria-label={copy[language].nav.deliveryCity}
         className="h-10 w-full cursor-pointer appearance-none bg-transparent py-2 pl-9 pr-8 outline-none"
       >
         {unserved && (
@@ -96,6 +97,8 @@ interface AccountMenuProps {
 }
 
 function AccountMenu({ displayName, isStaff, unreadCount, onSignOut }: AccountMenuProps) {
+  const { language } = useStore();
+  const t = copy[language].nav;
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -125,7 +128,7 @@ function AccountMenu({ displayName, isStaff, unreadCount, onSignOut }: AccountMe
     <div ref={menuRef} className="relative">
       <button
         type="button"
-        aria-label={`Open account menu for ${displayName}`}
+        aria-label={fill(t.accountMenu, { name: displayName })}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((current) => !current)}
@@ -143,7 +146,7 @@ function AccountMenu({ displayName, isStaff, unreadCount, onSignOut }: AccountMe
       {open ? (
         <div
           role="menu"
-          aria-label="Account"
+          aria-label={t.account}
           className="absolute right-0 top-[calc(100%+10px)] z-50 w-56 overflow-hidden rounded-2xl border border-line bg-card p-2 text-sm font-bold text-ink shadow-soft"
         >
           <Link
@@ -153,7 +156,7 @@ function AccountMenu({ displayName, isStaff, unreadCount, onSignOut }: AccountMe
             className="flex items-center gap-3 rounded-xl px-3 py-2.5 transition hover:bg-blush"
           >
             <UserIcon className="size-4.5 text-blossomdeep" />
-            Profile &amp; orders
+            {t.profileAndOrders}
           </Link>
           {!isStaff ? (
             <Link
@@ -162,7 +165,7 @@ function AccountMenu({ displayName, isStaff, unreadCount, onSignOut }: AccountMe
               onClick={() => setOpen(false)}
               className="block rounded-xl px-3 py-2.5 transition hover:bg-blush"
             >
-              Saved flowers
+              {t.savedFlowers}
             </Link>
           ) : null}
           {isStaff ? (
@@ -172,7 +175,7 @@ function AccountMenu({ displayName, isStaff, unreadCount, onSignOut }: AccountMe
               onClick={() => setOpen(false)}
               className="flex items-center justify-between rounded-xl px-3 py-2.5 transition hover:bg-blush"
             >
-              <span>Messages</span>
+              <span>{t.messages}</span>
               {unreadCount > 0 ? (
                 <span className="grid min-w-5 place-items-center rounded-full bg-blossomdeep px-1.5 text-[11px] leading-5 text-white">
                   {unreadCount}
@@ -190,7 +193,7 @@ function AccountMenu({ displayName, isStaff, unreadCount, onSignOut }: AccountMe
             }}
             className="w-full rounded-xl px-3 py-2.5 text-left text-stone transition hover:bg-blush hover:text-blossomdeep"
           >
-            Sign out
+            {t.signOut}
           </button>
         </div>
       ) : null}
@@ -228,13 +231,13 @@ export default function Header() {
     }
 
     void loadUnread();
-    const timer = window.setInterval(() => {
-      void loadUnread();
-    }, 10000);
+    // The account timer is shared with the support chat, pauses in hidden tabs
+    // and stops on sign-out.
+    const stopPolling = subscribeAccountPoll(() => void loadUnread());
 
     return () => {
       active = false;
-      window.clearInterval(timer);
+      stopPolling();
     };
   }, [hydrated, isStaff]);
 
@@ -283,7 +286,7 @@ export default function Header() {
             <div className="relative">
               <button
                 type="button"
-                aria-label={`Cart (${badgeCount} items)`}
+                aria-label={fill(t.cart, { count: badgeCount })}
                 aria-expanded={cartOpen}
                 aria-haspopup="dialog"
                 aria-controls={cartOpen ? "cart-dialog" : undefined}
@@ -308,7 +311,7 @@ export default function Header() {
 
           <button
             type="button"
-            aria-label="Open menu"
+            aria-label={t.openMenu}
             aria-expanded={menuOpen}
             onClick={() => setMenuOpen(!menuOpen)}
             className="grid size-11 place-items-center text-pine transition hover:bg-mint lg:hidden"
@@ -348,7 +351,7 @@ export default function Header() {
                 onClick={() => setMenuOpen(false)}
                 className="flex items-center justify-between rounded-2xl px-3 py-2 transition hover:bg-blush"
               >
-                <span>Messages</span>
+                <span>{t.messages}</span>
                 {visibleAdminUnreadCount > 0 && (
                   <span className="grid min-w-6 place-items-center rounded-full bg-blossomdeep px-2 text-xs font-extrabold leading-6 text-white">
                     {visibleAdminUnreadCount}
@@ -365,7 +368,7 @@ export default function Header() {
                 }}
                 className="rounded-full border border-line px-5 py-3 text-left font-extrabold text-stone transition hover:border-blossomdeep hover:text-blossomdeep"
               >
-                Sign out
+                {t.signOut}
               </button>
             )}
             <div className="pt-1">
