@@ -32,6 +32,15 @@ export const API_BASE = resolveApiBase();
 const AUTH_KEY = "bloompetal:auth";
 const AUTH_CHANGED_EVENT = "bloompetal:auth-changed";
 
+// The storefront language, sent as Accept-Language so server-side messages
+// (validation errors, stock and limit notices) match the UI, not the browser.
+let requestLanguage: string | null = null;
+
+/** Called by the store whenever the visitor's interface language is known or changes. */
+export function setRequestLanguage(language: "EN" | "RU" | "UZ" | null) {
+  requestLanguage = language ? language.toLowerCase() : null;
+}
+
 export interface AuthUser {
   id: number;
   username: string;
@@ -45,6 +54,8 @@ export interface AuthUser {
   loyalty_points: number;
   is_staff: boolean;
   date_joined: string;
+  /** False for accounts created through OAuth that never set a password. */
+  has_password?: boolean;
   social_identities?: Array<{
     provider: OAuthProvider;
     email: string;
@@ -80,6 +91,13 @@ export interface PaginatedResponse<T> {
   next: string | null;
   previous: string | null;
   results: T[];
+}
+
+/** One page of a DRF list endpoint. `next` is the server's next-page URL. */
+export interface Paged<T> {
+  results: T[];
+  next: string | null;
+  count: number;
 }
 
 export interface ApiCategory {
@@ -400,16 +418,70 @@ let refreshFlight: {
   generation: number;
   promise: Promise<StoredAuth | null>;
 } | null = null;
+let currentUserRefresh: {
+  userId: number;
+  generation: number;
+  /** userWrites and the stored user when the read started. */
+  writes: number;
+  user: string;
+  promise: Promise<AuthUser | null>;
+} | null = null;
+// Counts users stored from writes (profile save, link, unlink, password change,
+// sign-in). Those keep the auth generation, so a background profile read that
+// started before one must notice it rather than store its older copy.
+let userWrites = 0;
+
+function noteUserWrite() {
+  userWrites += 1;
+  // A later refreshCurrentUser() must read again, not reuse a read from before the write.
+  currentUserRefresh = null;
+}
+
+const MAX_ERROR_DEPTH = 8;
+
+/**
+ * First human-readable message in a DRF error body: `detail`, then
+ * `non_field_errors`, then the first field error, descending into nested
+ * serializer errors such as {"items": [{}, {"quantity": ["..."]}]}.
+ */
+function errorBodyMessage(value: unknown, depth = 0): string | undefined {
+  if (depth > MAX_ERROR_DEPTH) return undefined;
+  if (typeof value === "string") return value.trim() || undefined;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const message = errorBodyMessage(item, depth + 1);
+      if (message) return message;
+    }
+    return undefined;
+  }
+  if (!value || typeof value !== "object") return undefined;
+  const body = value as Record<string, unknown>;
+  for (const key of ["detail", "non_field_errors"]) {
+    const message = errorBodyMessage(body[key], depth + 1);
+    if (message) return message;
+  }
+  for (const [key, field] of Object.entries(body)) {
+    if (key === "detail" || key === "non_field_errors") continue;
+    // A string `code` is DRF's machine-readable error code, not copy for people.
+    if (key === "code" && typeof field === "string") continue;
+    const message = errorBodyMessage(field, depth + 1);
+    if (message) return message;
+  }
+  return undefined;
+}
 
 export class ApiError extends Error {
   /** DRF error payload, e.g. {email: ["..."], password: ["..."]} */
   details: Record<string, unknown>;
   status: number;
+  /** Machine-readable backend code, e.g. "reauthentication_required". */
+  code?: string;
 
   constructor(status: number, details: Record<string, unknown>) {
-    super(typeof details.detail === "string" ? details.detail : `Request failed (${status})`);
+    super(errorBodyMessage(details) ?? `Request failed (${status})`);
     this.status = status;
     this.details = details;
+    if (typeof details.code === "string") this.code = details.code;
   }
 }
 
@@ -418,6 +490,17 @@ export class OfflineError extends Error {
   constructor() {
     super("Can't reach the server. Is the backend running?");
   }
+}
+
+/**
+ * Human message for any error thrown by this module. Uses the server's own
+ * text when the body has one; otherwise `fallback` (also used when offline).
+ */
+export function apiErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof OfflineError) return fallback;
+  if (error instanceof ApiError) return errorBodyMessage(error.details) ?? fallback;
+  if (error instanceof Error && error.message.trim()) return error.message;
+  return fallback;
 }
 
 function accountChangedError() {
@@ -445,6 +528,7 @@ function saveCurrentUser(user: AuthUser, snapshot: AuthSnapshot): AuthUser {
     throw new ApiError(502, { detail: "The account response did not match the signed-in user." });
   }
   // A concurrent refresh may have rotated either token while the profile was loading.
+  noteUserWrite();
   saveAuth({ ...current, user });
   return user;
 }
@@ -454,6 +538,7 @@ function completeAuthentication(data: unknown, snapshot: AuthSnapshot): AuthUser
   if (!isStoredAuth(data)) {
     throw new ApiError(502, { detail: "The sign-in response was invalid. Please try again." });
   }
+  noteUserWrite();
   saveAuth(data, true);
   return data.user;
 }
@@ -491,11 +576,86 @@ function isStoredAuth(value: unknown): value is StoredAuth {
 async function responseDetails(response: Response): Promise<Record<string, unknown>> {
   try {
     const parsed: unknown = await response.json();
-    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+    // DRF renders `raise ValidationError("text")` as a bare list of messages.
+    const messages = (Array.isArray(parsed) ? parsed : [parsed])
+      .map((item) => errorBodyMessage(item))
+      .filter((message): message is string => Boolean(message));
+    return messages.length ? { detail: messages.join(" ") } : {};
   } catch {
     return {};
+  }
+}
+
+function isTokenPair(value: unknown): value is { access: string; refresh: string } {
+  if (!value || typeof value !== "object") return false;
+  const pair = value as { access?: unknown; refresh?: unknown };
+  return (
+    typeof pair.access === "string" &&
+    Boolean(pair.access.trim()) &&
+    typeof pair.refresh === "string" &&
+    Boolean(pair.refresh.trim())
+  );
+}
+
+/**
+ * Store credentials re-issued for the signed-in account (password change,
+ * provider unlink). The server revoked the previous refresh tokens, so a
+ * response without a usable pair ends the local session instead of keeping
+ * dead tokens around.
+ */
+function replaceSessionTokens(
+  data: unknown,
+  snapshot: AuthSnapshot,
+  updateUser: (user: AuthUser) => AuthUser = (user) => user,
+) {
+  assertCurrentAccount(snapshot);
+  const current = loadAuth();
+  if (!current) throw accountChangedError();
+  noteUserWrite();
+  if (!isTokenPair(data)) {
+    saveAuth(null, true);
+    return;
+  }
+  // Same account and session: do not bump the generation or abort this tab's requests.
+  saveAuth({
+    ...current,
+    access: data.access,
+    refresh: data.refresh,
+    user: updateUser(current.user),
+  });
+}
+
+const LOGOUT_TIMEOUT_MS = 5000;
+
+/** Best-effort server-side revocation of a refresh token; never throws. */
+async function revokeRefreshToken(refresh: string): Promise<void> {
+  const controller = typeof AbortController === "function" ? new AbortController() : undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      controller?.abort();
+      resolve();
+    }, LOGOUT_TIMEOUT_MS);
+  });
+  try {
+    // Plain fetch: a 401 here (already revoked or expired) must never trigger refreshAuth.
+    const revoked = fetch(`${API_BASE}/api/auth/logout/`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh }),
+      signal: controller?.signal,
+    }).then(
+      () => undefined,
+      () => undefined,
+    );
+    await Promise.race([revoked, timedOut]);
+  } catch {
+    // Sign-out must never depend on the network.
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -550,6 +710,7 @@ async function request<T>(
         headers: {
           ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
           ...(access ? { Authorization: `Bearer ${access}` } : {}),
+          ...(requestLanguage ? { "Accept-Language": requestLanguage } : {}),
         },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
@@ -602,15 +763,23 @@ async function refreshAuth(stored: StoredAuth): Promise<StoredAuth | null> {
     if (latest.refresh !== token || latest.access !== stored.access) return latest;
     const result = await doFetchRefresh(token);
     const current = loadAuth();
-    if (authGeneration !== generation) return null;
+    // A rotated token that is never stored (sign-out or account switch while the
+    // refresh was in flight) would otherwise stay valid on the server.
+    const discard = <T>(value: T): T => {
+      if (result.status === "ok" && result.refresh && result.refresh !== token) {
+        void revokeRefreshToken(result.refresh);
+      }
+      return value;
+    };
+    if (authGeneration !== generation) return discard(null);
 
     // Another request or browser tab may already have rotated this token.
     if (current && current.user.id === stored.user.id && current.refresh !== token) {
-      return current;
+      return discard(current);
     }
     // Never overwrite or clear a different account that signed in meanwhile.
     if (!current || current.user.id !== stored.user.id || current.refresh !== token) {
-      return null;
+      return discard(null);
     }
     if (result.status === "retryable") throw result.error;
     if (result.status === "invalid") {
@@ -682,8 +851,122 @@ export async function login(email: string, password: string): Promise<AuthUser> 
   return completeAuthentication(data, snapshot);
 }
 
-export function oauthStartUrl(provider: OAuthProvider, next = "/profile") {
-  return `${API_BASE}/api/auth/oauth/${provider}/start/?${new URLSearchParams({ next })}`;
+/* OAuth sign-in is bound to the tab that started it: a random verifier stays in
+ * sessionStorage and only its SHA-256 challenge travels through the provider.
+ * The exchange needs the verifier, so a code minted in another browser is useless. */
+const OAUTH_VERIFIERS_KEY = "bloompetal:oauth-verifiers:v1";
+const OAUTH_VERIFIER_MAX_AGE_MS = 15 * 60 * 1000;
+const OAUTH_BINDING_VALUE = /^[A-Za-z0-9_-]{43}$/;
+
+export const OAUTH_DIFFERENT_BROWSER_MESSAGE =
+  "This sign-in was started in a different browser or tab. Start sign-in again.";
+
+interface PendingOAuthVerifier {
+  verifier: string;
+  createdAt: number;
+}
+
+function base64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function oauthChallengeFor(verifier: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  return base64Url(new Uint8Array(digest));
+}
+
+/** Unexpired verifiers keyed by challenge. Throws when sessionStorage is blocked. */
+function readOAuthVerifiers(): Record<string, PendingOAuthVerifier> {
+  const raw = window.sessionStorage.getItem(OAUTH_VERIFIERS_KEY);
+  let parsed: unknown = null;
+  try {
+    parsed = raw ? JSON.parse(raw) : null;
+  } catch {
+    parsed = null;
+  }
+  const now = Date.now();
+  const entries: Record<string, PendingOAuthVerifier> = {};
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return entries;
+  for (const [challenge, entry] of Object.entries(parsed)) {
+    if (!OAUTH_BINDING_VALUE.test(challenge) || !entry || typeof entry !== "object") continue;
+    const { verifier, createdAt } = entry as Partial<PendingOAuthVerifier>;
+    if (
+      typeof verifier === "string" &&
+      OAUTH_BINDING_VALUE.test(verifier) &&
+      typeof createdAt === "number" &&
+      Math.abs(now - createdAt) <= OAUTH_VERIFIER_MAX_AGE_MS
+    ) {
+      entries[challenge] = { verifier, createdAt };
+    }
+  }
+  return entries;
+}
+
+function writeOAuthVerifiers(entries: Record<string, PendingOAuthVerifier>) {
+  if (Object.keys(entries).length) {
+    window.sessionStorage.setItem(OAUTH_VERIFIERS_KEY, JSON.stringify(entries));
+  } else {
+    window.sessionStorage.removeItem(OAUTH_VERIFIERS_KEY);
+  }
+}
+
+function pendingOAuthVerifier(clientChallenge: string): string | null {
+  if (typeof window === "undefined" || !OAUTH_BINDING_VALUE.test(clientChallenge)) return null;
+  try {
+    return readOAuthVerifiers()[clientChallenge]?.verifier ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function forgetOAuthVerifier(clientChallenge: string) {
+  try {
+    const entries = readOAuthVerifiers();
+    delete entries[clientChallenge];
+    writeOAuthVerifiers(entries);
+  } catch {
+    // Blocked storage holds nothing to forget.
+  }
+}
+
+/** True when this tab started the sign-in that produced `clientChallenge`. */
+export function hasPendingOAuthSignIn(clientChallenge: string): boolean {
+  return pendingOAuthVerifier(clientChallenge) !== null;
+}
+
+export function oauthStartUrl(provider: OAuthProvider, next: string, clientChallenge: string) {
+  const query = new URLSearchParams({ next, client_challenge: clientChallenge });
+  return `${API_BASE}/api/auth/oauth/${provider}/start/?${query}`;
+}
+
+/**
+ * Prepare a browser-bound OAuth sign-in and return the URL to navigate to.
+ * Rejects with a readable Error when the browser cannot hold the verifier.
+ */
+export async function beginOAuthSignIn(
+  provider: OAuthProvider,
+  next = "/profile",
+): Promise<string> {
+  let verifier: string;
+  let challenge: string;
+  try {
+    verifier = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+    challenge = await oauthChallengeFor(verifier);
+  } catch {
+    throw new Error("This browser cannot start a secure sign-in. Try another browser.");
+  }
+  try {
+    const entries = readOAuthVerifiers();
+    entries[challenge] = { verifier, createdAt: Date.now() };
+    writeOAuthVerifiers(entries);
+  } catch {
+    throw new Error(
+      "Your browser blocked the storage secure sign-in needs. Allow site data and try again.",
+    );
+  }
+  return oauthStartUrl(provider, next, challenge);
 }
 
 export async function fetchOAuthProviders(): Promise<OAuthProviderAvailability[]> {
@@ -693,12 +976,33 @@ export async function fetchOAuthProviders(): Promise<OAuthProviderAvailability[]
   return data.providers;
 }
 
-export async function completeOAuth(code: string): Promise<AuthUser> {
+/**
+ * Redeem a sign-in code for the attempt identified by `clientChallenge`. The
+ * verifier is read from this tab's sessionStorage only; it is kept for a retry
+ * after 429/5xx/offline failures and dropped once the code is spent or refused.
+ */
+export async function completeOAuth(code: string, clientChallenge: string): Promise<AuthUser> {
   const snapshot = authSnapshot();
-  const data = await request<{ access: string; refresh: string; user: AuthUser }>(
-    "/api/auth/oauth/exchange/",
-    { method: "POST", body: { code } },
-  );
+  const verifier = pendingOAuthVerifier(clientChallenge);
+  if (!verifier) {
+    throw new ApiError(400, {
+      code: "oauth_verifier_missing",
+      detail: OAUTH_DIFFERENT_BROWSER_MESSAGE,
+    });
+  }
+  let data: unknown;
+  try {
+    data = await request<unknown>("/api/auth/oauth/exchange/", {
+      method: "POST",
+      body: { code, client_verifier: verifier },
+    });
+  } catch (error) {
+    if (error instanceof ApiError && error.status < 500 && error.status !== 429) {
+      forgetOAuthVerifier(clientChallenge);
+    }
+    throw error;
+  }
+  forgetOAuthVerifier(clientChallenge);
   return completeAuthentication(data, snapshot);
 }
 
@@ -712,13 +1016,40 @@ export async function completeOAuthLink(linkCode: string): Promise<AuthUser> {
   return saveCurrentUser(data.user, snapshot);
 }
 
-export async function startOAuthLink(provider: OAuthProvider): Promise<string> {
+/**
+ * Start linking a provider to the signed-in account. Accounts with a password
+ * must confirm it; OAuth-only accounts need a recent sign-in instead. A failed
+ * step-up rejects with ApiError code "reauthentication_required".
+ */
+export async function startOAuthLink(provider: OAuthProvider, password?: string): Promise<string> {
   const data = await request<{ authorization_url: string }>(`/api/auth/oauth/${provider}/link/`, {
     method: "POST",
-    body: {},
+    body: password === undefined ? {} : { password },
     auth: true,
   });
   return data.authorization_url;
+}
+
+/**
+ * Disconnect a provider. The server revokes every refresh token and returns a
+ * fresh pair for this session, which replaces the stored one.
+ */
+export async function unlinkOAuthProvider(
+  provider: OAuthProvider,
+  password?: string,
+): Promise<void> {
+  const snapshot = authSnapshot();
+  const data = await request<unknown>(`/api/auth/oauth/${provider}/`, {
+    method: "DELETE",
+    body: password === undefined ? {} : { password },
+    auth: true,
+  });
+  replaceSessionTokens(data, snapshot, (user) => ({
+    ...user,
+    social_identities: (user.social_identities ?? []).filter(
+      (identity) => identity.provider !== provider,
+    ),
+  }));
 }
 
 export interface RegisterPayload {
@@ -742,7 +1073,25 @@ export async function register(payload: RegisterPayload): Promise<AuthUser> {
   return login(payload.email, payload.password);
 }
 
-export function logout() {
+/**
+ * Sign out this browser. Local auth is cleared synchronously; the refresh
+ * token read at call time is then revoked best-effort (about 5 s at most).
+ * Never rejects.
+ */
+export async function logout(): Promise<void> {
+  const refresh = loadAuth()?.refresh;
+  saveAuth(null, true);
+  if (refresh) await revokeRefreshToken(refresh);
+}
+
+/**
+ * Revoke every refresh token of the signed-in account, then sign out here.
+ * On failure the session is kept and the ApiError/OfflineError is rethrown.
+ */
+export async function logoutEverywhere(): Promise<void> {
+  const snapshot = authSnapshot();
+  await request<void>("/api/auth/logout-all/", { method: "POST", body: {}, auth: true });
+  assertCurrentAccount(snapshot);
   saveAuth(null, true);
 }
 
@@ -750,6 +1099,57 @@ export async function fetchProfile(): Promise<AuthUser> {
   const snapshot = authSnapshot();
   const user = await request<AuthUser>("/api/auth/profile/", { auth: true });
   return saveCurrentUser(user, snapshot);
+}
+
+/**
+ * Background re-read of the signed-in user (loyalty balance, staff status).
+ * Stores the result without starting a new session and skips the write when
+ * nothing changed. Concurrent calls share one request. Resolves null when
+ * signed out or when the refresh failed; never rejects.
+ */
+export function refreshCurrentUser(): Promise<AuthUser | null> {
+  const stored = loadAuth();
+  if (!stored) return Promise.resolve(null);
+  const startedWith = JSON.stringify(stored.user);
+  if (
+    currentUserRefresh?.userId === stored.user.id &&
+    currentUserRefresh.generation === authGeneration &&
+    currentUserRefresh.writes === userWrites &&
+    currentUserRefresh.user === startedWith
+  ) {
+    return currentUserRefresh.promise;
+  }
+  const snapshot = authSnapshot();
+  const writes = userWrites;
+  const promise = (async () => {
+    try {
+      const user = await request<AuthUser>("/api/auth/profile/", { auth: true });
+      assertCurrentAccount(snapshot);
+      const current = loadAuth();
+      if (!current) return null;
+      // Something stored a newer user while this read was in flight (a profile
+      // save, link or unlink here, or a write from another tab). This response
+      // may predate it, so keep the stored user.
+      if (userWrites !== writes || JSON.stringify(current.user) !== startedWith) {
+        return current.user;
+      }
+      if (JSON.stringify(current.user) === JSON.stringify(user)) return current.user;
+      return saveCurrentUser(user, snapshot);
+    } catch {
+      return null;
+    }
+  })();
+  currentUserRefresh = {
+    userId: stored.user.id,
+    generation: authGeneration,
+    writes,
+    user: startedWith,
+    promise,
+  };
+  void promise.then(() => {
+    if (currentUserRefresh?.promise === promise) currentUserRefresh = null;
+  });
+  return promise;
 }
 
 export async function updateProfile(
@@ -766,19 +1166,84 @@ export async function updateProfile(
   return saveCurrentUser(user, snapshot);
 }
 
+/**
+ * Change the password. The server revokes every earlier credential and returns
+ * a new pair, which keeps this tab signed in as the same session.
+ */
 export async function changePassword(payload: {
   old_password: string;
   new_password: string;
   new_password_confirm: string;
 }): Promise<void> {
-  await request<void>("/api/auth/profile/password/", {
+  const snapshot = authSnapshot();
+  const data = await request<unknown>("/api/auth/profile/password/", {
     method: "POST",
     body: payload,
     auth: true,
   });
+  replaceSessionTokens(data, snapshot);
 }
 
 /* ── support chat (apps.contact) ──────────────────────────────── */
+
+function toPaged<T>(data: T[] | Partial<PaginatedResponse<T>> | null | undefined): Paged<T> {
+  if (Array.isArray(data)) return { results: data, next: null, count: data.length };
+  const results = Array.isArray(data?.results) ? data.results : [];
+  return {
+    results,
+    next: typeof data?.next === "string" && data.next ? data.next : null,
+    count: typeof data?.count === "number" ? data.count : results.length,
+  };
+}
+
+function pageQuery(page: number | undefined, query = new URLSearchParams()) {
+  if (page !== undefined) {
+    if (!Number.isInteger(page) || page < 1) throw new RangeError(`Invalid page: ${page}`);
+    query.set("page", String(page));
+  }
+  return query;
+}
+
+function withQuery(path: string, query: URLSearchParams) {
+  const search = query.toString();
+  return search ? `${path}?${search}` : path;
+}
+
+/** One page of the signed-in user's support thread, newest first. */
+export async function fetchMyMessagesPage(page?: number): Promise<Paged<SupportMessage>> {
+  const data = await request<SupportMessage[] | PaginatedResponse<SupportMessage>>(
+    withQuery("/api/contact/my-messages/", pageQuery(page)),
+    { auth: true },
+  );
+  return toPaged(data);
+}
+
+/** One page of the staff support queue, newest first. */
+export async function fetchAdminMessagesPage(
+  params: { page?: number; isRead?: boolean; userEmail?: string } = {},
+): Promise<Paged<AdminSupportMessage>> {
+  const query = pageQuery(params.page);
+  if (params.isRead !== undefined) query.set("is_read", String(params.isRead));
+  if (params.userEmail) query.set("user__email", params.userEmail);
+  const data = await request<AdminSupportMessage[] | PaginatedResponse<AdminSupportMessage>>(
+    withQuery("/api/contact/admin/messages/", query),
+    { auth: true },
+  );
+  return toPaged(data);
+}
+
+/** Customer messages staff have not read yet. */
+export async function fetchAdminUnreadCount(): Promise<number> {
+  const data = await request<{ unread_count?: unknown } | null>(
+    "/api/contact/admin/messages/unread-count/",
+    { auth: true },
+  );
+  const count = data?.unread_count;
+  if (typeof count !== "number" || !Number.isInteger(count) || count < 0) {
+    throw new ApiError(502, { detail: "The unread message count response was invalid." });
+  }
+  return count;
+}
 
 export async function fetchMyMessages(): Promise<SupportMessage[]> {
   const data = await request<SupportMessage[] | { results: SupportMessage[] }>(
@@ -1008,6 +1473,46 @@ export async function fetchOrders(): Promise<ApiOrder[]> {
   return Array.isArray(data) ? data : data.results;
 }
 
+export interface StaffOrderQuery {
+  page?: number;
+  /** 1-100; the server default is 12. */
+  page_size?: number;
+  status?: ApiOrderStatus;
+  payment_method?: ApiPaymentMethod;
+  payment_status?: ApiPaymentStatus;
+  /** A zone id, or "none" for orders without a zone. */
+  delivery_zone?: number | "none";
+  /** A city slug, or "none" for orders without a city. */
+  city?: string;
+  /** A courier id, or "none" for unassigned orders. */
+  assigned_courier?: number | "none";
+  /** YYYY-MM-DD */
+  delivery_date?: string;
+}
+
+/**
+ * One page of the staff order queue, filtered on the server (newest first), so
+ * staff can reach any order rather than only the newest page.
+ */
+export async function fetchStaffOrders(params: StaffOrderQuery = {}): Promise<Paged<ApiOrder>> {
+  const { page, page_size: pageSize, ...filters } = params;
+  const query = pageQuery(page);
+  if (pageSize !== undefined) {
+    if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) {
+      throw new RangeError(`Invalid page size: ${pageSize}`);
+    }
+    query.set("page_size", String(pageSize));
+  }
+  for (const [key, value] of Object.entries(filters)) {
+    if (value !== undefined && value !== "") query.set(key, String(value));
+  }
+  const data = await request<ApiOrder[] | PaginatedResponse<ApiOrder>>(
+    withQuery("/api/orders/", query),
+    { auth: true },
+  );
+  return toPaged(data);
+}
+
 export async function repeatOrder(id: number): Promise<{
   cart: ApiCart;
   added: Array<{ product: string; quantity: number }>;
@@ -1020,10 +1525,21 @@ export async function repeatOrder(id: number): Promise<{
   });
 }
 
-export async function cancelOrder(id: number): Promise<ApiOrder> {
+/**
+ * Cancel an order. Customers send no options. Staff cancelling an order that
+ * is already being prepared or delivered (unpaid) must give a reason and say
+ * whether the items return to stock.
+ */
+export async function cancelOrder(
+  id: number,
+  options: { reason?: string; restock?: boolean } = {},
+): Promise<ApiOrder> {
+  const body: { reason?: string; restock?: boolean } = {};
+  if (options.reason !== undefined) body.reason = options.reason;
+  if (options.restock !== undefined) body.restock = options.restock;
   return request<ApiOrder>(`/api/orders/${id}/cancel/`, {
     method: "POST",
-    body: {},
+    body,
     auth: true,
   });
 }
@@ -1105,20 +1621,62 @@ export interface ReviewItem {
   is_mine: boolean;
 }
 
-/** One payload with everything the product page needs. */
+export type ProductReview = ReviewItem;
+
+/** Longest review body the backend accepts. */
+export const REVIEW_BODY_MAX_LENGTH = 2000;
+
+/**
+ * One payload with everything the product page needs. Rating figures cover
+ * every review; `reviews` holds only the newest page, and `reviewsNextPage`
+ * is the page to request from fetchProductReviewsPage for more (or null).
+ */
 export interface ProductSocial {
   product: string;
   rating_average: number | null;
   rating_count: number;
   my_review: { rating: number; body: string } | null;
-  reviews: ReviewItem[];
+  reviews: ProductReview[];
+  reviewsNextPage: number | null;
+}
+
+interface ApiProductSocial extends Omit<ProductSocial, "reviewsNextPage"> {
+  reviews_next_page?: unknown;
+}
+
+function productSocialFromApi(data: ApiProductSocial): ProductSocial {
+  const nextPage = data.reviews_next_page;
+  return {
+    product: data.product,
+    rating_average: data.rating_average,
+    rating_count: data.rating_count,
+    my_review: data.my_review,
+    reviews: Array.isArray(data.reviews) ? data.reviews : [],
+    reviewsNextPage:
+      typeof nextPage === "number" && Number.isInteger(nextPage) && nextPage > 1 ? nextPage : null,
+  };
+}
+
+function productReviewsPath(productId: string, suffix = "") {
+  return `/api/reviews/products/${encodeURIComponent(productId)}/${suffix}`;
 }
 
 /** Public summary; sends the token when signed in so my_review fills in. */
 export async function fetchProductSocial(productId: string): Promise<ProductSocial> {
-  return request<ProductSocial>(`/api/reviews/products/${productId}/`, {
-    auth: true,
-  });
+  const data = await request<ApiProductSocial>(productReviewsPath(productId), { auth: true });
+  return productSocialFromApi(data);
+}
+
+/** Older reviews beyond the summary, newest first (10 per page). */
+export async function fetchProductReviewsPage(
+  productId: string,
+  page: number,
+): Promise<Paged<ProductReview>> {
+  const data = await request<ProductReview[] | PaginatedResponse<ProductReview>>(
+    withQuery(productReviewsPath(productId, "reviews/"), pageQuery(page)),
+    { auth: true },
+  );
+  return toPaged(data);
 }
 
 /** Create or update the signed-in user's review; returns the refreshed summary. */
@@ -1126,19 +1684,21 @@ export async function submitReview(
   productId: string,
   payload: { rating: number; body: string },
 ): Promise<ProductSocial> {
-  return request<ProductSocial>(`/api/reviews/products/${productId}/review/`, {
+  const data = await request<ApiProductSocial>(productReviewsPath(productId, "review/"), {
     method: "POST",
     body: payload,
     auth: true,
   });
+  return productSocialFromApi(data);
 }
 
 /** Remove the signed-in user's own review; returns the refreshed summary. */
 export async function deleteMyReview(productId: string): Promise<ProductSocial> {
-  return request<ProductSocial>(`/api/reviews/products/${productId}/review/`, {
+  const data = await request<ApiProductSocial>(productReviewsPath(productId, "review/"), {
     method: "DELETE",
     auth: true,
   });
+  return productSocialFromApi(data);
 }
 
 export interface AssistantCapabilities {

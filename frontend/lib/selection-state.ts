@@ -18,11 +18,28 @@ export function emptySelection(): SelectionState {
   return { favorites: [], favoriteProducts: {}, cart: {}, cartProducts: {} };
 }
 
-export function stockLimit(product?: Product): number {
+/**
+ * Most units of one product a cart line may hold. Mirrors the backend default
+ * CART_MAX_ITEM_QUANTITY: cart writes and checkout above it are refused.
+ */
+export const MAX_CART_LINE_QUANTITY = 10;
+
+/** Units the shop can sell right now, ignoring the per-line limit. */
+export function availableStock(product?: Product): number {
   if (product?.isAvailable === false || product?.isInStock === false) return 0;
   return typeof product?.stock === "number" && Number.isFinite(product.stock)
     ? Math.min(999, Math.max(0, Math.floor(product.stock)))
     : 999;
+}
+
+/** Most units of `product` one cart line can hold: stock, capped by the line limit. */
+export function stockLimit(product?: Product): number {
+  return Math.min(MAX_CART_LINE_QUANTITY, availableStock(product));
+}
+
+/** True when the per-line limit, not the stock, is what stops a line growing. */
+export function limitedByLineCap(product?: Product): boolean {
+  return availableStock(product) >= MAX_CART_LINE_QUANTITY;
 }
 
 export function selectionFrom(value: unknown): SelectionState {

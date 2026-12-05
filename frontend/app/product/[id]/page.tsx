@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { allowIndexing, privateRobots, productPath, siteOrigin } from "@/lib/seo";
+import { allowIndexing, productPath, siteOrigin } from "@/lib/seo";
 import ProductPageClient from "@/components/ProductPageClient";
 import { getProduct } from "./get-product";
 
@@ -9,10 +9,11 @@ interface Props {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { id } = await params;
-  const product = await getProduct(id);
-  if (!product || product.source !== "api") {
-    return { title: product?.name ?? "Bouquet unavailable", robots: privateRobots };
-  }
+  const result = await getProduct(id);
+  // During an outage keep the site defaults: a noindex here could drop a live
+  // product from search results because of a short backend failure.
+  if (result.status !== "found") return {};
+  const { product } = result;
   const path = productPath(id);
   return {
     title: `${product.name} - Bloom & Petal`,
@@ -31,9 +32,10 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function ProductPage({ params }: Props) {
   const { id } = await params;
-  const product = await getProduct(id);
+  const result = await getProduct(id);
+  const product = result.status === "found" ? result.product : null;
   const structuredData = allowIndexing &&
-    product?.source === "api" &&
+    product &&
     product.price > 0 && {
       "@context": "https://schema.org",
       "@type": "Product",
@@ -60,7 +62,12 @@ export default async function ProductPage({ params }: Props) {
           }}
         />
       )}
-      <ProductPageClient key={id} id={id} initialProduct={product} />
+      <ProductPageClient
+        key={id}
+        id={id}
+        initialProduct={product}
+        fetchedAt={result.status === "found" ? result.fetchedAt : null}
+      />
     </>
   );
 }

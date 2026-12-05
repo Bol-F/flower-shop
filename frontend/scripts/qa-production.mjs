@@ -34,9 +34,13 @@ try {
   process.exitCode = 1;
 } finally {
   if (server.listening) {
+    // The close callback can be dropped once Next's sockets are gone, which
+    // would leave this await unsettled and end the run with exit code 13.
+    let timer;
     const closed = new Promise((resolve) => server.close(resolve));
     server.closeAllConnections();
-    await closed;
+    await Promise.race([closed, new Promise((resolve) => (timer = setTimeout(resolve, 5_000)))]);
+    clearTimeout(timer);
   }
   await app.close();
 }

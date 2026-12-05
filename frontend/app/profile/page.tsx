@@ -3,8 +3,8 @@ import ProfileSettings from "@/components/ProfileSettings";
 import { privateRobots } from "@/lib/seo";
 
 export const metadata: Metadata = {
-  title: "Profile - Bloom & Petal",
-  description: "Customer preferences and staff workspace for Bloom & Petal.",
+  title: "Your account - Bloom & Petal",
+  description: "Your Bloom & Petal details, orders and favorites.",
   robots: privateRobots,
 };
 

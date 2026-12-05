@@ -5,9 +5,11 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
   ApiError,
+  OAUTH_DIFFERENT_BROWSER_MESSAGE,
   OfflineError,
   completeOAuth,
   completeOAuthLink,
+  hasPendingOAuthSignIn,
   type AuthUser,
   type OAuthProvider,
 } from "@/lib/api";
@@ -24,6 +26,42 @@ const providerLabels: Record<OAuthProvider, string> = {
 
 function isOAuthProvider(value: string): value is OAuthProvider {
   return value === "google" || value === "github" || value === "microsoft";
+}
+
+const fallbackErrorMessage = "The connection was not completed.";
+
+// Copy is owned by the frontend: anything else in the URL is attacker-controllable.
+const callbackErrorMessages: Record<string, string> = {
+  account_exists: "Sign in with your existing account, then connect this provider in Profile.",
+  account_inactive: "This account is not available.",
+  already_used: "This sign-in request has already been used. Start sign-in again.",
+  cancelled: "Sign-in was cancelled.",
+  email_required: "A usable email address is required to create an account.",
+  expired: "This request has expired. Please try again.",
+  identity_in_use: "This provider account is already connected to another account.",
+  invalid_profile: "The provider returned an incomplete profile. Try another sign-in method.",
+  invalid_request: "The sign-in request was incomplete. Start sign-in again.",
+  invalid_state: "The sign-in request could not be verified. Start sign-in again.",
+  invalid_token: "The provider's identity could not be verified. Please try again.",
+  legacy_identity_requires_link:
+    "Sign in with your existing account, then reconnect this provider in Profile.",
+  missing_code: "The provider did not return a sign-in code. Please try again.",
+  oauth_failed: "Sign-in could not be completed. Please try again.",
+  provider_already_linked: "This provider is already connected to your account.",
+  provider_configuration: "This sign-in provider is not available right now.",
+  provider_error: "The sign-in provider could not be reached. Please try again.",
+  provider_rejected: "The sign-in provider rejected the request. Please try again.",
+  provider_unavailable: "This sign-in provider is not available right now.",
+  rate_limited: "Too many sign-in attempts. Wait a minute, then start sign-in again.",
+  session_expired: "Please sign in again before connecting an account.",
+  unsupported_provider: "This sign-in provider is not supported.",
+  verified_email_required: "Sign in with email first, then connect this provider in Profile.",
+};
+
+function callbackErrorMessage(code: string) {
+  return Object.prototype.hasOwnProperty.call(callbackErrorMessages, code)
+    ? callbackErrorMessages[code]
+    : fallbackErrorMessage;
 }
 
 function safeNextPath(value: string) {
@@ -61,6 +99,7 @@ interface CallbackFailure {
 
 interface CallbackCredential {
   code: string;
+  clientChallenge: string;
   isLink: boolean;
   next: string;
   provider: string;
@@ -73,15 +112,7 @@ function retryableFailure(reason: unknown) {
   );
 }
 
-export default function OAuthCallbackClient({
-  error,
-  flow,
-  message,
-}: {
-  error: string;
-  flow: string;
-  message: string;
-}) {
+export default function OAuthCallbackClient({ error, flow }: { error: string; flow: string }) {
   const router = useRouter();
   const { setUser, setName, showToast } = useStore();
   const initialized = useRef(false);
@@ -92,7 +123,7 @@ export default function OAuthCallbackClient({
   const [failure, setFailure] = useState<CallbackFailure | null>(
     error
       ? {
-          message: message || "The connection was not completed.",
+          message: callbackErrorMessage(error),
           isLink: flow === "link",
           canRetry: false,
         }
@@ -105,6 +136,7 @@ export default function OAuthCallbackClient({
       const fragment = new URLSearchParams(window.location.hash.slice(1));
       const loginCode = (fragment.get("code") || "").trim();
       const accountLinkCode = (fragment.get("link_code") || "").trim();
+      const clientChallenge = (fragment.get("client_challenge") || "").trim();
 
       // Remove one-time credentials before any network request, navigation, or error rendering.
       window.history.replaceState(null, "", window.location.pathname);
@@ -116,9 +148,17 @@ export default function OAuthCallbackClient({
           isLink: Boolean(accountLinkCode) || flow === "link",
           canRetry: false,
         };
+      } else if (loginCode && !hasPendingOAuthSignIn(clientChallenge)) {
+        // Only a sign-in this tab started may replace its session (login CSRF).
+        invalidResponse.current = {
+          message: OAUTH_DIFFERENT_BROWSER_MESSAGE,
+          isLink: false,
+          canRetry: false,
+        };
       } else {
         credential.current = {
           code: accountLinkCode || loginCode,
+          clientChallenge,
           isLink: Boolean(accountLinkCode),
           next: fragment.get("next") || fallbackNextPath,
           provider: fragment.get("provider") || "",
@@ -138,7 +178,9 @@ export default function OAuthCallbackClient({
     if (exchange.current?.attempt !== retryAttempt) {
       exchange.current = {
         attempt: retryAttempt,
-        promise: pending.isLink ? completeOAuthLink(pending.code) : completeOAuth(pending.code),
+        promise: pending.isLink
+          ? completeOAuthLink(pending.code)
+          : completeOAuth(pending.code, pending.clientChallenge),
       };
     }
     void exchange.current.promise
@@ -150,9 +192,9 @@ export default function OAuthCallbackClient({
           const label = isOAuthProvider(pending.provider)
             ? providerLabels[pending.provider]
             : "Account";
-          showToast(`${label} is now connected.`);
+          showToast(`${label} is now connected.`, { tone: "success" });
         } else {
-          showToast(`Welcome, ${user.username}`);
+          showToast(`Welcome, ${user.username}`, { tone: "success" });
         }
         router.replace(destination);
       })

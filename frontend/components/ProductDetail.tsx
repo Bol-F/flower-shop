@@ -2,349 +2,271 @@
 
 /* eslint-disable @next/next/no-img-element */
 import Link from "next/link";
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { Product } from "@/lib/types";
-import { bouquetSizes, categories, products } from "@/lib/data";
 import { categoryName, copy } from "@/lib/i18n";
+import { limitedByLineCap, stockLimit } from "@/lib/selection-state";
 import { usePriceFormatter, useStore } from "@/lib/store";
 import BouquetArt from "./BouquetArt";
-import ProductCard from "./ProductCard";
 import ProductReviews from "./ProductReviews";
-import { BoltIcon, CameraIcon, HeartIcon, LeafIcon, MinusIcon, PlusIcon, StarIcon } from "./icons";
+import { HeartIcon, MinusIcon, PlusIcon, StarIcon } from "./icons";
+
+function fill(template: string, values: Record<string, string | number>) {
+  return template.replace(/\{(\w+)\}/g, (match, key: string) =>
+    key in values ? String(values[key]) : match,
+  );
+}
 
 export default function ProductDetail({ product }: { product: Product }) {
   const formatPrice = usePriceFormatter();
-  const { currency, language, favorites, toggleFavorite, addToCart, hydrated, cartSyncBlocked } =
-    useStore();
+  const {
+    currency,
+    language,
+    favorites,
+    toggleFavorite,
+    addToCart,
+    cart,
+    hydrated,
+    cartSyncBlocked,
+    setCategory,
+  } = useStore();
   const t = copy[language].detail;
-  const [sizeId, setSizeId] = useState<"S" | "M" | "L">("M");
-  // The 3 gallery shots map 1:1 to the S / M / L sizes, so choosing one keeps
-  // the other in sync. bouquetSizes is the single source for that ordering.
-  const [variant, setVariant] = useState(() =>
-    product.hasSizes ? bouquetSizes.findIndex((s) => s.id === "M") : 0,
-  );
+  const productCopy = copy[language].product;
+  const reviewsCopy = copy[language].reviews;
+  const quantityLabelId = useId();
+  const quantityHintId = useId();
   const [qty, setQty] = useState(1);
-
-  const chooseSize = (id: "S" | "M" | "L") => {
-    setSizeId(id);
-    setVariant(bouquetSizes.findIndex((s) => s.id === id));
-  };
-  const chooseVariant = (v: number) => {
-    setVariant(v);
-    if (product.hasSizes) setSizeId(bouquetSizes[v].id);
-  };
+  const [failedImage, setFailedImage] = useState<string | null>(null);
 
   const liked = favorites.includes(product.id);
-  const purchasable = product.isAvailable !== false && product.isInStock !== false;
-  const category = categories.find((c) => c.id === product.category);
-  const size = bouquetSizes.find((s) => s.id === sizeId)!;
-  const unitPrice = product.hasSizes ? Math.round(product.price * size.multiplier) : product.price;
-  const discount = product.oldPrice ? Math.round((1 - product.price / product.oldPrice) * 100) : 0;
+  const available = product.isAvailable !== false;
+  const purchasable = available && product.isInStock !== false;
+  const stock = typeof product.stock === "number" ? product.stock : null;
+  // A cart line holds at most stockLimit units (stock capped at the line limit), cart included.
+  const lineLimit = stockLimit(product);
+  const inCart = cart[product.id] ?? 0;
+  const addable = Math.max(0, lineLimit - inCart);
+  const quantity = Math.max(1, Math.min(qty, addable));
+  const canAdd = purchasable && addable > 0;
 
-  const similar = (product.source === "api" ? [] : products)
-    .filter((p) => p.id !== product.id)
-    .sort(
-      (a, b) =>
-        Number(b.category === product.category) - Number(a.category === product.category) ||
-        b.popularity - a.popularity,
-    )
-    .slice(0, 4);
+  const quantityHint = !purchasable
+    ? ""
+    : addable === 0
+      ? !limitedByLineCap(product)
+        ? t.qtyStockReached
+        : fill(t.qtyLimitReached, { count: inCart })
+      : inCart > 0
+        ? fill(t.qtyHintInCart, { count: inCart, max: addable })
+        : fill(t.qtyHint, { max: addable });
+
+  const availability = !available
+    ? t.notAvailable
+    : !purchasable
+      ? productCopy.outOfStock
+      : stock === null
+        ? t.inStock
+        : product.isLowStock
+          ? fill(t.lowStock, { count: stock })
+          : fill(t.stockCount, { count: stock });
 
   return (
-    <main className="mx-auto max-w-7xl px-4 py-8">
-      {/* breadcrumbs */}
+    <main className="mx-auto max-w-7xl px-4 py-8 sm:px-8">
       <nav aria-label={t.breadcrumb} className="text-sm text-stone">
         <ol className="flex flex-wrap items-center gap-1.5">
           <li>
-            <Link href="/" className="transition hover:text-blossomdeep">
+            <Link href="/" className="underline-offset-4 hover:text-pine hover:underline">
               {t.home}
             </Link>
           </li>
-          <li aria-hidden>/</li>
+          <li aria-hidden="true">/</li>
           <li>
-            <Link href="/#catalog" className="transition hover:text-blossomdeep">
-              {category ? categoryName(language, category.id) : t.catalog}
+            <Link
+              href="/#catalog"
+              onClick={() => setCategory(product.category)}
+              className="underline-offset-4 hover:text-pine hover:underline"
+            >
+              {categoryName(language, product.category)}
             </Link>
           </li>
-          <li aria-hidden>/</li>
-          <li className="font-semibold text-ink/80">{product.name}</li>
+          <li aria-hidden="true">/</li>
+          <li aria-current="page" className="text-ink">
+            {product.name}
+          </li>
         </ol>
       </nav>
 
-      <div className="mt-6 grid gap-8 lg:grid-cols-2">
-        {/* gallery */}
-        <div>
-          <div
-            className="relative aspect-[5/6] overflow-hidden rounded-[2rem] shadow-soft sm:aspect-[4/5] lg:aspect-square"
-            style={{ background: product.palette.backdrop }}
-          >
-            {product.image ? (
-              <img
-                src={product.image}
-                alt={product.name}
-                className="absolute inset-0 h-full w-full object-cover animate-fade-up"
-              />
-            ) : (
-              <BouquetArt
-                key={variant}
-                palette={product.palette}
-                variant={variant}
-                className="absolute inset-x-0 bottom-0 mx-auto h-[94%] animate-fade-up"
-              />
-            )}
-            <div className="absolute left-4 top-4 flex flex-col items-start gap-1.5">
-              {discount > 0 && (
-                <span className="rounded-full bg-berry px-3 py-1.5 text-xs font-bold text-white">
-                  Save {discount}%
-                </span>
-              )}
-              {product.isNew && (
-                <span className="rounded-full bg-mint px-3 py-1.5 text-xs font-bold text-leaf">
-                  {copy[language].product.new}
-                </span>
-              )}
-            </div>
-            <button
-              type="button"
-              aria-label={liked ? t.favoriteRemove : t.favoriteAdd}
-              aria-pressed={liked}
-              onClick={() => toggleFavorite(product)}
-              disabled={!hydrated || cartSyncBlocked}
-              className="absolute right-4 top-4 grid size-11 place-items-center rounded-full bg-card/90 shadow-soft backdrop-blur transition hover:scale-110 active:scale-90"
-            >
-              <HeartIcon
-                filled={liked}
-                className={`size-5 ${liked ? "animate-pop text-berry" : "text-stone"}`}
-              />
-            </button>
-          </div>
-
-          {/* thumbnails — different shots of the bouquet */}
-          {!product.image && (
-            <div className="mt-3 flex gap-3">
-              {[0, 1, 2].map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  aria-label={
-                    product.hasSizes
-                      ? `${t.size} ${bouquetSizes[v].id} / ${t.sizes[bouquetSizes[v].id]}`
-                      : `${t.angle} ${v + 1}`
-                  }
-                  aria-pressed={variant === v}
-                  onClick={() => chooseVariant(v)}
-                  className={`grid h-20 w-20 place-items-center overflow-hidden rounded-2xl transition hover:-translate-y-0.5 ${
-                    variant === v
-                      ? "ring-2 ring-blossomdeep ring-offset-2 ring-offset-paper"
-                      : "opacity-70 hover:opacity-100"
-                  }`}
-                  style={{ background: product.palette.backdrop }}
-                >
-                  <BouquetArt palette={product.palette} variant={v} className="h-16" />
-                </button>
-              ))}
-            </div>
+      <div className="mt-6 grid gap-8 lg:grid-cols-2 lg:gap-14">
+        <div
+          className="relative aspect-[4/5] overflow-hidden rounded-sm lg:aspect-square"
+          style={{ background: product.palette.backdrop }}
+        >
+          {product.image && failedImage !== product.image ? (
+            <img
+              src={product.image}
+              alt={product.name}
+              onError={() => setFailedImage(product.image ?? null)}
+              className="absolute inset-0 h-full w-full object-cover"
+            />
+          ) : (
+            <BouquetArt
+              palette={product.palette}
+              className="absolute inset-x-0 bottom-0 mx-auto h-[94%]"
+            />
           )}
+          {product.isNew && (
+            <span className="absolute left-3 top-3 rounded-sm bg-card px-2 py-0.5 text-xs font-semibold text-pine">
+              {productCopy.new}
+            </span>
+          )}
+          <button
+            type="button"
+            aria-label={liked ? t.favoriteRemove : t.favoriteAdd}
+            aria-pressed={liked}
+            onClick={() => toggleFavorite(product)}
+            disabled={!hydrated || cartSyncBlocked}
+            className="absolute right-3 top-3 grid size-11 place-items-center rounded-sm bg-card text-pine transition-colors hover:bg-mint disabled:opacity-60"
+          >
+            <HeartIcon
+              filled={liked}
+              className={`size-5 ${liked ? "animate-pop text-berry" : "text-stone"}`}
+            />
+          </button>
         </div>
 
-        {/* info column */}
-        <div>
-          <div className="flex items-center gap-2 text-sm">
-            <StarIcon className="size-4 text-blossom" />
-            <span className="font-bold">
-              {product.rating === null ? "No rating" : product.rating.toFixed(1)}
-            </span>
-            <span className="text-stone">
-              ({product.reviews} {t.reviews})
-            </span>
-            <span className="text-stone">/</span>
-            <span className="font-semibold text-ink/80">{product.shop}</span>
-          </div>
-
-          <h1 className="mt-2 font-display text-3xl font-bold leading-tight sm:text-4xl">
+        <div className="min-w-0">
+          <h1
+            tabIndex={-1}
+            className="text-balance font-display text-3xl leading-tight text-pinedeep focus:outline-none sm:text-4xl"
+          >
             {product.name}
           </h1>
 
-          {product.source === "mock" && (
-            <div className="mt-4 rounded-2xl border border-[#f5d79c] bg-[#fff8e7] px-4 py-3 text-sm font-semibold text-[#8a5a0a]">
-              Demo catalog item. Start the Django backend and run
-              <span className="font-extrabold"> python manage.py seed_demo </span>
-              to test live product data.
-            </div>
-          )}
-
-          <p className="mt-3 flex items-baseline gap-3">
-            <span className="text-3xl font-extrabold tracking-tight">
-              {formatPrice(unitPrice * qty, currency)}
-            </span>
-            {product.oldPrice && qty === 1 && !product.hasSizes && (
-              <span className="text-lg font-semibold text-stone line-through">
-                {formatPrice(product.oldPrice, currency)}
-              </span>
-            )}
-            {product.oldPrice && (product.hasSizes || qty > 1) && (
-              <span className="rounded-full bg-berrysoft px-2.5 py-1 text-xs font-bold text-berry">
-                Save {discount}% {t.discountToday}
-              </span>
+          <p className="mt-3 text-sm text-stone">
+            {product.rating !== null ? (
+              <a
+                href="#reviews"
+                className="inline-flex min-h-11 items-center gap-1.5 underline-offset-4 hover:text-pine hover:underline"
+              >
+                <StarIcon className="size-4 text-blossom" />
+                <span aria-hidden="true">
+                  <span className="font-semibold text-ink">{product.rating.toFixed(1)}</span>
+                  {" · "}
+                  {product.reviews === 1
+                    ? reviewsCopy.countOne
+                    : fill(reviewsCopy.count, { count: product.reviews })}
+                </span>
+                <span className="sr-only">
+                  {fill(product.reviews === 1 ? productCopy.ratingOne : productCopy.rating, {
+                    rating: product.rating.toFixed(1),
+                    count: product.reviews,
+                  })}
+                </span>
+              </a>
+            ) : (
+              <span className="inline-flex min-h-11 items-center">{productCopy.noReviews}</span>
             )}
           </p>
 
-          {/* delivery promise */}
-          <div className="mt-4 flex flex-wrap gap-2">
-            <span className="flex items-center gap-1.5 rounded-full bg-mint px-3.5 py-2 text-sm font-semibold text-leaf">
-              <BoltIcon className="size-4" />
-              {product.deliveryToday && product.deliveryMins !== null
-                ? t.deliveryToday.replace("{min}", String(product.deliveryMins))
-                : product.deliveryToday === false
-                  ? t.deliveryTomorrow
-                  : "Delivery estimate at checkout"}
-            </span>
-            <span className="flex items-center gap-1.5 rounded-full bg-blush px-3.5 py-2 text-sm font-semibold text-raspberry">
-              <CameraIcon className="size-4" />
-              {t.photo}
-            </span>
-            <span className="flex items-center gap-1.5 rounded-full bg-lilac px-3.5 py-2 text-sm font-semibold text-iris">
-              <LeafIcon className="size-4" />
-              {t.fresh}
-            </span>
-          </div>
+          <p className="mt-2 text-2xl font-semibold text-ink">
+            {formatPrice(product.price, currency)}
+          </p>
 
-          {/* size picker */}
-          {product.hasSizes && (
-            <div className="mt-6">
-              <p className="text-sm font-bold uppercase tracking-wider text-stone">{t.size}</p>
-              <div className="mt-2.5 flex gap-2.5">
-                {bouquetSizes.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    aria-pressed={sizeId === s.id}
-                    onClick={() => chooseSize(s.id)}
-                    className={`flex-1 rounded-2xl border-2 px-4 py-3 text-left transition active:scale-[0.98] ${
-                      sizeId === s.id
-                        ? "border-blossomdeep bg-blush/60"
-                        : "border-line bg-card hover:border-blossom"
-                    }`}
-                  >
-                    <span className="block text-sm font-bold">
-                      {s.id} / {t.sizes[s.id]}
-                    </span>
-                    <span className="mt-0.5 block text-sm font-semibold text-blossomdeep">
-                      {formatPrice(Math.round(product.price * s.multiplier), currency)}
-                    </span>
-                  </button>
-                ))}
+          <div className="mt-6 flex flex-wrap items-end gap-3">
+            <div>
+              <p id={quantityLabelId} className="text-sm text-stone">
+                {t.quantity}
+              </p>
+              <div
+                role="group"
+                aria-labelledby={quantityLabelId}
+                aria-describedby={quantityHint ? quantityHintId : undefined}
+                className="mt-1.5 flex items-center rounded-sm border border-line bg-card"
+              >
+                <button
+                  type="button"
+                  aria-label={t.qtyDecrease}
+                  onClick={() => setQty(Math.max(1, quantity - 1))}
+                  disabled={quantity <= 1}
+                  className="grid size-11 place-items-center text-pine transition-colors hover:bg-mint disabled:text-stone/60 disabled:hover:bg-transparent"
+                >
+                  <MinusIcon className="size-4" />
+                </button>
+                <output aria-live="polite" className="w-10 text-center font-semibold tabular-nums">
+                  {quantity}
+                </output>
+                <button
+                  type="button"
+                  aria-label={t.qtyIncrease}
+                  onClick={() => setQty(Math.min(addable, quantity + 1))}
+                  disabled={quantity >= addable}
+                  className="grid size-11 place-items-center text-pine transition-colors hover:bg-mint disabled:text-stone/60 disabled:hover:bg-transparent"
+                >
+                  <PlusIcon className="size-4" />
+                </button>
               </div>
-            </div>
-          )}
-
-          {/* qty + add to cart */}
-          <div className="mt-6 flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-1 rounded-full border border-line bg-card p-1.5">
-              <button
-                type="button"
-                aria-label={t.qtyDecrease}
-                onClick={() => setQty(Math.max(1, qty - 1))}
-                className="grid size-9 place-items-center rounded-full bg-blush text-raspberry transition hover:bg-blushdeep active:scale-90"
-              >
-                <MinusIcon className="size-4" />
-              </button>
-              <span className="w-8 text-center font-bold">{qty}</span>
-              <button
-                type="button"
-                aria-label={t.qtyIncrease}
-                onClick={() => setQty(qty + 1)}
-                className="grid size-9 place-items-center rounded-full bg-blush text-raspberry transition hover:bg-blushdeep active:scale-90"
-              >
-                <PlusIcon className="size-4" />
-              </button>
             </div>
 
             <button
               type="button"
-              disabled={!purchasable || !hydrated || cartSyncBlocked}
+              disabled={!canAdd || !hydrated || cartSyncBlocked}
               onClick={() => {
-                addToCart(product, qty);
+                addToCart(product, quantity);
                 setQty(1);
               }}
-              className="flex-1 rounded-full bg-blossomdeep px-8 py-4 text-sm font-bold text-white shadow-lift transition hover:-translate-y-0.5 hover:bg-raspberry active:translate-y-0 disabled:cursor-not-allowed disabled:bg-ink/20 disabled:text-stone disabled:shadow-none sm:flex-none sm:px-12"
+              className="min-h-12 flex-1 rounded-sm bg-pine px-8 text-sm font-semibold text-white transition-colors hover:bg-pinedeep disabled:cursor-not-allowed disabled:bg-line disabled:text-stone sm:flex-none"
             >
-              {purchasable ? t.addToCart : "Out of stock"} -{" "}
-              {formatPrice(unitPrice * qty, currency)}
+              {purchasable
+                ? `${t.addToCart} · ${formatPrice(product.price * quantity, currency)}`
+                : available
+                  ? productCopy.outOfStock
+                  : t.notAvailable}
             </button>
           </div>
+          {quantityHint && (
+            <p id={quantityHintId} className="mt-2 text-sm text-stone">
+              {quantityHint}
+            </p>
+          )}
 
-          <div className="mt-4 grid gap-2 rounded-3xl border border-line bg-card p-4 text-sm shadow-soft sm:grid-cols-3">
-            <div>
-              <p className="text-xs font-extrabold uppercase tracking-wider text-stone">
-                Availability
-              </p>
-              <p className="mt-1 font-bold text-ink">
-                {purchasable ? "Ready to order" : "Out of stock"}
-              </p>
+          <dl className="mt-8 divide-y divide-line border-y border-line text-sm">
+            <div className="grid gap-1 py-3 sm:grid-cols-[9rem_minmax(0,1fr)]">
+              <dt className="text-stone">{t.availability}</dt>
+              <dd className="text-ink">{availability}</dd>
             </div>
-            <div>
-              <p className="text-xs font-extrabold uppercase tracking-wider text-stone">Stock</p>
-              <p className="mt-1 font-bold text-ink">
-                {typeof product.stock === "number" ? `${product.stock} available` : "Live stock"}
-              </p>
+            <div className="grid gap-1 py-3 sm:grid-cols-[9rem_minmax(0,1fr)]">
+              <dt className="text-stone">{t.delivery}</dt>
+              <dd className="text-ink">{t.deliveryNote}</dd>
             </div>
-            <div>
-              <p className="text-xs font-extrabold uppercase tracking-wider text-stone">Checkout</p>
-              <p className="mt-1 font-bold text-ink">Available methods shown at checkout</p>
+            <div className="grid gap-1 py-3 sm:grid-cols-[9rem_minmax(0,1fr)]">
+              <dt className="text-stone">{t.payment}</dt>
+              <dd className="text-ink">{t.paymentNote}</dd>
             </div>
-          </div>
+            <div className="grid gap-1 py-3 sm:grid-cols-[9rem_minmax(0,1fr)]">
+              <dt className="text-stone">{t.soldBy}</dt>
+              <dd className="break-words text-ink">{product.shop}</dd>
+            </div>
+          </dl>
 
-          {/* description */}
-          <div className="mt-8 rounded-3xl bg-card p-6 shadow-soft">
-            <h2 className="font-display text-lg font-semibold">{t.about}</h2>
-            <p className="mt-2 text-sm leading-relaxed text-ink/80">{product.description}</p>
-            <h3 className="mt-5 text-sm font-bold uppercase tracking-wider text-stone">
-              {t.inside}
-            </h3>
-            <ul className="mt-2.5 flex flex-wrap gap-2">
-              {product.composition.map((item) => (
-                <li
-                  key={item}
-                  className="rounded-full bg-paper px-3.5 py-1.5 text-sm font-medium text-ink/80"
-                >
-                  {item}
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          {/* shop card */}
-          <div className="mt-4 flex items-center gap-4 rounded-3xl bg-card p-5 shadow-soft">
-            <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-blush font-display text-lg font-bold text-raspberry">
-              {product.shop.charAt(0)}
-            </span>
-            <div className="min-w-0">
-              <p className="truncate font-bold">{product.shop}</p>
-              <p className="text-xs text-stone">{t.shopMeta}</p>
-            </div>
-            <span className="ml-auto flex shrink-0 items-center gap-1 text-sm font-bold">
-              <StarIcon className="size-4 text-blossom" />
-              {product.rating === null ? "New" : product.rating.toFixed(1)}
-            </span>
-          </div>
+          <section className="mt-8">
+            <h2 className="font-display text-xl text-pinedeep">{t.about}</h2>
+            <p className="mt-2 text-pretty text-sm leading-relaxed text-ink/85">
+              {product.description}
+            </p>
+            {product.composition.length > 0 && (
+              <>
+                <h3 className="mt-5 text-sm font-semibold text-ink">{t.inside}</h3>
+                <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-ink/85 marker:text-bronze">
+                  {product.composition.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </section>
         </div>
       </div>
 
-      {/* reviews, ratings & likes */}
       <ProductReviews productId={product.id} />
-
-      {/* similar */}
-      {similar.length > 0 && (
-        <section aria-label={t.similar} className="mt-14">
-          <h2 className="font-display text-2xl font-semibold sm:text-3xl">{t.similar}</h2>
-          <div className="mt-5 grid grid-cols-2 gap-4 md:grid-cols-4">
-            {similar.map((p) => (
-              <ProductCard key={p.id} product={p} />
-            ))}
-          </div>
-        </section>
-      )}
     </main>
   );
 }

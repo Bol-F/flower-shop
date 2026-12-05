@@ -8,31 +8,45 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
+  type FocusEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   addCartItem,
   addWishlistItem,
+  ApiError,
+  apiErrorMessage,
   clearRemoteCart,
   fetchCart,
+  fetchCities,
   fetchPaymentConfiguration,
   fetchWishlist,
   loadAuth,
   mergeGuestSelections,
   logout as apiLogout,
+  logoutEverywhere,
+  refreshCurrentUser,
   removeCartItem,
   removeWishlistItem,
+  setRequestLanguage,
   subscribeAuth,
   updateCartItem,
   type ApiCart,
+  type ApiCity,
   type AuthUser,
+  type GuestSelectionMergeResult,
 } from "./api";
-import { apiProductToProduct, fallbackCatalogProducts } from "./catalog";
+import { apiProductToProduct } from "./catalog";
+import { servedCityName } from "./cities";
 import { formatPrice as formatCurrencyPrice, UZS_PER_USD } from "./currency";
-import { copy } from "./i18n";
+import { copy, fill } from "./i18n";
 import {
   emptySelection,
   hasSelections,
+  limitedByLineCap,
+  MAX_CART_LINE_QUANTITY,
   newGuestMerge,
   pendingSelection,
   readPendingGuestMerges,
@@ -77,15 +91,53 @@ export interface CartLine {
 }
 
 const STORAGE_KEY = "bloompetal:v1";
+const PROFILE_REFRESH_INTERVAL_MS = 60_000;
+const MAX_FAVORITES = 100;
+const MAX_CART_PRODUCTS = 100;
+
+type CartText = (typeof copy)[Language]["cart"];
+/** Store messages resolve against the current language when shown, so they follow a switch. */
+type StoreText = (text: CartText) => string;
+type CartErrorKind = "syncFailed" | "syncPending";
+
+export type ToastTone = "success" | "info" | "warning" | "error";
+
+export interface ToastOptions {
+  /** Defaults to "info". Errors stay until dismissed and are announced assertively. */
+  tone?: ToastTone;
+}
+
+interface Toast {
+  id: number;
+  message: string | StoreText;
+  tone: ToastTone;
+}
+
+/** null: stays until dismissed or replaced. */
+const TOAST_DURATION_MS: Record<ToastTone, number | null> = {
+  success: 4000,
+  info: 4000,
+  warning: 7000,
+  error: null,
+};
 
 interface StoreValue extends PersistedState {
+  /** False for the server render and the first client render (both use DEFAULTS). */
   hydrated: boolean;
+  /**
+   * "guest" or "account:<id>". Changes on sign-in, sign-out and account switch,
+   * never on token refresh or profile edits: key per-account UI on it so private
+   * component state is dropped with the account.
+   */
+  accountKey: string;
   paymentRate: number;
   syncPaymentRate: (rate: string) => void;
   /* backend account (null when browsing as guest) */
   user: AuthUser | null;
   setUser: (u: AuthUser | null) => void;
   signOut: () => void;
+  /** Revokes every session of the account; rejects (and keeps this session) on failure. */
+  signOutEverywhere: () => Promise<void>;
   /* catalog filters (session-only) */
   query: string;
   category: CategoryId | null;
@@ -110,14 +162,11 @@ interface StoreValue extends PersistedState {
   cartError: string;
   cartSyncBlocked: boolean;
   /* feedback */
-  showToast: (message: string) => void;
+  showToast: (message: string, options?: ToastOptions) => void;
+  dismissToast: () => void;
 }
 
 const StoreContext = createContext<StoreValue | null>(null);
-
-const fallbackProductById = new Map(
-  fallbackCatalogProducts.map((product) => [product.id, product]),
-);
 
 function hydratePersisted(raw: string | null, currentUserId: number | null): PersistedState {
   if (!raw) return DEFAULTS;
@@ -125,11 +174,10 @@ function hydratePersisted(raw: string | null, currentUserId: number | null): Per
   const selections = selectionFrom(parsed);
   const { cart, cartProducts } = selections;
 
+  // Very old snapshots stored bare ids. Without a product snapshot such a line
+  // can be neither shown nor ordered, and would only inflate the cart badge.
   for (const id of Object.keys(cart)) {
-    if (!cartProducts[id]) {
-      const fallback = fallbackProductById.get(id);
-      if (fallback) cartProducts[id] = fallback;
-    }
+    if (!cartProducts[id]) delete cart[id];
   }
 
   // v1 mixed guest and signed-in snapshots. If already signed in, treat that
@@ -156,6 +204,61 @@ function hydratePersisted(raw: string | null, currentUserId: number | null): Per
   };
 }
 
+/**
+ * Fold another tab's last write into this tab's state. Every guest tab shares
+ * one guest snapshot, because guest selections exist only in this browser.
+ * Account selections come from the server, so account tabs share preferences
+ * only. A snapshot of another owner is ignored: this tab first has to handle
+ * the auth change that produced it.
+ */
+function withStoredChanges(local: PersistedState, stored: PersistedState | null): PersistedState {
+  if (!stored || stored.selectionOwner !== local.selectionOwner) return local;
+  const shared: Partial<PersistedState> = {
+    currency: stored.currency,
+    language: stored.language,
+    city: stored.city,
+    name: stored.name,
+  };
+  if (local.selectionOwner === null) {
+    Object.assign(shared, {
+      favorites: stored.favorites,
+      favoriteProducts: stored.favoriteProducts,
+      cart: stored.cart,
+      cartProducts: stored.cartProducts,
+      guestSelectionId: stored.guestSelectionId,
+    });
+  }
+  const differs = (Object.keys(shared) as Array<keyof PersistedState>).some(
+    (key) => JSON.stringify(local[key]) !== JSON.stringify(shared[key]),
+  );
+  return differs ? { ...local, ...shared } : local;
+}
+
+function profilePreferences(user: AuthUser, previous: PersistedState) {
+  return {
+    city: user.city || previous.city,
+    currency: user.currency || previous.currency,
+    language: user.language || previous.language,
+  };
+}
+
+const TRANSIENT_CLIENT_ERRORS = new Set([401, 408, 425, 429]);
+
+/**
+ * The server refused this exact bundle and will refuse it again, e.g. a merge
+ * id already used for other contents. Auth, timeout and throttling responses
+ * are transient, like network errors and 5xx.
+ */
+function isPermanentMergeRejection(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status >= 400 &&
+    error.status < 500 &&
+    !TRANSIENT_CLIENT_ERRORS.has(error.status) &&
+    error.code !== "auth_changed"
+  );
+}
+
 function cartStateFromApi(cart: ApiCart): Pick<PersistedState, "cart" | "cartProducts"> {
   const quantities: Record<string, number> = {};
   const snapshots: Record<string, Product> = {};
@@ -167,6 +270,125 @@ function cartStateFromApi(cart: ApiCart): Pick<PersistedState, "cart" | "cartPro
   }
 
   return { cart: quantities, cartProducts: snapshots };
+}
+
+/* A modal <dialog> makes everything outside it inert, so toasts render inside
+ * the topmost one while it is open. */
+function isModalDialog(dialog: HTMLDialogElement): boolean {
+  try {
+    return dialog.matches(":modal");
+  } catch {
+    return false;
+  }
+}
+
+function topModalDialog(): HTMLDialogElement | null {
+  const open = document.querySelectorAll<HTMLDialogElement>("dialog[open]");
+  for (let index = open.length - 1; index >= 0; index -= 1) {
+    if (isModalDialog(open[index])) return open[index];
+  }
+  return null;
+}
+
+function noModalDialog(): HTMLDialogElement | null {
+  return null;
+}
+
+function subscribeModalDialogs(onChange: () => void): () => void {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.body, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeFilter: ["open"],
+  });
+  return () => observer.disconnect();
+}
+
+const TOAST_STYLES: Record<ToastTone, { card: string; badge: string; icon: string }> = {
+  success: { card: "bg-ink text-paper", badge: "bg-blossom text-white", icon: "✓" },
+  info: { card: "bg-ink text-paper", badge: "bg-stone text-white", icon: "i" },
+  warning: { card: "bg-ink text-paper", badge: "bg-bronze text-ink", icon: "!" },
+  error: {
+    card: "border border-berry bg-berrysoft text-berrydeep",
+    badge: "bg-berry text-white",
+    icon: "!",
+  },
+};
+
+function ToastMessage({ toast, text }: { toast: Toast; text: CartText }) {
+  const style = TOAST_STYLES[toast.tone];
+  return (
+    <span className="flex items-center gap-2.5" data-tone={toast.tone}>
+      <span
+        aria-hidden="true"
+        className={`grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-bold ${style.badge}`}
+      >
+        {style.icon}
+      </span>
+      <span>{typeof toast.message === "string" ? toast.message : toast.message(text)}</span>
+    </span>
+  );
+}
+
+/**
+ * Both live regions stay mounted (empty when idle) so a new message is a
+ * content change that screen readers announce. The dismiss control sits
+ * outside them so it is not read as part of the message.
+ */
+function ToastRegion({
+  toast,
+  text,
+  onDismiss,
+  onHold,
+  onRelease,
+}: {
+  toast: Toast | null;
+  text: CartText;
+  onDismiss: () => void;
+  onHold: (reason: "pointer" | "focus") => void;
+  onRelease: (reason: "pointer" | "focus") => void;
+}) {
+  return (
+    <div className="pointer-events-none fixed inset-x-0 bottom-6 z-50 flex justify-center px-4">
+      <div
+        className={
+          toast
+            ? `pointer-events-auto flex max-w-xl animate-fade-up items-center rounded-2xl py-2.5 pr-2 pl-4 text-sm font-semibold shadow-lift ${TOAST_STYLES[toast.tone].card}`
+            : undefined
+        }
+        onMouseEnter={() => onHold("pointer")}
+        onMouseLeave={() => onRelease("pointer")}
+        onFocus={() => onHold("focus")}
+        onBlur={(event: FocusEvent<HTMLDivElement>) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            onRelease("focus");
+          }
+        }}
+      >
+        <div role="status" aria-live="polite" aria-atomic="true">
+          {toast && toast.tone !== "error" ? (
+            <ToastMessage key={toast.id} toast={toast} text={text} />
+          ) : null}
+        </div>
+        <div role="alert" aria-live="assertive" aria-atomic="true">
+          {toast?.tone === "error" ? (
+            <ToastMessage key={toast.id} toast={toast} text={text} />
+          ) : null}
+        </div>
+        {toast ? (
+          <button
+            type="button"
+            onClick={onDismiss}
+            aria-label={text.dismissNotification}
+            className="ml-2 grid size-7 shrink-0 place-items-center rounded-full text-base leading-none opacity-80 transition hover:opacity-100 focus-visible:opacity-100"
+          >
+            <span aria-hidden="true">×</span>
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
 }
 
 export function StoreProvider({ children }: { children: ReactNode }) {
@@ -182,11 +404,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [refreshingCart, setRefreshingCart] = useState(false);
   const [pendingCartWrites, setPendingCartWrites] = useState(0);
   const cartLoading = refreshingCart || pendingCartWrites > 0;
-  const [cartError, setCartError] = useState("");
+  const [cartErrorKind, setCartErrorKind] = useState<CartErrorKind | null>(null);
   const [cartSyncBlocked, setCartSyncBlocked] = useState(false);
   const blockedRef = useRef(false);
   const sessionRef = useRef({ userId: null as number | null, generation: 0 });
   const initializedRef = useRef(false);
+  // False after this tab failed to persist: storage is then older than memory.
+  const storageCurrentRef = useRef(true);
+  const lastProfileRefresh = useRef(Number.NEGATIVE_INFINITY);
+  // One successful city list per page load; a failed request is retried later.
+  const servedCities = useRef<Promise<ApiCity[]> | null>(null);
   const pendingMemory = useRef(new Map<number, PendingGuestMerge[]>());
   const pendingStorageUnavailable = useRef(new Set<number>());
   const queueRef = useRef<Promise<unknown>>(Promise.resolve());
@@ -194,17 +421,46 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const wishlistRevision = useRef(0);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<CategoryId | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const toastRef = useRef<Toast | null>(null);
+  const toastSequence = useRef(0);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastHolds = useRef(new Set<"pointer" | "focus">());
+  const modalHost = useSyncExternalStore(subscribeModalDialogs, topModalDialog, noModalDialog);
 
-  const commit = useCallback((change: (previous: PersistedState) => PersistedState) => {
-    let next = change(persistedRef.current);
-    if (next.selectionOwner === null && !next.guestSelectionId && hasSelections(next)) {
-      next = { ...next, guestSelectionId: crypto.randomUUID() };
+  const readStoredSnapshot = useCallback((): PersistedState | null => {
+    if (!storageCurrentRef.current) return null;
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      return raw ? hydratePersisted(raw, loadAuth()?.user.id ?? null) : null;
+    } catch {
+      return null;
     }
-    persistedRef.current = next;
-    setPersisted(next);
   }, []);
+
+  const commit = useCallback(
+    (change: (previous: PersistedState) => PersistedState) => {
+      // Re-read before writing so this tab never overwrites another tab's newer edits.
+      const base = initializedRef.current
+        ? withStoredChanges(persistedRef.current, readStoredSnapshot())
+        : persistedRef.current;
+      let next = change(base);
+      if (next.selectionOwner === null && !next.guestSelectionId && hasSelections(next)) {
+        next = { ...next, guestSelectionId: crypto.randomUUID() };
+      }
+      persistedRef.current = next;
+      setPersisted(next);
+      if (!initializedRef.current) return;
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+        storageCurrentRef.current = true;
+      } catch {
+        // Keep checkout and sign-in usable when browser storage is unavailable.
+        storageCurrentRef.current = false;
+      }
+    },
+    [readStoredSnapshot],
+  );
 
   const blockCart = useCallback((blocked: boolean) => {
     blockedRef.current = blocked;
@@ -239,11 +495,76 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const showToast = useCallback((message: string) => {
-    setToast(message);
+  const dropPending = useCallback(
+    (userId: number, mergeId: string) => {
+      savePending(
+        userId,
+        readPending(userId).filter((item) => item.payload.merge_id !== mergeId),
+      );
+    },
+    [readPending, savePending],
+  );
+
+  const stopToastTimer = useCallback(() => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 2200);
+    toastTimer.current = null;
   }, []);
+
+  const startToastTimer = useCallback(() => {
+    stopToastTimer();
+    const current = toastRef.current;
+    const duration = current ? TOAST_DURATION_MS[current.tone] : null;
+    if (!current || duration === null || toastHolds.current.size) return;
+    toastTimer.current = setTimeout(() => {
+      toastTimer.current = null;
+      if (toastRef.current?.id !== current.id) return;
+      toastRef.current = null;
+      setToast(null);
+    }, duration);
+  }, [stopToastTimer]);
+
+  const dismissToast = useCallback(() => {
+    stopToastTimer();
+    toastHolds.current.clear();
+    toastRef.current = null;
+    setToast(null);
+  }, [stopToastTimer]);
+
+  const showToast = useCallback(
+    (message: string | StoreText, options?: ToastOptions) => {
+      toastSequence.current += 1;
+      const next: Toast = { id: toastSequence.current, message, tone: options?.tone ?? "info" };
+      toastRef.current = next;
+      setToast(next);
+      startToastTimer();
+    },
+    [startToastTimer],
+  );
+
+  const holdToast = useCallback(
+    (reason: "pointer" | "focus") => {
+      toastHolds.current.add(reason);
+      stopToastTimer();
+    },
+    [stopToastTimer],
+  );
+
+  const releaseToast = useCallback(
+    (reason: "pointer" | "focus") => {
+      if (!toastHolds.current.delete(reason)) return;
+      startToastTimer();
+    },
+    [startToastTimer],
+  );
+
+  useEffect(() => stopToastTimer, [stopToastTimer]);
+
+  useEffect(() => {
+    // Moving into or out of a dialog remounts the region; the old node never
+    // reports pointer leave or blur, so its holds must not keep the toast forever.
+    toastHolds.current.clear();
+    startToastTimer();
+  }, [modalHost, startToastTimer]);
 
   const applyUser = useCallback(
     (nextUser: AuthUser | null) => {
@@ -256,14 +577,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         wishlistRevision.current += 1;
         setRefreshingCart(false);
         setPendingCartWrites(0);
-        setCartError("");
+        setCartErrorKind(null);
         blockCart(nextId !== null);
+        // Feedback about the previous account must not stay on screen for the next one.
+        dismissToast();
       }
-      const previous = persistedRef.current;
+      const stored = readStoredSnapshot();
+      // Build the merge from the shared guest snapshot, which includes other tabs' edits.
+      const previous = withStoredChanges(persistedRef.current, stored);
+      // Another tab already moved this guest session into an account. This tab's
+      // stale guest copy must not become a second merge under the same id.
+      const claimedElsewhere =
+        previous.selectionOwner === null && stored !== null && stored.selectionOwner !== null;
       if (
         changed &&
         nextId !== null &&
         previous.selectionOwner === null &&
+        !claimedElsewhere &&
         hasSelections(previous)
       ) {
         const merge = newGuestMerge(previous, previous.guestSelectionId ?? crypto.randomUUID());
@@ -274,24 +604,27 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           }
         }
       }
-      commit((prev) => ({
-        ...prev,
-        ...(prev.selectionOwner === nextId
-          ? {}
-          : nextId === null
-            ? emptySelection()
-            : pendingSelection(readPending(nextId))),
-        selectionOwner: nextId,
-        guestSelectionId:
-          nextId === null && prev.selectionOwner === null ? prev.guestSelectionId : null,
-        name: nextUser?.username || (nextId === null ? "" : prev.name),
-        city: nextUser?.city || prev.city,
-        currency: nextUser?.currency || prev.currency,
-        language: nextUser?.language || prev.language,
-      }));
+      commit((prev) => {
+        const ownerChanged = prev.selectionOwner !== nextId;
+        return {
+          ...prev,
+          ...(ownerChanged
+            ? nextId === null
+              ? emptySelection()
+              : pendingSelection(readPending(nextId))
+            : {}),
+          selectionOwner: nextId,
+          guestSelectionId:
+            nextId === null && prev.selectionOwner === null ? prev.guestSelectionId : null,
+          name: nextUser?.username || (nextId === null ? "" : prev.name),
+          // Profile values seed the device preferences only when an account takes
+          // over; token refreshes and reloads keep the city/currency/language chosen here.
+          ...(ownerChanged && nextUser ? profilePreferences(nextUser, prev) : {}),
+        };
+      });
       setUserState(nextUser);
     },
-    [blockCart, commit, readPending, savePending],
+    [blockCart, commit, dismissToast, readPending, readStoredSnapshot, savePending],
   );
 
   type Session = typeof sessionRef.current;
@@ -316,10 +649,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [isCurrent],
   );
 
+  // The error (and its Retry action) stays until reloadCart succeeds: a later
+  // successful write does not repair the change that failed before it.
   const applyRemoteCart = useCallback(
     (cart: ApiCart) => {
       commit((prev) => ({ ...prev, ...cartStateFromApi(cart) }));
-      setCartError("");
     },
     [commit],
   );
@@ -327,6 +661,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const reloadCart = useCallback(async () => {
     const session = sessionRef.current;
     if (session.userId === null) return;
+    const userId = session.userId;
     const expectedCartRevision = cartRevision.current;
     const expectedWishlistRevision = wishlistRevision.current;
     await enqueue(session, async () => {
@@ -334,23 +669,33 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       try {
         let cart: ApiCart | undefined;
         let wishlist: Awaited<ReturnType<typeof fetchWishlist>> | undefined;
-        for (const pending of readPending(session.userId!)) {
+        let rejected = false;
+        for (const pending of readPending(userId)) {
           if (!isCurrent(session)) return;
-          const result = await mergeGuestSelections(pending.payload);
+          let result: GuestSelectionMergeResult;
+          try {
+            result = await mergeGuestSelections(pending.payload);
+          } catch (error) {
+            if (!isCurrent(session) || !isPermanentMergeRejection(error)) throw error;
+            // Retrying cannot succeed, and resending the bundle under a new id
+            // would add items a first, accepted merge already added.
+            dropPending(userId, pending.payload.merge_id);
+            rejected = true;
+            continue;
+          }
           if (!isCurrent(session)) return;
           // Only discard after confirmation. A lost response safely retries the
           // same merge id, never an additive POST for each guest cart item.
-          savePending(
-            session.userId!,
-            readPending(session.userId!).filter(
-              (item) => item.payload.merge_id !== pending.payload.merge_id,
-            ),
-          );
+          dropPending(userId, pending.payload.merge_id);
           cart = result.cart;
           wishlist = result.wishlist;
           if (result.adjusted_products.length || result.unavailable_products.length) {
-            showToast("Your saved selections were updated to match current stock.");
+            // Stock and the per-line limit both clamp merged quantities.
+            showToast((t) => t.selectionsAdjusted, { tone: "warning" });
           }
+        }
+        if (rejected) {
+          showToast((t) => t.selectionsRejected, { tone: "error" });
         }
         if (!cart || !wishlist) {
           const [remoteCart, remoteWishlist] = await Promise.allSettled([
@@ -360,7 +705,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (remoteCart.status === "rejected") throw remoteCart.reason;
           cart = remoteCart.value;
           if (remoteWishlist.status === "fulfilled") wishlist = remoteWishlist.value;
-          else if (isCurrent(session)) showToast("Could not sync wishlist with the server.");
+          else if (isCurrent(session)) {
+            showToast((t) => t.wishlistSyncFailed, { tone: "error" });
+          }
         }
         if (!isCurrent(session)) return;
         if (cartRevision.current === expectedCartRevision) applyRemoteCart(cart);
@@ -375,16 +722,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           }));
         }
         blockCart(false);
-        setCartError("");
+        setCartErrorKind(null);
       } catch {
         if (!isCurrent(session)) return;
         blockCart(true);
-        setCartError("Your selections are saved. Retry syncing before checkout.");
+        setCartErrorKind("syncPending");
       } finally {
         if (isCurrent(session)) setRefreshingCart(false);
       }
     });
-  }, [applyRemoteCart, blockCart, commit, enqueue, isCurrent, readPending, savePending, showToast]);
+  }, [applyRemoteCart, blockCart, commit, dropPending, enqueue, isCurrent, readPending, showToast]);
 
   useEffect(() => {
     let active = true;
@@ -422,8 +769,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     // Browser-only storage/auth hydration must follow the server's default render.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setHydrated(true);
-    return subscribeAuth(applyAuth);
-  }, [applyUser, commit]);
+    const syncFromOtherTab = (event: StorageEvent) => {
+      if (event.key !== STORAGE_KEY) return;
+      // Adopt without writing back, so two tabs never echo the same snapshot.
+      const next = withStoredChanges(persistedRef.current, readStoredSnapshot());
+      if (next === persistedRef.current) return;
+      persistedRef.current = next;
+      setPersisted(next);
+    };
+    window.addEventListener("storage", syncFromOtherTab);
+    const unsubscribe = subscribeAuth(applyAuth);
+    return () => {
+      unsubscribe();
+      window.removeEventListener("storage", syncFromOtherTab);
+    };
+  }, [applyUser, commit, readStoredSnapshot]);
 
   const userId = user?.id ?? null;
   useEffect(() => {
@@ -436,19 +796,70 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!hydrated) return;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(persisted));
-    } catch {
-      // Keep checkout and sign-in usable when browser storage is unavailable.
-    }
-  }, [persisted, hydrated]);
+    // The stored user is a login-time copy: re-read loyalty points and staff
+    // status on load and when the tab regains attention. The API layer writes a
+    // changed user through the auth listener above.
+    const refreshProfile = () => {
+      if (!loadAuth()) return;
+      const now = Date.now();
+      if (now - lastProfileRefresh.current < PROFILE_REFRESH_INTERVAL_MS) return;
+      lastProfileRefresh.current = now;
+      void refreshCurrentUser();
+    };
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") refreshProfile();
+    };
+    refreshProfile();
+    window.addEventListener("focus", refreshProfile);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => {
+      window.removeEventListener("focus", refreshProfile);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
+  }, [hydrated]);
+
+  const city = persisted.city;
+  useEffect(() => {
+    if (!hydrated) return;
+    // A stored or profile-saved city the API does not serve empties the catalog
+    // and blocks checkout. Normalize it once the served list is known; while the
+    // list cannot be loaded the stored choice stays as it is.
+    let active = true;
+    servedCities.current ??= fetchCities();
+    const request = servedCities.current;
+    request.then(
+      (cities) => {
+        if (!active) return;
+        const stored = persistedRef.current.city;
+        const next = servedCityName(cities, stored);
+        if (next === null || next === stored) return;
+        commit((prev) => (prev.city === stored ? { ...prev, city: next } : prev));
+      },
+      () => {
+        if (servedCities.current === request) servedCities.current = null;
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [city, commit, hydrated]);
 
   useEffect(() => {
+    // Before hydration the language is only the default, not the visitor's.
+    if (!hydrated) return;
     document.documentElement.lang = persisted.language.toLowerCase();
-  }, [persisted.language]);
+    // Server messages (stock, limits, validation) then arrive in the same language.
+    setRequestLanguage(persisted.language);
+  }, [hydrated, persisted.language]);
 
   const signOut = useCallback(() => {
-    apiLogout();
+    // Local auth is cleared synchronously; server-side revocation is best effort.
+    void apiLogout();
+    applyUser(null);
+  }, [applyUser]);
+
+  const signOutEverywhere = useCallback(async () => {
+    await logoutEverywhere();
     applyUser(null);
   }, [applyUser]);
 
@@ -472,16 +883,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (isCurrent(session) && cart && cartRevision.current === expectedRevision) {
             applyRemoteCart(cart);
           }
-        } catch {
+        } catch (error) {
           if (!isCurrent(session)) return;
           blockCart(true);
-          setCartError("Could not save your cart change. Retry syncing before checkout.");
+          if (error instanceof ApiError && error.status === 400) {
+            // The server refused this change (stock, the per-line limit, an
+            // unavailable product) and would refuse a retry too: say why and
+            // replace the optimistic local cart with the server's.
+            const reason = apiErrorMessage(error, "");
+            showToast((t) => reason || t.changeRefused, { tone: "warning" });
+            void reloadCart();
+            return;
+          }
+          setCartErrorKind("syncFailed");
         } finally {
           if (isCurrent(session)) setPendingCartWrites((count) => count - 1);
         }
       });
     },
-    [applyRemoteCart, blockCart, enqueue, isCurrent],
+    [applyRemoteCart, blockCart, enqueue, isCurrent, reloadCart, showToast],
   );
 
   const value = useMemo<StoreValue>(() => {
@@ -491,14 +911,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (typeof productOrId !== "string") return productOrId;
       return (
         persistedRef.current.cartProducts[productOrId] ??
-        persistedRef.current.favoriteProducts[productOrId] ??
-        fallbackProductById.get(productOrId)
+        persistedRef.current.favoriteProducts[productOrId]
       );
     };
 
     const canEditSelections = () => {
       if (sessionRef.current.userId === null || !blockedRef.current) return true;
-      showToast("Sync your saved selections before making more changes.");
+      showToast((t) => t.syncBeforeEditing, { tone: "error" });
       void reloadCart();
       return false;
     };
@@ -532,7 +951,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
 
     const cartLines = Object.entries(persisted.cart).flatMap(([id, qty]) => {
-      const product = persisted.cartProducts[id] ?? fallbackProductById.get(id);
+      const product = persisted.cartProducts[id];
       return product ? [{ product, qty, subtotal: product.price * qty }] : [];
     });
 
@@ -541,9 +960,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       paymentRate,
       syncPaymentRate,
       hydrated,
+      accountKey: user ? `account:${user.id}` : "guest",
       user,
       setUser,
       signOut,
+      signOutEverywhere,
       query,
       category,
       setQuery,
@@ -557,8 +978,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const product = productFor(productOrId);
         const id = typeof productOrId === "string" ? productOrId : productOrId.id;
         const willRemove = persistedRef.current.favorites.includes(id);
-        if (!willRemove && persistedRef.current.favorites.length >= 100) {
-          showToast("You can save up to 100 favorites.");
+        if (!willRemove && persistedRef.current.favorites.length >= MAX_FAVORITES) {
+          showToast((t) => fill(t.favoritesLimit, { count: MAX_FAVORITES }), { tone: "warning" });
           return;
         }
 
@@ -578,7 +999,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               if (willRemove) await removeWishlistItem(product.backendId!);
               else await addWishlistItem(product.backendId!);
             } catch {
-              if (isCurrent(session)) showToast("Could not sync wishlist with the server.");
+              if (isCurrent(session)) {
+                showToast((t) => t.wishlistSyncFailed, { tone: "error" });
+              }
             }
           });
         }
@@ -588,25 +1011,44 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         const product = productFor(productOrId);
         if (!product) return;
         const previousQty = persistedRef.current.cart[product.id] ?? 0;
-        if (previousQty === 0 && Object.keys(persistedRef.current.cart).length >= 100) {
-          showToast("Your cart can contain up to 100 different products.");
+        if (
+          previousQty === 0 &&
+          Object.keys(persistedRef.current.cart).length >= MAX_CART_PRODUCTS
+        ) {
+          showToast((t) => fill(t.productsLimit, { count: MAX_CART_PRODUCTS }), {
+            tone: "warning",
+          });
           return;
         }
         updateLocalCart(product, qty, "add");
         const addedQty = (persistedRef.current.cart[product.id] ?? 0) - previousQty;
+        // Which limit stopped the line: the shop's stock, or the per-line cap.
+        const capped = limitedByLineCap(product);
+        const limitValues = { count: MAX_CART_LINE_QUANTITY, name: product.name, qty: addedQty };
         if (addedQty <= 0) {
-          showToast("All available stock is already in your cart.");
+          showToast((t) => (capped ? fill(t.lineLimitReached, limitValues) : t.allStockInCart), {
+            tone: "warning",
+          });
           return;
         }
 
         if (user && product.backendId) {
           syncCartMutation(() => addCartItem(product.backendId!, addedQty));
         }
-        const text = copy[persisted.language].detail;
+        if (addedQty < Math.floor(qty)) {
+          showToast((t) => fill(capped ? t.addedUpToLimit : t.addedAllStock, limitValues), {
+            tone: "warning",
+          });
+          return;
+        }
+        const language = persistedRef.current.language;
+        const text = copy[language].detail;
         showToast(
-          (addedQty === 1 ? text.addedOne : text.addedMany)
-            .replace("{qty}", String(addedQty))
-            .replace("{name}", product.name),
+          fill(addedQty === 1 ? text.addedOne : text.addedMany, {
+            qty: addedQty,
+            name: product.name,
+          }),
+          { tone: "success" },
         );
       },
       setCartQty: (id, qty) => {
@@ -644,9 +1086,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       cartLines,
       cartCount: Object.values(persisted.cart).reduce((a, b) => a + b, 0),
       cartLoading,
-      cartError,
+      cartError: cartErrorKind ? copy[persisted.language].cart[cartErrorKind] : "",
       cartSyncBlocked,
       showToast,
+      dismissToast,
     };
   }, [
     persisted,
@@ -657,6 +1100,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setUser,
     setName,
     signOut,
+    signOutEverywhere,
     query,
     category,
     commit,
@@ -664,30 +1108,28 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     isCurrent,
     reloadCart,
     cartLoading,
-    cartError,
+    cartErrorKind,
     cartSyncBlocked,
     syncCartMutation,
     showToast,
+    dismissToast,
   ]);
+
+  const toastRegion = (
+    <ToastRegion
+      toast={toast}
+      text={copy[persisted.language].cart}
+      onDismiss={dismissToast}
+      onHold={holdToast}
+      onRelease={releaseToast}
+    />
+  );
 
   return (
     <StoreContext.Provider value={value}>
       {children}
-      {/* app-wide toast: one at a time, bottom center */}
-      {toast && (
-        <div
-          role="status"
-          className="fixed bottom-6 left-1/2 z-50 animate-fade-up"
-          style={{ "--fade-up-x": "-50%" } as React.CSSProperties}
-        >
-          <div className="flex items-center gap-2.5 rounded-full bg-ink px-5 py-3 text-sm font-semibold text-paper shadow-lift">
-            <span className="grid size-5 place-items-center rounded-full bg-blossom text-[11px] text-white">
-              ✓
-            </span>
-            {toast}
-          </div>
-        </div>
-      )}
+      {/* app-wide toast: one at a time, bottom center, inside an open modal dialog */}
+      {modalHost ? createPortal(toastRegion, modalHost) : toastRegion}
     </StoreContext.Provider>
   );
 }

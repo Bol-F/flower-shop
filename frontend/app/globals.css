@@ -20,7 +20,8 @@
   --color-pinedeep: #172c22;
   --color-leaf: #3f7250;
   --color-mint: #e5ebdd;
-  --color-iris: #75648f;
+  /* 5.45:1 on lilac; #75648f was 4.39:1 and failed for status badge text. */
+  --color-iris: #66567f;
   --color-lilac: #eee8f2;
   --color-skywash: #edf1f3;
   --color-ink: #242823;
@@ -39,30 +40,9 @@
   --shadow-lift: 0 16px 40px -18px rgb(36 40 35 / 0.22);
   --shadow-glow: 0 12px 34px -22px rgb(38 70 56 / 0.32);
 
-  --animate-float: float 7s ease-in-out infinite;
-  --animate-float-slow: float 11s ease-in-out infinite;
-  --animate-marquee: marquee 48s linear infinite;
   --animate-fade-up: fade-up 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
   --animate-pop: pop 0.4s cubic-bezier(0.34, 1.56, 0.64, 1) both;
-  --animate-sway: sway 5s ease-in-out infinite;
 
-  @keyframes float {
-    0%,
-    100% {
-      transform: translateY(0) rotate(0deg);
-    }
-    50% {
-      transform: translateY(-14px) rotate(8deg);
-    }
-  }
-  @keyframes marquee {
-    from {
-      transform: translateX(0);
-    }
-    to {
-      transform: translateX(-50%);
-    }
-  }
   @keyframes fade-up {
     from {
       opacity: 0;
@@ -82,15 +62,6 @@
     }
     100% {
       transform: scale(1);
-    }
-  }
-  @keyframes sway {
-    0%,
-    100% {
-      transform: rotate(-4deg);
-    }
-    50% {
-      transform: rotate(5deg);
     }
   }
 }
@@ -113,20 +84,6 @@ body {
 ::selection {
   background: var(--color-petal);
   color: var(--color-pinedeep);
-}
-
-/* hide horizontal scrollbars on chip rows while keeping them scrollable */
-.no-scrollbar {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
-}
-.no-scrollbar::-webkit-scrollbar {
-  display: none;
-}
-
-/* reviews marquee pauses while the user reads */
-.marquee-track:hover {
-  animation-play-state: paused;
 }
 
 @media (prefers-reduced-motion: reduce) {

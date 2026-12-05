@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { apiCategoryToCategory, apiProductToProduct, loadCatalogProducts } from "./catalog";
+import {
+  apiCategoryToCategory,
+  apiProductToProduct,
+  loadCatalogProducts,
+  productFromDetail,
+} from "./catalog";
 import type { ApiCategory, ApiProductListItem } from "./api";
 
 const roses: ApiCategory = {
@@ -84,6 +89,37 @@ describe("catalog API adapter", () => {
     expect(product.reviews).toBe(8);
     expect(product.oldPrice).toBeUndefined();
     expect(product.palette.petals.length).toBeGreaterThan(0);
+  });
+
+  it("keeps the vendor's city slug for filters and its name for display", () => {
+    const product = apiProductToProduct(
+      apiProduct({ city_name: "Tashkent", city_slug: "tashkent" }),
+    );
+    expect(product.city).toBe("tashkent");
+    expect(product.cityName).toBe("Tashkent");
+    expect(apiProductToProduct(apiProduct()).cityName).toBeNull();
+  });
+
+  it("does not invent discounts, delivery times or an ingredient list", () => {
+    const product = productFromDetail({
+      ...apiProduct(),
+      category: roses,
+      description: "Seven red roses. Wrapped in kraft paper.",
+      stock: 3,
+      low_stock_threshold: 2,
+      updated_at: "2026-09-21T12:00:00Z",
+    });
+
+    expect(product).toMatchObject({
+      oldPrice: undefined,
+      deliveryMins: null,
+      deliveryToday: null,
+      composition: [],
+      description: "Seven red roses. Wrapped in kraft paper.",
+      category: "roses",
+      stock: 3,
+      source: "api",
+    });
   });
 
   it("derives a category slug when only the category name is present", () => {

@@ -22,7 +22,10 @@ export interface Product {
   rating: number | null;
   reviews: number;
   category: CategoryId;
+  /** City slug, used for catalog filters. */
   city?: string | null;
+  /** City display name, e.g. where the vendor delivers from. */
+  cityName?: string | null;
   vendor?: string | null;
   /** courier estimate when ordering now */
   deliveryMins: number | null;
@@ -49,22 +52,6 @@ export interface Category {
   tint: string;
 }
 
-export interface Review {
-  id: string;
-  name: string;
-  date: string;
-  rating: number;
-  text: string;
-  shop: string;
-  palette: BouquetPalette;
-}
-
 export type Currency = "USD" | "UZS";
 
 export type Language = "EN" | "RU" | "UZ";
-
-export interface BouquetSize {
-  id: "S" | "M" | "L";
-  label: string;
-  multiplier: number;
-}

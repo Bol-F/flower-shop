@@ -6,6 +6,7 @@ import { StrictMode, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OfflineError } from "@/lib/api";
 import OAuthCallbackClient from "./OAuthCallbackClient";
+import OAuthCallbackPage from "./page";
 
 const mocks = vi.hoisted(() => {
   const replace = vi.fn();
@@ -43,8 +44,17 @@ const user = {
 const defaultProps: ComponentProps<typeof OAuthCallbackClient> = {
   error: "",
   flow: "",
-  message: "",
 };
+const verifiersKey = "bloompetal:oauth-verifiers:v1";
+const challenge = "c".repeat(43);
+
+/** Record that this tab started the sign-in identified by `challenge`. */
+function startedSignIn(clientChallenge = challenge) {
+  sessionStorage.setItem(
+    verifiersKey,
+    JSON.stringify({ [clientChallenge]: { verifier: "v".repeat(43), createdAt: Date.now() } }),
+  );
+}
 
 function renderCallback(overrides: Partial<ComponentProps<typeof OAuthCallbackClient>> = {}) {
   return render(<OAuthCallbackClient {...defaultProps} {...overrides} />);
@@ -53,6 +63,8 @@ function renderCallback(overrides: Partial<ComponentProps<typeof OAuthCallbackCl
 describe("OAuthCallbackClient", () => {
   beforeEach(() => {
     window.history.replaceState(null, "", "/auth/callback");
+    sessionStorage.clear();
+    startedSignIn();
     vi.clearAllMocks();
     mocks.completeOAuth.mockResolvedValue(user);
     mocks.completeOAuthLink.mockResolvedValue(user);
@@ -64,7 +76,7 @@ describe("OAuthCallbackClient", () => {
   });
 
   it("shows a safe cancellation error and a retry link", () => {
-    renderCallback({ error: "cancelled", message: "Sign-in was cancelled." });
+    renderCallback({ error: "cancelled" });
     expect(screen.getByRole("alert")).toHaveTextContent("Sign-in was cancelled.");
     expect(screen.getByRole("link", { name: /return to sign in/i })).toHaveAttribute(
       "href",
@@ -72,17 +84,87 @@ describe("OAuthCallbackClient", () => {
     );
   });
 
+  it("never renders error text supplied in the callback URL", async () => {
+    const injected = "Your account is locked. Verify your card by calling +998 00 000 00 00.";
+    render(
+      await OAuthCallbackPage({
+        searchParams: Promise.resolve({ error: "x", message: injected }),
+      }),
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent("The connection was not completed.");
+    expect(screen.queryByText(/locked|calling/i)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      "account_exists",
+      "Sign in with your existing account, then connect this provider in Profile.",
+    ],
+    ["invalid_request", "The sign-in request was incomplete. Start sign-in again."],
+    ["rate_limited", "Too many sign-in attempts. Wait a minute, then start sign-in again."],
+    ["__proto__", "The connection was not completed."],
+    ["toString", "The connection was not completed."],
+  ])("maps the %s error code to frontend copy", (code, copy) => {
+    renderCallback({ error: code });
+    expect(screen.getByRole("alert")).toHaveTextContent(copy);
+  });
+
+  it.each([
+    ["no client challenge", "/auth/callback#code=attacker-code"],
+    [
+      "an unknown challenge",
+      `/auth/callback#code=attacker-code&client_challenge=${"x".repeat(43)}`,
+    ],
+    [
+      "a verifier smuggled in the URL",
+      `/auth/callback#code=attacker-code&client_challenge=${"x".repeat(43)}&client_verifier=${"v".repeat(43)}`,
+    ],
+  ])("refuses a sign-in code this tab did not start (%s)", async (_name, url) => {
+    window.history.replaceState(null, "", url);
+
+    renderCallback();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This sign-in was started in a different browser or tab. Start sign-in again.",
+    );
+    expect(window.location.hash).toBe("");
+    expect(mocks.completeOAuth).not.toHaveBeenCalled();
+    expect(mocks.setUser).not.toHaveBeenCalled();
+  });
+
+  it("refuses a sign-in code when the pending attempt expired", async () => {
+    sessionStorage.setItem(
+      verifiersKey,
+      JSON.stringify({
+        [challenge]: { verifier: "v".repeat(43), createdAt: Date.now() - 16 * 60 * 1000 },
+      }),
+    );
+    window.history.replaceState(
+      null,
+      "",
+      `/auth/callback#code=late-code&client_challenge=${challenge}`,
+    );
+
+    renderCallback();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("different browser or tab");
+    expect(mocks.completeOAuth).not.toHaveBeenCalled();
+  });
+
   it("strips a fragment code before exchanging it and completes sign-in", async () => {
     window.history.replaceState(
       null,
       "",
-      "/auth/callback#code=one-time-login&next=%2Forders%3Fview%3Dcurrent",
+      `/auth/callback#code=one-time-login&client_challenge=${challenge}&next=%2Forders%3Fview%3Dcurrent`,
     );
     const replaceState = vi.spyOn(window.history, "replaceState");
 
     renderCallback();
 
-    await waitFor(() => expect(mocks.completeOAuth).toHaveBeenCalledWith("one-time-login"));
+    await waitFor(() =>
+      expect(mocks.completeOAuth).toHaveBeenCalledWith("one-time-login", challenge),
+    );
     expect(replaceState).toHaveBeenCalledWith(null, "", "/auth/callback");
     expect(replaceState.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.completeOAuth.mock.invocationCallOrder[0],
@@ -90,6 +172,7 @@ describe("OAuthCallbackClient", () => {
     expect(window.location.hash).toBe("");
     expect(mocks.setUser).toHaveBeenCalledWith(user);
     expect(mocks.setName).toHaveBeenCalledWith("Petal Friend");
+    expect(mocks.showToast).toHaveBeenCalledWith("Welcome, Petal Friend", { tone: "success" });
     expect(mocks.replace).toHaveBeenCalledWith("/orders?view=current");
   });
 
@@ -113,13 +196,17 @@ describe("OAuthCallbackClient", () => {
     await waitFor(() => expect(mocks.completeOAuthLink).toHaveBeenCalledWith("one-time-link"));
     expect(mocks.completeOAuth).not.toHaveBeenCalled();
     expect(mocks.setUser).toHaveBeenCalledWith(user);
-    expect(mocks.showToast).toHaveBeenCalledWith("Google is now connected.");
+    expect(mocks.showToast).toHaveBeenCalledWith("Google is now connected.", { tone: "success" });
     expect(mocks.replace).toHaveBeenCalledWith("/profile");
   });
 
   it("shows a recoverable error when the one-time exchange fails", async () => {
     mocks.completeOAuth.mockRejectedValueOnce(new Error("This sign-in link has expired."));
-    window.history.replaceState(null, "", "/auth/callback#code=expired-code");
+    window.history.replaceState(
+      null,
+      "",
+      `/auth/callback#code=expired-code&client_challenge=${challenge}`,
+    );
 
     renderCallback();
 
@@ -132,7 +219,7 @@ describe("OAuthCallbackClient", () => {
     window.history.replaceState(
       null,
       "",
-      "/auth/callback#code=retry-code&next=%2Fprofile%3Ftab%3Dsecurity",
+      `/auth/callback#code=retry-code&client_challenge=${challenge}&next=%2Fprofile%3Ftab%3Dsecurity`,
     );
 
     renderCallback();
@@ -141,7 +228,7 @@ describe("OAuthCallbackClient", () => {
     expect(window.location.hash).toBe("");
     fireEvent.click(retry);
     await waitFor(() => expect(mocks.completeOAuth).toHaveBeenCalledTimes(2));
-    expect(mocks.completeOAuth).toHaveBeenLastCalledWith("retry-code");
+    expect(mocks.completeOAuth).toHaveBeenLastCalledWith("retry-code", challenge);
     expect(mocks.replace).toHaveBeenCalledWith("/profile?tab=security");
   });
 
@@ -149,12 +236,12 @@ describe("OAuthCallbackClient", () => {
     window.history.replaceState(
       null,
       "",
-      "/auth/callback#code=safe-code&next=%2Fsearch%3Fq%3Da%252Fb",
+      `/auth/callback#code=safe-code&client_challenge=${challenge}&next=%2Fsearch%3Fq%3Da%252Fb`,
     );
 
     renderCallback();
 
-    await waitFor(() => expect(mocks.completeOAuth).toHaveBeenCalledWith("safe-code"));
+    await waitFor(() => expect(mocks.completeOAuth).toHaveBeenCalledWith("safe-code", challenge));
     expect(mocks.replace).toHaveBeenCalledWith("/search?q=a%2Fb");
   });
 
@@ -167,7 +254,11 @@ describe("OAuthCallbackClient", () => {
   });
 
   it.each(["code", "link_code"])("exchanges %s once under StrictMode", async (kind) => {
-    window.history.replaceState(null, "", `/auth/callback#${kind}=single-use-code`);
+    window.history.replaceState(
+      null,
+      "",
+      `/auth/callback#${kind}=single-use-code&client_challenge=${challenge}`,
+    );
     render(
       <StrictMode>
         <OAuthCallbackClient {...defaultProps} />
@@ -199,12 +290,12 @@ describe("OAuthCallbackClient", () => {
     window.history.replaceState(
       null,
       "",
-      `/auth/callback#code=safe-code&next=${encodeURIComponent(unsafeNext)}`,
+      `/auth/callback#code=safe-code&client_challenge=${challenge}&next=${encodeURIComponent(unsafeNext)}`,
     );
 
     renderCallback();
 
-    await waitFor(() => expect(mocks.completeOAuth).toHaveBeenCalledWith("safe-code"));
+    await waitFor(() => expect(mocks.completeOAuth).toHaveBeenCalledWith("safe-code", challenge));
     expect(mocks.replace).toHaveBeenCalledWith("/profile");
   });
 });

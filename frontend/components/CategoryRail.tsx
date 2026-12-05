@@ -1,32 +1,32 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { fallbackCatalogCategories, loadCatalogCategories } from "@/lib/catalog";
-import { categoryName } from "@/lib/i18n";
+import { categoryName, copy } from "@/lib/i18n";
 import { useStore } from "@/lib/store";
+import type { Category } from "@/lib/types";
 
-export default function CategoryRail() {
+/** Live category filters. Renders an empty band of the same height while loading. */
+export default function CategoryRail({
+  categories,
+  loading = false,
+}: {
+  categories: Category[];
+  loading?: boolean;
+}) {
   const { category, setCategory, language } = useStore();
-  const [categories, setCategories] = useState(fallbackCatalogCategories);
+  const t = copy[language].catalog;
 
-  useEffect(() => {
-    let active = true;
-    loadCatalogCategories()
-      .then((items) => {
-        if (active) setCategories(items);
-      })
-      .catch(() => {
-        if (active) setCategories(fallbackCatalogCategories);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+  if (loading && categories.length === 0)
+    return (
+      <div aria-hidden="true" className="mx-auto max-w-[1440px] px-4 sm:px-8">
+        <div className="h-[3.375rem] border-y border-line" />
+      </div>
+    );
+  if (categories.length === 0) return null;
 
   return (
     <nav
       id="collections"
-      aria-label="Categories"
+      aria-label={t.categoriesLabel}
       className="mx-auto max-w-[1440px] scroll-mt-20 px-4 sm:px-8"
     >
       <ul className="flex overflow-x-auto border-y border-line px-1 py-1 lg:justify-between">
@@ -39,7 +39,12 @@ export default function CategoryRail() {
                 aria-pressed={active}
                 onClick={() => {
                   setCategory(active ? null : cat.id);
-                  document.getElementById("catalog")?.scrollIntoView({ behavior: "smooth" });
+                  const reduceMotion = window.matchMedia(
+                    "(prefers-reduced-motion: reduce)",
+                  ).matches;
+                  document
+                    .getElementById("catalog")
+                    ?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth" });
                 }}
                 className={`min-h-11 whitespace-nowrap px-4 font-display text-base focus-visible:outline-offset-[-3px] sm:px-5 lg:w-full ${active ? "bg-pine text-white hover:bg-pinedeep" : "text-pinedeep hover:bg-mint"}`}
               >

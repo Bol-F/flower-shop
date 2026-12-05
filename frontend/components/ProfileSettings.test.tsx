@@ -1,9 +1,17 @@
 // @vitest-environment jsdom
 
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fallbackCatalogProducts } from "@/lib/catalog";
+import {
+  ApiError,
+  OfflineError,
+  type ApiCity,
+  type ApiOrder,
+  type ApiProductDetail,
+  type AuthUser,
+} from "@/lib/api";
+import { palettes } from "@/lib/data";
 import type { Product } from "@/lib/types";
 import ProfileSettings from "./ProfileSettings";
 
@@ -12,8 +20,19 @@ const mocks = vi.hoisted(() => ({
   fetchOrders: vi.fn(),
   fetchOAuthProviders: vi.fn(),
   fetchProducts: vi.fn(),
+  fetchProduct: vi.fn(),
+  fetchCities: vi.fn(),
   login: vi.fn(),
   register: vi.fn(),
+  updateProfile: vi.fn(),
+  changePassword: vi.fn(),
+  logoutEverywhere: vi.fn(),
+  startOAuthLink: vi.fn(),
+  unlinkOAuthProvider: vi.fn(),
+  refreshCurrentUser: vi.fn(),
+  initializePayment: vi.fn(),
+  leaveFor: vi.fn(),
+  staffModuleLoaded: vi.fn(),
   push: vi.fn(),
   replace: vi.fn(),
 }));
@@ -30,9 +49,24 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   fetchOrders: mocks.fetchOrders,
   fetchOAuthProviders: mocks.fetchOAuthProviders,
   fetchProducts: mocks.fetchProducts,
+  fetchProduct: mocks.fetchProduct,
+  fetchCities: mocks.fetchCities,
   login: mocks.login,
   register: mocks.register,
+  updateProfile: mocks.updateProfile,
+  changePassword: mocks.changePassword,
+  logoutEverywhere: mocks.logoutEverywhere,
+  startOAuthLink: mocks.startOAuthLink,
+  unlinkOAuthProvider: mocks.unlinkOAuthProvider,
+  refreshCurrentUser: mocks.refreshCurrentUser,
+  initializePayment: mocks.initializePayment,
 }));
+vi.mock("./account/navigation", () => ({ leaveFor: mocks.leaveFor }));
+// The factory runs only when the module is imported, which shows whether it was downloaded.
+vi.mock("./staff/StaffWorkspace", () => {
+  mocks.staffModuleLoaded();
+  return { default: () => <h1>Staff workspace</h1> };
+});
 vi.mock("./ProductCard", () => ({
   default: ({ product }: { product: Product }) => (
     <article data-testid="favorite-product" data-backend-id={product.backendId}>
@@ -41,13 +75,59 @@ vi.mock("./ProductCard", () => ({
   ),
 }));
 
+const tashkent: ApiCity = {
+  id: 1,
+  name: "Tashkent",
+  slug: "tashkent",
+  country: "Uzbekistan",
+  currency: "UZS",
+  is_active: true,
+  default_delivery_fee: "0",
+  free_delivery_threshold: "0",
+};
+
+const customer: AuthUser = {
+  id: 1,
+  username: "Customer",
+  email: "customer@example.test",
+  is_staff: false,
+  loyalty_points: 0,
+  city: "Tashkent",
+  currency: "USD",
+  language: "EN",
+  phone: "",
+  address: "",
+  bio: "",
+  date_joined: "2026-10-19",
+  has_password: true,
+  social_identities: [],
+};
+
 const apiRose: Product = {
-  ...fallbackCatalogProducts[0],
   id: "real-api-rose",
   backendId: 741,
   slug: "real-api-rose",
   name: "Real API Rose",
+  shop: "Studio",
   price: 87,
+  rating: null,
+  reviews: 0,
+  category: "roses",
+  city: "tashkent",
+  vendor: "studio",
+  deliveryMins: null,
+  deliveryToday: null,
+  isNew: false,
+  popularity: 0,
+  description: "Roses.",
+  composition: [],
+  hasSizes: false,
+  palette: palettes.red,
+  image: null,
+  stock: 5,
+  isAvailable: true,
+  isInStock: true,
+  isLowStock: false,
   source: "api",
 };
 const apiTulip: Product = {
@@ -59,49 +139,131 @@ const apiTulip: Product = {
   price: 42,
 };
 
+function customerStore(user: Partial<AuthUser> = {}, overrides: Record<string, unknown> = {}) {
+  return {
+    hydrated: true,
+    user: { ...customer, ...user },
+    name: "Customer",
+    city: "Tashkent",
+    currency: "USD",
+    language: "EN",
+    paymentRate: 13000,
+    favorites: [],
+    favoriteProducts: {},
+    setUser: vi.fn(),
+    signOut: vi.fn(),
+    setName: vi.fn(),
+    setCity: vi.fn(),
+    setCurrency: vi.fn(),
+    setLanguage: vi.fn(),
+    showToast: vi.fn(),
+    reloadCart: vi.fn(),
+    toggleFavorite: vi.fn(),
+    ...overrides,
+  };
+}
+
+function productDetail(overrides: Partial<ApiProductDetail> = {}): ApiProductDetail {
+  return {
+    id: 743,
+    name: "Live Peony",
+    slug: "live-peony",
+    price: "55.00",
+    image: null,
+    category_name: "Peonies",
+    city_name: "Tashkent",
+    city_slug: "tashkent",
+    vendor_name: "Studio",
+    vendor_slug: "studio",
+    stock_quantity: 4,
+    is_available: true,
+    is_in_stock: true,
+    is_low_stock: false,
+    stock_status: "in_stock",
+    rating_average: null,
+    rating_count: 0,
+    description: "Peonies.",
+    category: null,
+    stock: 4,
+    low_stock_threshold: 2,
+    created_at: "2026-10-01T10:00:00Z",
+    updated_at: "2026-10-01T10:00:00Z",
+    ...overrides,
+  };
+}
+
+function order(overrides: Partial<ApiOrder> = {}): ApiOrder {
+  return {
+    id: 51,
+    status: "pending",
+    status_display: "Pending",
+    status_timeline: [],
+    user_email: customer.email,
+    user_username: customer.username,
+    city_name: "Tashkent",
+    city_slug: "tashkent",
+    vendor_name: null,
+    vendor_slug: null,
+    subtotal_price: "40.00",
+    total_price: "40.00",
+    shipping_address: "Amir Temur 1",
+    phone: "+998901234567",
+    payment_method: "card",
+    payment_method_display: "Card",
+    payment_status: "unpaid",
+    payment_status_display: "Unpaid",
+    payment_provider: "payme",
+    payment_reference: "",
+    paid_at: null,
+    promo_code: null,
+    discount_amount: "0.00",
+    loyalty_points_earned: 0,
+    delivery_address: "Amir Temur 1",
+    delivery_lat: null,
+    delivery_lng: null,
+    delivery_date: "2026-12-06",
+    delivery_time_slot: "morning",
+    delivery_time_slot_display: "09:00-12:00",
+    delivery_zone: null,
+    delivery_requires_confirmation: false,
+    assigned_courier_id: null,
+    assigned_courier_name: null,
+    courier_assigned_at: null,
+    courier_picked_up_at: null,
+    delivered_at: null,
+    recipient_name: "",
+    recipient_phone: "",
+    gift_note: "",
+    call_recipient_before_delivery: false,
+    delivery_fee: "0.00",
+    notes: "",
+    items: [],
+    notification_logs: [],
+    latest_payment: null,
+    created_at: "2026-12-05T10:00:00Z",
+    updated_at: "2026-12-05T10:00:00Z",
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.fetchOrders.mockResolvedValue([]);
+  mocks.fetchOAuthProviders.mockResolvedValue([]);
+  mocks.fetchCities.mockResolvedValue([tashkent]);
+  mocks.refreshCurrentUser.mockResolvedValue(null);
+});
+
+afterEach(cleanup);
+
+async function settleProfile() {
+  await waitFor(() => expect(screen.getByText("No orders yet")).toBeInTheDocument());
+}
+
 describe("profile favorites", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
-    mocks.fetchOrders.mockResolvedValue([]);
-    mocks.fetchOAuthProviders.mockResolvedValue([]);
-    mocks.store = {
-      user: {
-        id: 1,
-        username: "Customer",
-        email: "customer@example.test",
-        is_staff: false,
-        loyalty_points: 0,
-        city: "Tashkent",
-        currency: "USD",
-        language: "EN",
-        phone: "",
-        address: "",
-        bio: "",
-        date_joined: "2026-10-19",
-      },
-      name: "Customer",
-      city: "Tashkent",
-      currency: "USD",
-      language: "EN",
-      paymentRate: 13000,
-      favorites: [],
-      favoriteProducts: {},
-      setUser: vi.fn(),
-      signOut: vi.fn(),
-      setName: vi.fn(),
-      setCity: vi.fn(),
-      setCurrency: vi.fn(),
-      setLanguage: vi.fn(),
-      showToast: vi.fn(),
-      reloadCart: vi.fn(),
-    };
+    mocks.store = customerStore();
   });
-
-  afterEach(cleanup);
-
-  async function settleProfile() {
-    await waitFor(() => expect(screen.getByText("No orders yet")).toBeInTheDocument());
-  }
 
   it("renders real saved API products in favorites order without fetching the catalog", async () => {
     mocks.store.favorites = [apiTulip.id, apiRose.id];
@@ -119,25 +281,45 @@ describe("profile favorites", () => {
     expect(mocks.fetchProducts).not.toHaveBeenCalled();
   });
 
-  it("prefers a real API snapshot over a matching demo product", async () => {
-    const demo = fallbackCatalogProducts[0];
-    mocks.store.favorites = [demo.id];
-    mocks.store.favoriteProducts = { [demo.id]: { ...apiRose, id: demo.id } };
+  it("never shows bundled sample data for a favorite the shop does not sell", async () => {
+    // An id saved by an older build that matches a sample product in lib/data.ts.
+    mocks.store.favorites = ["pink-rose-harmony"];
+    mocks.fetchProduct.mockRejectedValue(new ApiError(404, { detail: "Not found." }));
     render(<ProfileSettings />);
     await settleProfile();
 
-    expect(screen.getByTestId("favorite-product")).toHaveTextContent("Real API Rose: 87");
-    expect(screen.getByTestId("favorite-product")).toHaveAttribute("data-backend-id", "741");
+    expect(await screen.findByText("1 saved bouquet is no longer sold.")).toBeInTheDocument();
+    expect(mocks.fetchProduct).toHaveBeenCalledWith("pink-rose-harmony");
+    expect(screen.queryByTestId("favorite-product")).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/Pink Rose Harmony|4\.9|\(214\)/);
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove from favorites" }));
+    expect(mocks.store.toggleFavorite).toHaveBeenCalledWith("pink-rose-harmony");
   });
 
-  it("retains legacy offline favorites and ignores unresolvable ids", async () => {
-    const demo = fallbackCatalogProducts[0];
-    mocks.store.favorites = ["unknown-product-id", demo.id];
+  it("looks up a favorite saved without a product in the live catalog", async () => {
+    mocks.store.favorites = ["live-peony"];
+    mocks.fetchProduct.mockResolvedValue(productDetail());
     render(<ProfileSettings />);
-    await settleProfile();
 
-    expect(screen.getAllByTestId("favorite-product")).toHaveLength(1);
-    expect(screen.getByTestId("favorite-product")).toHaveTextContent(demo.name);
+    expect(await screen.findByTestId("favorite-product")).toHaveTextContent("Live Peony: 55");
+    expect(screen.getByTestId("favorite-product")).toHaveAttribute("data-backend-id", "743");
+    expect(screen.queryByText("No favorites yet")).not.toBeInTheDocument();
+  });
+
+  it("offers a retry when a saved favorite cannot be loaded", async () => {
+    mocks.store.favorites = ["live-peony"];
+    mocks.fetchProduct.mockRejectedValueOnce(new OfflineError());
+    mocks.fetchProduct.mockResolvedValueOnce(productDetail());
+    render(<ProfileSettings />);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("We couldn't load 1 saved bouquet.");
+    expect(screen.queryByText("No favorites yet")).not.toBeInTheDocument();
+    fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByTestId("favorite-product")).toHaveTextContent("Live Peony: 55");
+    expect(mocks.fetchProduct).toHaveBeenCalledTimes(2);
   });
 
   it("removes an unfavorited product immediately even when its snapshot remains cached", async () => {
@@ -154,15 +336,46 @@ describe("profile favorites", () => {
   });
 });
 
+describe("profile routing", () => {
+  it("shows a neutral placeholder, not the sign-up form, before saved sign-in is read", () => {
+    mocks.store = customerStore({}, { hydrated: false, user: null });
+    render(<ProfileSettings />);
+
+    expect(screen.getByRole("status")).toHaveTextContent("Loading your account");
+    expect(screen.queryByRole("heading", { name: "Create an account" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Password/)).not.toBeInTheDocument();
+    expect(mocks.fetchOAuthProviders).not.toHaveBeenCalled();
+    expect(mocks.fetchOrders).not.toHaveBeenCalled();
+  });
+
+  it("does not download the staff workspace for shoppers", async () => {
+    mocks.store = customerStore();
+    render(<ProfileSettings />);
+    await settleProfile();
+
+    expect(mocks.staffModuleLoaded).not.toHaveBeenCalled();
+    expect(screen.queryByText("Staff workspace")).not.toBeInTheDocument();
+  });
+
+  it("loads the staff workspace on demand for staff accounts", async () => {
+    mocks.store = customerStore({ is_staff: true });
+    render(<ProfileSettings />);
+
+    expect(await screen.findByRole("heading", { name: "Staff workspace" })).toBeInTheDocument();
+    expect(mocks.staffModuleLoaded).toHaveBeenCalledTimes(1);
+    expect(mocks.fetchOrders).not.toHaveBeenCalled();
+  });
+});
+
 describe("public authentication", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
     mocks.fetchOAuthProviders.mockResolvedValue([
       { id: "google", enabled: true },
       { id: "github", enabled: true },
       { id: "microsoft", enabled: false },
     ]);
     mocks.store = {
+      hydrated: true,
       user: null,
       language: "EN",
       currency: "USD",
@@ -174,8 +387,6 @@ describe("public authentication", () => {
       showToast: vi.fn(),
     };
   });
-
-  afterEach(cleanup);
 
   it.each(["login", "register"] as const)(
     "keeps normal %s and configured social sign-in without publishing demo credentials",
@@ -191,7 +402,7 @@ describe("public authentication", () => {
       expect(document.body).not.toHaveTextContent(/Demo accounts|demo12345/);
       expect(document.body).not.toHaveTextContent(/customer@example\.com|staff@example\.com/);
       if (initialMode === "register") {
-        expect(screen.getByLabelText(/^Confirm Password/)).toBeInTheDocument();
+        expect(screen.getByLabelText(/^Confirm password/)).toBeInTheDocument();
       }
     },
   );
@@ -207,12 +418,650 @@ describe("public authentication", () => {
     fireEvent.change(screen.getByLabelText(/^Password/), {
       target: { value: "customer-selected-password" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Sign In" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
 
     await waitFor(() =>
       expect(mocks.login).toHaveBeenCalledWith("buyer@example.test", "customer-selected-password"),
     );
     expect(mocks.store.setUser).toHaveBeenCalledWith(user);
     expect(mocks.push).toHaveBeenCalledWith("/");
+  });
+
+  it("announces a rejected sign-in and marks the credentials invalid", async () => {
+    mocks.login.mockRejectedValue(
+      new ApiError(401, { detail: "No active account found with the given credentials" }),
+    );
+    render(<ProfileSettings initialMode="login" />);
+
+    fireEvent.change(screen.getByLabelText(/^Email/), { target: { value: "a@example.test" } });
+    fireEvent.change(screen.getByLabelText(/^Password/), { target: { value: "wrong-pass" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("No active account found with the given credentials");
+    for (const field of [screen.getByLabelText(/^Email/), screen.getByLabelText(/^Password/)]) {
+      expect(field).toHaveAttribute("aria-invalid", "true");
+      expect(field.getAttribute("aria-describedby")).toBe(alert.id);
+    }
+  });
+
+  it("explains a connection failure without mentioning the backend", async () => {
+    mocks.login.mockRejectedValue(new OfflineError());
+    render(<ProfileSettings initialMode="login" />);
+    fireEvent.change(screen.getByLabelText(/^Email/), { target: { value: "a@example.test" } });
+    fireEvent.change(screen.getByLabelText(/^Password/), { target: { value: "password-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Check your internet connection");
+    expect(alert).not.toHaveTextContent(/backend/i);
+  });
+
+  it("flags only the password fields when they do not match", async () => {
+    render(<ProfileSettings initialMode="register" />);
+    fireEvent.change(screen.getByLabelText(/^Username/), { target: { value: "Rose" } });
+    fireEvent.change(screen.getByLabelText(/^Email/), { target: { value: "r@example.test" } });
+    fireEvent.change(screen.getByLabelText(/^Password/), { target: { value: "first-pass" } });
+    fireEvent.change(screen.getByLabelText(/^Confirm password/), {
+      target: { value: "second-pass" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create account" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The passwords don't match");
+    expect(screen.getByLabelText(/^Password/)).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByLabelText(/^Confirm password/)).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByLabelText(/^Email/)).not.toHaveAttribute("aria-invalid");
+    expect(mocks.register).not.toHaveBeenCalled();
+  });
+
+  it("identifies input purposes for password managers and autofill", () => {
+    const { unmount } = render(<ProfileSettings initialMode="login" />);
+    expect(screen.getByLabelText(/^Email/)).toHaveAttribute("autocomplete", "email");
+    expect(screen.getByLabelText(/^Password/)).toHaveAttribute("autocomplete", "current-password");
+    unmount();
+
+    render(<ProfileSettings initialMode="register" />);
+    expect(screen.getByLabelText(/^Username/)).toHaveAttribute("autocomplete", "nickname");
+    expect(screen.getByLabelText(/^Email/)).toHaveAttribute("autocomplete", "email");
+    expect(screen.getByLabelText(/^Password/)).toHaveAttribute("autocomplete", "new-password");
+    expect(screen.getByLabelText(/^Confirm password/)).toHaveAttribute(
+      "autocomplete",
+      "new-password",
+    );
+    expect(screen.getByLabelText(/^Phone/)).toHaveAttribute("autocomplete", "tel");
+  });
+
+  it("gives the sign-in email the same full width as the password", () => {
+    render(<ProfileSettings initialMode="login" />);
+    const emailField = screen.getByLabelText(/^Email/).parentElement;
+    const passwordField = screen.getByLabelText(/^Password/).parentElement;
+    expect(emailField?.className).toContain("col-span-2");
+    expect(passwordField?.className).toContain("col-span-2");
+  });
+});
+
+describe("profile details", () => {
+  it("offers only the delivery cities the shop serves", async () => {
+    mocks.fetchCities.mockResolvedValue([tashkent]);
+    mocks.store = customerStore();
+    render(<ProfileSettings />);
+
+    const select = screen.getByLabelText("Delivery city");
+    await waitFor(() => expect(mocks.fetchCities).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(
+        within(select)
+          .getAllByRole("option")
+          .map((option) => option.textContent),
+      ).toEqual(["Tashkent"]),
+    );
+    expect(select).toHaveValue("Tashkent");
+  });
+
+  it("does not apply a city before it is saved, then saves the chosen city", async () => {
+    const samarkand = { ...tashkent, id: 2, name: "Samarkand", slug: "samarkand" };
+    mocks.fetchCities.mockResolvedValue([tashkent, samarkand]);
+    mocks.updateProfile.mockImplementation(async (patch: Partial<AuthUser>) => ({
+      ...customer,
+      ...patch,
+    }));
+    mocks.store = customerStore();
+    render(<ProfileSettings />);
+
+    const select = screen.getByLabelText("Delivery city");
+    await waitFor(() => expect(within(select).getAllByRole("option")).toHaveLength(2));
+    fireEvent.change(select, { target: { value: "Samarkand" } });
+    expect(mocks.store.setCity).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(mocks.updateProfile).toHaveBeenCalledWith(
+        expect.objectContaining({ city: "Samarkand" }),
+      ),
+    );
+    await waitFor(() => expect(mocks.store.setCity).toHaveBeenCalledWith("Samarkand"));
+    expect(mocks.store.showToast).toHaveBeenCalledWith("Profile saved", { tone: "success" });
+  });
+
+  it("saves the city and language picked in the header after the page opened", async () => {
+    const samarkand = { ...tashkent, id: 2, name: "Samarkand", slug: "samarkand" };
+    mocks.fetchCities.mockResolvedValue([tashkent, samarkand]);
+    mocks.updateProfile.mockImplementation(async (patch: Partial<AuthUser>) => ({
+      ...customer,
+      ...patch,
+    }));
+    mocks.store = customerStore();
+    const { rerender } = render(<ProfileSettings />);
+    await settleProfile();
+    await waitFor(() =>
+      expect(within(screen.getByLabelText("Delivery city")).getAllByRole("option")).toHaveLength(2),
+    );
+
+    // The header's city and language switches change the store while /profile is open.
+    mocks.store = { ...mocks.store, city: "Samarkand", language: "RU" };
+    rerender(<ProfileSettings />);
+    expect(screen.getByLabelText("Delivery city")).toHaveValue("Samarkand");
+    expect(screen.getByLabelText("Language")).toHaveValue("RU");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(mocks.updateProfile).toHaveBeenCalledTimes(1));
+    expect(mocks.updateProfile.mock.calls[0][0]).toMatchObject({
+      city: "Samarkand",
+      language: "RU",
+      currency: "USD",
+    });
+    await waitFor(() => expect(mocks.store.setLanguage).toHaveBeenCalledWith("RU"));
+    expect(mocks.store.setLanguage).not.toHaveBeenCalledWith("EN");
+    expect(mocks.store.setCity).not.toHaveBeenCalledWith("Tashkent");
+  });
+
+  it("lets a later header choice replace an unsaved choice in the form", async () => {
+    mocks.updateProfile.mockImplementation(async (patch: Partial<AuthUser>) => ({
+      ...customer,
+      ...patch,
+    }));
+    mocks.store = customerStore();
+    const { rerender } = render(<ProfileSettings />);
+    await settleProfile();
+
+    fireEvent.change(screen.getByLabelText("Language"), { target: { value: "UZ" } });
+    fireEvent.change(screen.getByLabelText("Currency"), { target: { value: "UZS" } });
+    // Then the header switches the language only.
+    mocks.store = { ...mocks.store, language: "RU" };
+    rerender(<ProfileSettings />);
+    expect(screen.getByLabelText("Language")).toHaveValue("RU");
+    expect(screen.getByLabelText("Currency")).toHaveValue("UZS");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(mocks.updateProfile).toHaveBeenCalledTimes(1));
+    expect(mocks.updateProfile.mock.calls[0][0]).toMatchObject({ language: "RU", currency: "UZS" });
+  });
+
+  it("keeps a header change made while the save was in flight", async () => {
+    let finish!: (user: AuthUser) => void;
+    mocks.updateProfile.mockReturnValue(new Promise<AuthUser>((resolve) => (finish = resolve)));
+    mocks.store = customerStore();
+    const { rerender } = render(<ProfileSettings />);
+    await settleProfile();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(mocks.updateProfile).toHaveBeenCalledTimes(1));
+    mocks.store = { ...mocks.store, language: "UZ" };
+    rerender(<ProfileSettings />);
+    finish({ ...customer, language: "EN" });
+
+    await waitFor(() => expect(mocks.store.setUser).toHaveBeenCalled());
+    expect(mocks.store.setLanguage).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Language")).toHaveValue("UZ");
+  });
+
+  it("flags a saved city the shop no longer serves and blocks saving it", async () => {
+    mocks.fetchCities.mockResolvedValue([tashkent]);
+    mocks.store = customerStore({ city: "Bukhara" }, { city: "Bukhara" });
+    render(<ProfileSettings />);
+
+    const select = screen.getByLabelText("Delivery city");
+    await screen.findByText(/We don't deliver to Bukhara yet/);
+    expect(select).toHaveAttribute("aria-invalid", "true");
+    expect(within(select).getByRole("option", { name: "Bukhara (not available)" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Choose a delivery city");
+    expect(mocks.updateProfile).not.toHaveBeenCalled();
+  });
+
+  it("keeps the current city when the city list cannot load", async () => {
+    mocks.fetchCities.mockRejectedValue(new OfflineError());
+    mocks.updateProfile.mockResolvedValue(customer);
+    mocks.store = customerStore();
+    render(<ProfileSettings />);
+
+    await screen.findByText(/couldn't load the list of cities/);
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(mocks.updateProfile).toHaveBeenCalled());
+    expect(mocks.updateProfile.mock.calls[0][0]).not.toHaveProperty("city");
+  });
+
+  it("announces a save error and ties it to the field it concerns", async () => {
+    mocks.updateProfile.mockRejectedValue(
+      new ApiError(400, { phone: ["Enter a valid phone number."] }),
+    );
+    mocks.store = customerStore();
+    render(<ProfileSettings />);
+    await waitFor(() => expect(mocks.fetchCities).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Enter a valid phone number.");
+    const phone = screen.getByLabelText("Phone");
+    expect(phone).toHaveAttribute("aria-invalid", "true");
+    expect(phone).toHaveAttribute("aria-describedby", alert.id);
+    expect(phone).toHaveAttribute("autocomplete", "tel");
+    expect(screen.getByLabelText("Your name")).toHaveAttribute("autocomplete", "name");
+    expect(screen.getByLabelText("Delivery address")).toHaveAttribute(
+      "autocomplete",
+      "street-address",
+    );
+  });
+
+  it("uses plain language instead of developer notes", async () => {
+    mocks.store = customerStore();
+    render(<ProfileSettings />);
+    await settleProfile();
+
+    expect(document.body).not.toHaveTextContent(/\bAPI\b/);
+    expect(document.body).not.toHaveTextContent(/saved on this device/i);
+    expect(document.body).not.toHaveTextContent(/\$49/);
+  });
+});
+
+describe("password and sessions", () => {
+  it("keeps the shopper signed in after changing the password", async () => {
+    mocks.changePassword.mockResolvedValue(undefined);
+    mocks.store = customerStore();
+    render(<ProfileSettings />);
+
+    const current = screen.getByLabelText("Current password");
+    const next = screen.getByLabelText("New password");
+    const confirm = screen.getByLabelText("Confirm new password");
+    expect(current).toHaveAttribute("autocomplete", "current-password");
+    expect(next).toHaveAttribute("autocomplete", "new-password");
+    expect(confirm).toHaveAttribute("autocomplete", "new-password");
+
+    fireEvent.change(current, { target: { value: "old-password" } });
+    fireEvent.change(next, { target: { value: "new-password-1" } });
+    fireEvent.change(confirm, { target: { value: "new-password-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Change password" }));
+
+    await waitFor(() =>
+      expect(mocks.changePassword).toHaveBeenCalledWith({
+        old_password: "old-password",
+        new_password: "new-password-1",
+        new_password_confirm: "new-password-1",
+      }),
+    );
+    await waitFor(() => expect(current).toHaveValue(""));
+    expect(mocks.store.showToast).toHaveBeenCalledWith(
+      "Password changed. Other devices are now signed out.",
+      { tone: "success" },
+    );
+    expect(mocks.store.signOut).not.toHaveBeenCalled();
+    expect(mocks.store.setUser).not.toHaveBeenCalledWith(null);
+  });
+
+  it("announces a wrong current password on that field", async () => {
+    mocks.changePassword.mockRejectedValue(
+      new ApiError(400, { old_password: ["Current password is incorrect."] }),
+    );
+    mocks.store = customerStore();
+    render(<ProfileSettings />);
+
+    fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "nope" } });
+    fireEvent.change(screen.getByLabelText("New password"), { target: { value: "new-pass-1" } });
+    fireEvent.change(screen.getByLabelText("Confirm new password"), {
+      target: { value: "new-pass-1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Change password" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Current password is incorrect.");
+    expect(screen.getByLabelText("Current password")).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByLabelText("New password")).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("does not offer a password change to accounts without a password", async () => {
+    mocks.store = customerStore({
+      has_password: false,
+      social_identities: [{ provider: "google", email: "c@gmail.test", email_verified: true }],
+    });
+    render(<ProfileSettings />);
+
+    expect(screen.queryByLabelText("Current password")).not.toBeInTheDocument();
+    expect(screen.getByText(/You sign in with Google/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign out of all devices" })).toBeInTheDocument();
+  });
+
+  it("signs out of all devices after confirmation", async () => {
+    mocks.logoutEverywhere.mockResolvedValue(undefined);
+    mocks.store = customerStore();
+    render(<ProfileSettings />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Sign out of all devices" }));
+    expect(mocks.logoutEverywhere).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Yes, sign out everywhere" }));
+
+    await waitFor(() => expect(mocks.logoutEverywhere).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mocks.store.setUser).toHaveBeenCalledWith(null));
+    // Other devices keep their current access token (up to an hour); do not promise more.
+    expect(mocks.store.showToast).toHaveBeenCalledWith(
+      "You're signed out. Other devices are signed out within an hour.",
+      { tone: "success" },
+    );
+    expect(document.body).not.toHaveTextContent(/signed out on all devices/i);
+  });
+
+  it("says how long other devices stay signed in and when a password change is faster", () => {
+    mocks.store = customerStore();
+    const { unmount } = render(<ProfileSettings />);
+    expect(screen.getByText(/Other devices are signed out within an hour/)).toHaveTextContent(
+      /change your password instead/,
+    );
+    unmount();
+
+    mocks.store = customerStore({
+      has_password: false,
+      social_identities: [{ provider: "google", email: "c@gmail.test", email_verified: true }],
+    });
+    render(<ProfileSettings />);
+    expect(screen.getByText(/Other devices are signed out within an hour/)).not.toHaveTextContent(
+      /password/,
+    );
+  });
+
+  it("moves focus into the confirmation and back to the trigger on cancel", async () => {
+    mocks.store = customerStore();
+    render(<ProfileSettings />);
+
+    const trigger = screen.getByRole("button", { name: "Sign out of all devices" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Yes, sign out everywhere" })).toHaveFocus(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Keep me signed in" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Sign out of all devices" })).toHaveFocus(),
+    );
+  });
+
+  it("keeps focus on the confirmation while signing out is in progress", async () => {
+    let fail!: (error: unknown) => void;
+    mocks.logoutEverywhere.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+    mocks.store = customerStore();
+    render(<ProfileSettings />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Sign out of all devices" }));
+    const confirm = await screen.findByRole("button", { name: "Yes, sign out everywhere" });
+    await waitFor(() => expect(confirm).toHaveFocus());
+    fireEvent.click(confirm);
+
+    const busy = await screen.findByRole("button", { name: "Signing out…" });
+    expect(busy).toHaveAttribute("aria-disabled", "true");
+    expect(busy).not.toBeDisabled();
+    expect(busy).toHaveFocus();
+    fireEvent.click(busy);
+    expect(mocks.logoutEverywhere).toHaveBeenCalledTimes(1);
+
+    fail(new OfflineError());
+    expect(await screen.findByRole("alert")).toHaveTextContent("We couldn't sign you out");
+  });
+
+  it("keeps the session and explains when signing out everywhere fails", async () => {
+    mocks.logoutEverywhere.mockRejectedValue(new OfflineError());
+    mocks.store = customerStore();
+    render(<ProfileSettings />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Sign out of all devices" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, sign out everywhere" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "We couldn't sign you out everywhere",
+    );
+    expect(mocks.store.setUser).not.toHaveBeenCalled();
+  });
+});
+
+describe("connected accounts", () => {
+  beforeEach(() => {
+    mocks.fetchOAuthProviders.mockResolvedValue([
+      { id: "google", enabled: true },
+      { id: "github", enabled: false },
+      { id: "microsoft", enabled: false },
+    ]);
+  });
+
+  it("hides providers the shop has not configured", async () => {
+    mocks.store = customerStore();
+    render(<ProfileSettings />);
+
+    expect(await screen.findByRole("button", { name: "Connect Google" })).toBeEnabled();
+    expect(screen.queryByText("GitHub")).not.toBeInTheDocument();
+    expect(screen.queryByText("Microsoft")).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("Not configured");
+  });
+
+  it("asks for the current password before connecting a provider", async () => {
+    mocks.startOAuthLink.mockResolvedValue("https://accounts.example.test/authorize");
+    mocks.store = customerStore();
+    render(<ProfileSettings />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Google" }));
+    const password = screen.getAllByLabelText("Current password")[1];
+    expect(password).toHaveAttribute("autocomplete", "current-password");
+    fireEvent.change(password, { target: { value: "my-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue to Google" }));
+
+    await waitFor(() => expect(mocks.startOAuthLink).toHaveBeenCalledWith("google", "my-password"));
+    expect(mocks.leaveFor).toHaveBeenCalledWith("https://accounts.example.test/authorize");
+  });
+
+  it("explains a rejected password when connecting", async () => {
+    mocks.startOAuthLink.mockRejectedValue(
+      new ApiError(403, {
+        code: "reauthentication_required",
+        detail: "Confirm your current password to continue.",
+      }),
+    );
+    mocks.store = customerStore();
+    render(<ProfileSettings />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Google" }));
+    const password = screen.getAllByLabelText("Current password")[1];
+    fireEvent.change(password, { target: { value: "wrong" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue to Google" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("That password isn't right");
+    expect(password).toHaveAttribute("aria-invalid", "true");
+    expect(mocks.leaveFor).not.toHaveBeenCalled();
+  });
+
+  it("asks accounts without a password to sign in again when the sign-in is too old", async () => {
+    mocks.startOAuthLink.mockRejectedValue(
+      new ApiError(403, {
+        code: "reauthentication_required",
+        detail: "Please sign in again to continue.",
+      }),
+    );
+    mocks.store = customerStore({
+      has_password: false,
+      social_identities: [{ provider: "github", email: "c@github.test", email_verified: true }],
+    });
+    render(<ProfileSettings />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Google" }));
+    await waitFor(() => expect(mocks.startOAuthLink).toHaveBeenCalledWith("google", undefined));
+    expect(await screen.findByRole("alert")).toHaveTextContent("sign in again");
+
+    fireEvent.click(screen.getByRole("button", { name: "Sign in again" }));
+    expect(mocks.store.signOut).toHaveBeenCalled();
+    expect(mocks.push).toHaveBeenCalledWith("/profile?mode=login");
+  });
+
+  it("disconnects a provider after the password is confirmed", async () => {
+    mocks.unlinkOAuthProvider.mockResolvedValue(undefined);
+    mocks.store = customerStore({
+      social_identities: [{ provider: "google", email: "c@gmail.test", email_verified: true }],
+    });
+    render(<ProfileSettings />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Disconnect Google" }));
+    fireEvent.change(screen.getAllByLabelText("Current password")[1], {
+      target: { value: "my-password" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect Google" }));
+
+    await waitFor(() =>
+      expect(mocks.unlinkOAuthProvider).toHaveBeenCalledWith("google", "my-password"),
+    );
+    await waitFor(() =>
+      expect(mocks.store.showToast).toHaveBeenCalledWith("Google disconnected", {
+        tone: "success",
+      }),
+    );
+  });
+
+  it("explains why the only sign-in method cannot be disconnected", async () => {
+    mocks.unlinkOAuthProvider.mockRejectedValue(
+      new ApiError(409, {
+        code: "last_login_method",
+        detail: "Connect another sign-in method before removing this one.",
+      }),
+    );
+    mocks.store = customerStore({
+      has_password: false,
+      social_identities: [{ provider: "google", email: "c@gmail.test", email_verified: true }],
+    });
+    render(<ProfileSettings />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Disconnect Google" }));
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect Google" }));
+
+    await waitFor(() =>
+      expect(mocks.unlinkOAuthProvider).toHaveBeenCalledWith("google", undefined),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Google is the only way you sign in. Connect another account before disconnecting it.",
+    );
+  });
+
+  it("moves focus into the disconnect confirmation and back when it closes", async () => {
+    mocks.store = customerStore({
+      has_password: false,
+      social_identities: [{ provider: "google", email: "c@gmail.test", email_verified: true }],
+    });
+    render(<ProfileSettings />);
+
+    const trigger = await screen.findByRole("button", { name: "Disconnect Google" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    // No password field to focus for this account: the confirm button takes focus.
+    const confirm = screen.getByRole("button", { name: "Disconnect Google" });
+    expect(confirm).toHaveAttribute("type", "submit");
+    await waitFor(() => expect(confirm).toHaveFocus());
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Disconnect Google" })).toHaveFocus(),
+    );
+    expect(screen.getByRole("button", { name: "Disconnect Google" })).toHaveAttribute(
+      "type",
+      "button",
+    );
+  });
+
+  it("focuses the password field first when the account has a password", async () => {
+    mocks.store = customerStore({
+      social_identities: [{ provider: "google", email: "c@gmail.test", email_verified: true }],
+    });
+    render(<ProfileSettings />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Disconnect Google" }));
+    await waitFor(() => expect(screen.getAllByLabelText("Current password")[1]).toHaveFocus());
+  });
+});
+
+describe("order history", () => {
+  it("starts a payment for an unpaid online order that never reached checkout", async () => {
+    mocks.fetchOrders.mockResolvedValue([order({ latest_payment: null })]);
+    mocks.initializePayment.mockResolvedValue({
+      id: "p-1",
+      order_id: 51,
+      provider: "payme",
+      amount: "520000",
+      currency: "UZS",
+      status: "pending",
+      checkout_url: "https://checkout.example.test/pay",
+      provider_reference: "",
+      failure_code: "",
+      failure_message: "",
+      paid_at: null,
+      created_at: "2026-12-05T10:00:00Z",
+      updated_at: "2026-12-05T10:00:00Z",
+    });
+    mocks.store = customerStore();
+    render(<ProfileSettings />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Continue payment" }));
+    await waitFor(() =>
+      expect(mocks.initializePayment).toHaveBeenCalledWith(51, "payme", expect.any(String)),
+    );
+    expect(mocks.leaveFor).toHaveBeenCalledWith("https://checkout.example.test/pay");
+  });
+
+  it("does not offer to pay again for a refunded online order", async () => {
+    mocks.fetchOrders.mockResolvedValue([
+      order({
+        id: 3,
+        status: "preparing",
+        status_display: "Preparing",
+        payment_status: "refunded",
+        payment_status_display: "Refunded",
+        latest_payment: null,
+      }),
+      order({ id: 4 }),
+    ]);
+    mocks.store = customerStore();
+    render(<ProfileSettings />);
+
+    await screen.findByRole("heading", { name: "Order #3" });
+    const refunded = screen.getByRole("heading", { name: "Order #3" }).closest("article")!;
+    expect(
+      within(refunded).queryByRole("button", { name: "Continue payment" }),
+    ).not.toBeInTheDocument();
+    // The unpaid order next to it still offers payment, so the check is specific.
+    const unpaid = screen.getByRole("heading", { name: "Order #4" }).closest("article")!;
+    expect(within(unpaid).getByRole("button", { name: "Continue payment" })).toBeInTheDocument();
+    expect(mocks.initializePayment).not.toHaveBeenCalled();
+  });
+
+  it("does not offer online payment for cash or cancelled orders", async () => {
+    mocks.fetchOrders.mockResolvedValue([
+      order({ id: 1, payment_method: "cash", payment_provider: "cash" }),
+      order({ id: 2, status: "cancelled", status_display: "Cancelled" }),
+    ]);
+    mocks.store = customerStore();
+    render(<ProfileSettings />);
+
+    await screen.findByRole("heading", { name: "Order #2" });
+    expect(screen.queryByRole("button", { name: "Continue payment" })).not.toBeInTheDocument();
+  });
+
+  it("announces when orders cannot be loaded", async () => {
+    mocks.fetchOrders.mockRejectedValue(new OfflineError());
+    mocks.store = customerStore();
+    render(<ProfileSettings />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("We couldn't load your orders");
+    expect(screen.queryByText("No orders yet")).not.toBeInTheDocument();
   });
 });

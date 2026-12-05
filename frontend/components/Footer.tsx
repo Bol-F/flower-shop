@@ -2,70 +2,140 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { copy } from "@/lib/i18n";
+import { useEffect, useState } from "react";
+import { loadCatalogCategories } from "@/lib/catalog";
+import { categoryName, copy } from "@/lib/i18n";
 import { useStore } from "@/lib/store";
 import { SUPPORT_TELEGRAM_URL } from "@/lib/support";
+import type { Category } from "@/lib/types";
+
+/** Footer category shortcuts; the full list stays in the catalog rail. */
+const MAX_FOOTER_CATEGORIES = 6;
+
+const linkClass =
+  "inline-flex min-h-11 items-center text-sm text-ink/80 underline-offset-4 transition-colors hover:text-pine hover:underline";
 
 export default function Footer() {
   const pathname = usePathname();
-  const { language } = useStore();
+  const { language, user, setCategory } = useStore();
   const t = copy[language].footer;
-  const columns = [t.columns.catalog, t.columns.occasions, t.columns.clients];
+  const [categories, setCategories] = useState<Category[]>([]);
+  const isAdmin = pathname?.startsWith("/admin") ?? false;
 
-  // Staff work in the admin dashboard — the marketing footer is just noise there.
-  if (pathname?.startsWith("/admin")) return null;
+  useEffect(() => {
+    if (isAdmin) return;
+    let active = true;
+    // Only live categories become links; without them the column keeps "All bouquets".
+    loadCatalogCategories()
+      .then((items) => {
+        if (active) setCategories(items.slice(0, MAX_FOOTER_CATEGORIES));
+      })
+      .catch(() => {
+        if (active) setCategories([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAdmin]);
+
+  // Staff work in the admin dashboard — the storefront footer is just noise there.
+  if (isAdmin) return null;
 
   return (
-    <footer className="mt-10 border-t border-line bg-gradient-to-br from-rosewash via-blush to-footerwash">
-      <div className="mx-auto grid max-w-7xl gap-10 px-4 py-12 sm:grid-cols-2 lg:grid-cols-5">
-        {/* brand */}
-        <div className="lg:col-span-2">
-          <Link href="/" className="flex items-center gap-2.5">
-            <span className="text-3xl leading-none">🌸</span>
-            <span className="font-display text-2xl font-bold text-berrydeep">
-              Bloom &amp; Petal
-            </span>
+    <footer className="mt-10 border-t border-line bg-footerwash">
+      <div className="mx-auto grid max-w-[1440px] gap-10 px-4 py-12 sm:grid-cols-2 sm:px-8 lg:grid-cols-[1.4fr_1fr_1fr_1fr] lg:px-12">
+        <div>
+          <Link href="/" className="font-display text-2xl text-pinedeep">
+            Bloom &amp; Petal
           </Link>
           <p className="mt-3 max-w-xs text-sm leading-relaxed text-stone">{t.tagline}</p>
-          <p className="mt-4 text-sm font-semibold">
-            {t.supportNote}
-            <br />
-            <a
-              href={SUPPORT_TELEGRAM_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="text-berrydeep hover:underline"
-            >
-              {t.support}
-            </a>
-          </p>
         </div>
 
-        {columns.map((col) => (
-          <nav key={col.title} aria-label={col.title}>
-            <p className="text-sm font-bold uppercase tracking-wider text-stone">{col.title}</p>
-            <ul className="mt-3 flex flex-col gap-2">
-              {col.links.map((link) => (
-                <li key={link}>
-                  <a
-                    href="#catalog"
-                    className="text-sm text-ink/75 transition hover:text-berrydeep"
-                  >
-                    {link}
-                  </a>
+        <nav aria-label={t.shop}>
+          <h2 className="text-sm font-semibold text-ink">{t.shop}</h2>
+          <ul className="mt-2">
+            <li>
+              <Link href="/#catalog" onClick={() => setCategory(null)} className={linkClass}>
+                {t.allBouquets}
+              </Link>
+            </li>
+            {categories.map((category) => (
+              <li key={category.id}>
+                <Link
+                  href="/#catalog"
+                  onClick={() => setCategory(category.id)}
+                  className={linkClass}
+                >
+                  {categoryName(language, category.id)}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </nav>
+
+        <nav aria-label={t.account}>
+          <h2 className="text-sm font-semibold text-ink">{t.account}</h2>
+          <ul className="mt-2">
+            {user ? (
+              <>
+                <li>
+                  <Link href="/profile" className={linkClass}>
+                    {t.profile}
+                  </Link>
                 </li>
-              ))}
-            </ul>
-          </nav>
-        ))}
+                {!user.is_staff && (
+                  <li>
+                    <Link href="/profile#favorites" className={linkClass}>
+                      {t.favorites}
+                    </Link>
+                  </li>
+                )}
+              </>
+            ) : (
+              <>
+                <li>
+                  <Link href="/profile?mode=login" className={linkClass}>
+                    {t.signIn}
+                  </Link>
+                </li>
+                <li>
+                  <Link href="/profile" className={linkClass}>
+                    {t.register}
+                  </Link>
+                </li>
+              </>
+            )}
+          </ul>
+        </nav>
+
+        <nav aria-label={t.help}>
+          <h2 className="text-sm font-semibold text-ink">{t.help}</h2>
+          <p className="mt-2 text-sm text-stone">{t.supportNote}</p>
+          <ul className="mt-1">
+            <li>
+              <a href={SUPPORT_TELEGRAM_URL} target="_blank" rel="noreferrer" className={linkClass}>
+                {t.support}
+                <span className="sr-only"> {t.newTab}</span>
+              </a>
+            </li>
+            <li>
+              <Link href="/assistant" className={linkClass}>
+                {t.assistant}
+              </Link>
+            </li>
+          </ul>
+        </nav>
       </div>
 
       <div className="border-t border-line">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-5 text-xs text-stone">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-5 text-xs text-stone sm:px-8 lg:px-12">
           <p>{t.copyright}</p>
           <p>
             {t.currencyPre}
-            <Link href="/profile" className="font-semibold text-berrydeep hover:underline">
+            <Link
+              href="/profile"
+              className="font-semibold text-pine underline underline-offset-4 hover:text-pinedeep"
+            >
               {t.currencyLink}
             </Link>
             {t.currencyPost}

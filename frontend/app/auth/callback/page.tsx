@@ -14,11 +14,8 @@ export default async function OAuthCallbackPage({ searchParams }: { searchParams
   const query = await searchParams;
   return (
     <main className="grid min-h-[calc(100vh-66px)] place-items-center bg-gradient-to-br from-herowash via-rosewash to-paper px-5 py-10">
-      <OAuthCallbackClient
-        error={first(query.error)}
-        flow={first(query.flow)}
-        message={first(query.message)}
-      />
+      {/* The query `message` is ignored: copy comes only from known error codes. */}
+      <OAuthCallbackClient error={first(query.error)} flow={first(query.flow)} />
     </main>
   );
 }

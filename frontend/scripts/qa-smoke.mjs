@@ -148,7 +148,7 @@ assert.ok(methods.every((option) => ["cash", "test"].includes(option.provider)))
     const signed = page.waitForResponse(
       (r) => r.url().endsWith("/api/auth/login/") && r.status() === 200,
     );
-    await page.getByRole("button", { name: "Sign In", exact: true }).click();
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await signed;
     await page.waitForFunction(() => Boolean(localStorage.getItem("bloompetal:auth")));
     const buyer = await page.evaluate(

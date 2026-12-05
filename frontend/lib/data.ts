@@ -1,4 +1,4 @@
-import type { BouquetPalette, BouquetSize, Category, Product, Review } from "./types";
+import type { BouquetPalette, Category, Product } from "./types";
 
 /* ── shared palettes for the illustrated bouquets ─────────────── */
 
@@ -95,15 +95,10 @@ export const palettes = {
   },
 } satisfies Record<string, BouquetPalette>;
 
-/* ── bouquet sizes ────────────────────────────────────────────── */
+/* ── sample products ──────────────────────────────────────────── */
 
-export const bouquetSizes: BouquetSize[] = [
-  { id: "S", label: "Small", multiplier: 0.75 },
-  { id: "M", label: "Standard", multiplier: 1 },
-  { id: "L", label: "Luxe", multiplier: 1.4 },
-];
-
-/* ── catalog products ─────────────────────────────────────────── */
+// Development samples only. The live storefront never presents these as stock;
+// they supply illustration palettes and let ids saved by older builds resolve.
 
 export const products: Product[] = [
   {
@@ -543,63 +538,4 @@ export const categories: Category[] = [
   { id: "plants", name: "Растения", tint: "#e6f3ea" },
   { id: "gifts", name: "Подарки", tint: "#f0ebfa" },
   { id: "balloons", name: "Шары", tint: "#e9f2fb" },
-];
-
-/* ── reviews ──────────────────────────────────────────────────── */
-
-export const reviews: Review[] = [
-  {
-    id: "r1",
-    name: "Madina K.",
-    date: "May 28, 2026",
-    rating: 5,
-    text: "Ordered at noon, delivered by 2pm with a photo before handover. The peonies were even fresher than the picture — my mom cried happy tears.",
-    shop: "Chinor Garden",
-    palette: palettes.peony,
-  },
-  {
-    id: "r2",
-    name: "Timur A.",
-    date: "June 2, 2026",
-    rating: 5,
-    text: "The photo-before-delivery feature saved me. I asked to swap the ribbon color and the florist did it in minutes. Flawless anniversary.",
-    shop: "Atelier Bloom",
-    palette: palettes.red,
-  },
-  {
-    id: "r3",
-    name: "Nilufar S.",
-    date: "June 7, 2026",
-    rating: 4,
-    text: "Beautiful tulips and very fast courier — 40 minutes across the whole city. Would love more vase options at checkout.",
-    shop: "Lola Market",
-    palette: palettes.tulip,
-  },
-  {
-    id: "r4",
-    name: "Sardor R.",
-    date: "June 10, 2026",
-    rating: 5,
-    text: "Ordered the Peach Sorbet for our rehearsal dinner. It looked far more expensive than it cost and matched the venue perfectly.",
-    shop: "Atelier Bloom",
-    palette: palettes.peachy,
-  },
-  {
-    id: "r5",
-    name: "Kamila Y.",
-    date: "June 4, 2026",
-    rating: 5,
-    text: "The velvet rose box survived a 30-minute taxi ride and still looked showroom-perfect a week later. Watering instructions actually work.",
-    shop: "Bahor Flowers",
-    palette: palettes.mixBox,
-  },
-  {
-    id: "r6",
-    name: "Bekzod T.",
-    date: "May 30, 2026",
-    rating: 5,
-    text: "Balloons plus the fern as a desk-warming gift — both arrived together, on time, with a photo. My colleague was delighted.",
-    shop: "Sayyora Studio",
-    palette: palettes.fern,
-  },
 ];

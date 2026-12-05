@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { fetchOAuthProviders, oauthStartUrl, type OAuthProvider } from "@/lib/api";
+import { beginOAuthSignIn, fetchOAuthProviders, type OAuthProvider } from "@/lib/api";
 
 const providers: Array<{ id: OAuthProvider; label: string }> = [
   { id: "google", label: "Continue with Google" },
@@ -12,6 +12,11 @@ const providers: Array<{ id: OAuthProvider; label: string }> = [
 type ProviderDiscovery =
   | { status: "loading" | "error"; enabled: Set<OAuthProvider> }
   | { status: "ready"; enabled: Set<OAuthProvider> };
+
+/** Browser-bound sign-in: the verifier is stored in this tab before leaving. */
+async function startSignIn(provider: OAuthProvider) {
+  window.location.assign(await beginOAuthSignIn(provider, "/profile"));
+}
 
 function ProviderIcon({ provider }: { provider: OAuthProvider }) {
   if (provider === "google") {
@@ -54,10 +59,9 @@ function ProviderIcon({ provider }: { provider: OAuthProvider }) {
 }
 
 export default function SocialLoginButtons({
-  onNavigate = (provider: OAuthProvider) =>
-    window.location.assign(oauthStartUrl(provider, "/profile")),
+  onNavigate = startSignIn,
 }: {
-  onNavigate?: (provider: OAuthProvider) => void;
+  onNavigate?: (provider: OAuthProvider) => void | Promise<void>;
 }) {
   const [discovery, setDiscovery] = useState<ProviderDiscovery>({
     status: "loading",
@@ -65,6 +69,7 @@ export default function SocialLoginButtons({
   });
   const [discoveryAttempt, setDiscoveryAttempt] = useState(0);
   const [leavingFor, setLeavingFor] = useState<OAuthProvider | null>(null);
+  const [startError, setStartError] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -85,40 +90,61 @@ export default function SocialLoginButtons({
     };
   }, [discoveryAttempt]);
 
+  useEffect(() => {
+    // Returning from the provider through the back/forward cache restores this page as it was left.
+    const resetAfterHistoryRestore = (event: PageTransitionEvent) => {
+      if (event.persisted) setLeavingFor(null);
+    };
+    window.addEventListener("pageshow", resetAfterHistoryRestore);
+    return () => window.removeEventListener("pageshow", resetAfterHistoryRestore);
+  }, []);
+
+  async function start(provider: OAuthProvider) {
+    setStartError("");
+    setLeavingFor(provider);
+    try {
+      await onNavigate(provider);
+    } catch (error) {
+      setLeavingFor(null);
+      setStartError(
+        error instanceof Error && error.message
+          ? error.message
+          : "Could not start sign-in. Please try again.",
+      );
+    }
+  }
+
+  // Shoppers only see providers the shop has configured; nothing at all while unknown.
+  const available = providers.filter((provider) => discovery.enabled.has(provider.id));
+  if (discovery.status === "loading") return null;
+  if (discovery.status === "ready" && available.length === 0) return null;
+
   return (
     <div className="mt-6 grid gap-2" aria-label="Social sign in">
-      {providers.map((provider) => {
-        const capabilityLoaded = discovery.status === "ready";
-        const available = capabilityLoaded && discovery.enabled.has(provider.id);
-        const loading = leavingFor === provider.id;
-        return (
-          <button
-            key={provider.id}
-            type="button"
-            disabled={!available || leavingFor !== null}
-            onClick={() => {
-              setLeavingFor(provider.id);
-              onNavigate(provider.id);
-            }}
-            className="flex min-h-12 items-center justify-center gap-3 rounded-2xl border border-line bg-card px-4 py-3 text-sm font-extrabold text-ink transition hover:border-blossomdeep hover:bg-paper disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <ProviderIcon provider={provider.id} />
-            <span>{loading ? "Opening provider…" : provider.label}</span>
-            {!capabilityLoaded && (
-              <span className="text-xs font-semibold text-stone">
-                {discovery.status === "error" ? "Unavailable" : "Checking…"}
-              </span>
-            )}
-            {capabilityLoaded && !available && (
-              <span className="text-xs font-semibold text-stone">Not configured</span>
-            )}
-          </button>
-        );
-      })}
+      {available.map((provider) => (
+        <button
+          key={provider.id}
+          type="button"
+          disabled={leavingFor !== null}
+          onClick={() => void start(provider.id)}
+          className="flex min-h-11 items-center justify-center gap-3 rounded-sm border border-line bg-card px-4 py-2.5 text-sm font-semibold text-ink transition-colors hover:border-pine hover:text-pine disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <ProviderIcon provider={provider.id} />
+          <span>{leavingFor === provider.id ? "Opening provider…" : provider.label}</span>
+        </button>
+      ))}
+      {startError && (
+        <p
+          role="alert"
+          className="rounded-sm border border-berry/30 bg-berrysoft px-3 py-2.5 text-sm text-berrydeep"
+        >
+          {startError}
+        </p>
+      )}
       {discovery.status === "error" && (
         <div
           role="alert"
-          className="flex items-center justify-between gap-3 rounded-2xl border border-line bg-paper px-4 py-3 text-xs font-semibold text-stone"
+          className="flex items-center justify-between gap-3 rounded-sm border border-line bg-paper px-3 py-2 text-sm text-stone"
         >
           <span>Couldn&apos;t check social sign-in right now.</span>
           <button
@@ -127,7 +153,7 @@ export default function SocialLoginButtons({
               setDiscovery({ status: "loading", enabled: new Set() });
               setDiscoveryAttempt((attempt) => attempt + 1);
             }}
-            className="shrink-0 rounded-full border border-line bg-card px-3 py-1.5 font-extrabold text-ink transition hover:border-blossomdeep hover:text-blossomdeep"
+            className="inline-flex min-h-11 shrink-0 items-center rounded-sm border border-line bg-card px-3 font-semibold text-ink transition-colors hover:border-pine hover:text-pine"
           >
             Retry
           </button>
@@ -135,7 +161,7 @@ export default function SocialLoginButtons({
       )}
       <div className="flex items-center gap-3 py-1" aria-hidden="true">
         <span className="h-px flex-1 bg-line" />
-        <span className="text-xs font-bold uppercase tracking-widest text-stone">or use email</span>
+        <span className="text-sm text-stone">or use email</span>
         <span className="h-px flex-1 bg-line" />
       </div>
     </div>

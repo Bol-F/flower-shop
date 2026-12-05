@@ -1,28 +1,28 @@
 "use client";
 
-export default function ErrorPage({
-  error,
-  reset,
-}: {
-  error: Error & { digest?: string };
-  reset: () => void;
-}) {
+import { useEffect } from "react";
+
+export default function ErrorPage({ error, retry }: { error: unknown; retry: () => void }) {
+  useEffect(() => {
+    // Server errors arrive redacted (only a digest), so log rather than show them.
+    console.error(error);
+  }, [error]);
+
   return (
-    <main className="mx-auto grid max-w-7xl place-items-center px-4 py-24 text-center">
-      <div>
-        <p className="text-sm font-extrabold uppercase tracking-[0.18em] text-berry">Error</p>
-        <h1 className="mt-4 font-display text-3xl font-bold sm:text-4xl">Something went wrong</h1>
-        <p className="mt-2 text-sm text-stone">
-          {error.message || "The page could not load. Please try again."}
-        </p>
-        <button
-          type="button"
-          onClick={reset}
-          className="mt-6 rounded-full bg-blossomdeep px-8 py-3 text-sm font-bold text-white shadow-lift transition hover:bg-raspberry active:scale-95"
-        >
-          Try again
-        </button>
-      </div>
+    <main className="mx-auto max-w-2xl px-4 py-20 sm:px-8">
+      <section role="alert" className="border-y border-line py-10">
+        <h1 className="font-display text-3xl text-pinedeep sm:text-4xl">
+          We couldn&apos;t load this page
+        </h1>
+        <p className="mt-3 text-sm text-stone">Check your connection, then try again.</p>
+      </section>
+      <button
+        type="button"
+        onClick={() => retry()}
+        className="mt-6 min-h-11 rounded-sm bg-pine px-6 text-sm font-semibold text-white transition-colors hover:bg-pinedeep"
+      >
+        Try again
+      </button>
     </main>
   );
 }

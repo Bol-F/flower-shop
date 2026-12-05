@@ -9,7 +9,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   metadataBase: siteOrigin ? new URL(siteOrigin) : undefined,
   title: "Bloom & Petal — Flower Delivery in Tashkent",
-  description: "Fresh bouquets, gifts and romantic flowers delivered beautifully across Tashkent.",
+  description: "Discover bouquets from local flower studios and arrange delivery in Tashkent.",
   robots: allowIndexing ? { index: true, follow: true } : privateRobots,
 };
 

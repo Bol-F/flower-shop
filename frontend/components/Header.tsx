@@ -3,7 +3,8 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { fetchAdminSupportMessages, fetchCities, type ApiCity } from "@/lib/api";
+import { fetchAdminUnreadCount, fetchCities, type ApiCity } from "@/lib/api";
+import { activeCities, findServedCity } from "@/lib/cities";
 import { copy, languages } from "@/lib/i18n";
 import { useStore } from "@/lib/store";
 import { CartIcon, ChevronIcon, MenuIcon, PinIcon, UserIcon } from "./icons";
@@ -33,7 +34,7 @@ function LanguageSwitch() {
 }
 
 function CitySwitch({ className = "" }: { className?: string }) {
-  const { city, setCity } = useStore();
+  const { city, setCity, language } = useStore();
   const [cities, setCities] = useState<ApiCity[]>([]);
 
   useEffect(() => {
@@ -41,7 +42,7 @@ function CitySwitch({ className = "" }: { className?: string }) {
     async function loadCities() {
       try {
         const data = await fetchCities();
-        if (active) setCities(data);
+        if (active) setCities(activeCities(data));
       } catch {
         if (active) setCities([]);
       }
@@ -52,9 +53,13 @@ function CitySwitch({ className = "" }: { className?: string }) {
     };
   }, []);
 
-  const options = cities.length
-    ? cities.map((item) => item.name)
-    : ["Tashkent", "Samarkand", "Bukhara"];
+  // Only cities the API serves. Until (or unless) the list loads, show just the
+  // stored choice rather than cities whose catalog would be empty.
+  const served = findServedCity(cities, city);
+  const options = cities.length ? cities.map((item) => item.name) : [city].filter(Boolean);
+  // A stored city the API does not serve gets its own disabled entry, so the
+  // select shows the mismatch and picking a served city fires a change.
+  const unserved = cities.length > 0 && !served;
 
   return (
     <div
@@ -62,11 +67,16 @@ function CitySwitch({ className = "" }: { className?: string }) {
     >
       <PinIcon className="pointer-events-none absolute left-3 size-4 text-blossomdeep" />
       <select
-        value={city}
+        value={served?.name ?? city}
         onChange={(event) => setCity(event.target.value)}
         aria-label="Delivery city"
         className="h-10 w-full cursor-pointer appearance-none bg-transparent py-2 pl-9 pr-8 outline-none"
       >
+        {unserved && (
+          <option value={city} disabled>
+            {copy[language].nav.chooseCity}
+          </option>
+        )}
         {options.map((item) => (
           <option key={item} value={item}>
             {item}
@@ -209,11 +219,9 @@ export default function Header() {
     let active = true;
     async function loadUnread() {
       try {
-        const data = await fetchAdminSupportMessages();
-        if (!active) return;
-        setAdminUnreadCount(
-          data.filter((message) => !message.is_from_admin && !message.is_read).length,
-        );
+        // A server-side count: the message list is paginated and would undercount.
+        const count = await fetchAdminUnreadCount();
+        if (active) setAdminUnreadCount(count);
       } catch {
         if (active) setAdminUnreadCount(0);
       }

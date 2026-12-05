@@ -62,14 +62,6 @@ function paletteFor(product: ApiProductBase): BouquetPalette {
   return palettes[keys[product.id % keys.length]];
 }
 
-function compositionFor(product: ApiProductBase, detail?: ApiProductDetail): string[] {
-  const category = detail?.category?.name ?? product.category_name ?? "Fresh flowers";
-  const firstSentence = detail?.description?.split(/[.!?]/).find(Boolean)?.trim();
-  return [category, firstSentence && firstSentence.length < 60 ? firstSentence : null].filter(
-    (item): item is string => Boolean(item),
-  );
-}
-
 export function apiCategoryToCategory(category: ApiCategory, index = 0): Category {
   const fallback = fallbackCategories.find((item) => item.id === category.slug);
   return {
@@ -108,6 +100,7 @@ export function apiProductToProduct(
     reviews: product.rating_count,
     category: categorySlug,
     city: product.city_slug,
+    cityName: product.city_name,
     vendor: product.vendor_slug,
     deliveryMins: null,
     deliveryToday: null,
@@ -115,7 +108,8 @@ export function apiProductToProduct(
     popularity: product.rating_count,
     description:
       detail?.description || `${product.name} from ${product.vendor_name || "Bloom & Petal"}.`,
-    composition: compositionFor(product, detail),
+    // The API has no ingredient list; repeating the category and description is not one.
+    composition: [],
     hasSizes,
     palette: mock?.palette ?? paletteFor(product),
     image: resolveApiMediaUrl(product.image),
@@ -141,22 +135,13 @@ export async function loadCatalogProducts(city?: string | null): Promise<Product
   return products.map((product) => apiProductToProduct(product, categoryById));
 }
 
-export async function loadCatalogProduct(slug: string): Promise<Product> {
-  const product = await fetchProduct(slug);
+/** Maps one product detail response (GET /api/products/<slug>/). */
+export function productFromDetail(detail: ApiProductDetail): Product {
   const categoryById = new Map<number, ApiCategory>();
-  if (product.category) categoryById.set(product.category.id, product.category);
-  return apiProductToProduct(product, categoryById, product);
+  if (detail.category) categoryById.set(detail.category.id, detail.category);
+  return apiProductToProduct(detail, categoryById, detail);
 }
 
-export function fallbackProduct(id: string): Product | undefined {
-  const product = fallbackProducts.find((item) => item.id === id);
-  return product ? { ...product, slug: product.id, source: "mock" } : undefined;
+export async function loadCatalogProduct(slug: string): Promise<Product> {
+  return productFromDetail(await fetchProduct(slug));
 }
-
-export const fallbackCatalogProducts: Product[] = fallbackProducts.map((product) => ({
-  ...product,
-  slug: product.id,
-  source: "mock",
-}));
-
-export const fallbackCatalogCategories: Category[] = fallbackCategories;

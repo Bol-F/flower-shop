@@ -1,95 +1,192 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "@/lib/api";
-import { fallbackProduct, loadCatalogProduct } from "@/lib/catalog";
+import { loadCatalogProduct } from "@/lib/catalog";
+import { copy } from "@/lib/i18n";
+import { useStore } from "@/lib/store";
 import type { Product } from "@/lib/types";
 import ProductDetail from "./ProductDetail";
+
+/** A server-rendered product younger than this is shown as is, without a second request. */
+export const PRODUCT_FRESH_MS = 60_000;
+/** Refreshes triggered by window focus are at least this far apart. */
+export const PRODUCT_FOCUS_REFRESH_MS = 30_000;
+
+type Status = "ready" | "loading" | "missing" | "error";
+
+function isFresh(product: Product | null, fetchedAt: number | null) {
+  // Compare both ways so a client clock far from the server's never skips a refresh.
+  return (
+    product !== null && fetchedAt !== null && Math.abs(Date.now() - fetchedAt) < PRODUCT_FRESH_MS
+  );
+}
 
 export default function ProductPageClient({
   id,
   initialProduct,
+  fetchedAt = null,
 }: {
   id: string;
   initialProduct: Product | null;
+  /** Server time (ms) when initialProduct was fetched. */
+  fetchedAt?: number | null;
 }) {
+  const { language } = useStore();
+  const t = copy[language].detail;
   const [product, setProduct] = useState<Product | null>(initialProduct);
-  const [loading, setLoading] = useState(!initialProduct);
-  const [notFound, setNotFound] = useState(false);
+  const [status, setStatus] = useState<Status>(initialProduct ? "ready" : "loading");
   const [refreshFailed, setRefreshFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const regionRef = useRef<HTMLDivElement>(null);
+  // "Try again" is replaced by the loading state and then by the result, so
+  // focus follows: to the loading message, then to the page heading.
+  const focusAfterRetry = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
     let generation = 0;
+    let lastAttempt = 0;
     const refresh = () => {
       const current = ++generation;
-      return loadCatalogProduct(id)
+      lastAttempt = Date.now();
+      loadCatalogProduct(id)
         .then((item) => {
           if (cancelled || current !== generation) return;
           setProduct(item);
-          setNotFound(false);
+          setStatus("ready");
           setRefreshFailed(false);
         })
         .catch((error: unknown) => {
           if (cancelled || current !== generation) return;
-          if (initialProduct?.source === "api") {
-            if (error instanceof ApiError && error.status === 404) {
-              setProduct(null);
-              setNotFound(true);
-            } else setRefreshFailed(true);
+          if (error instanceof ApiError && error.status === 404) {
+            setProduct(null);
+            setStatus("missing");
             return;
           }
-          const fallback = fallbackProduct(id);
-          setProduct(fallback ?? null);
-          setNotFound(!fallback);
-        })
-        .finally(() => {
-          if (!cancelled && current === generation) setLoading(false);
+          // Keep a product already on screen and say it may be out of date.
+          setRefreshFailed(true);
+          setStatus((value) => (value === "ready" || value === "missing" ? value : "error"));
         });
     };
-    void refresh();
+
+    if (attempt > 0 || !isFresh(initialProduct, fetchedAt)) refresh();
+    else lastAttempt = Date.now();
+
     const onFocus = () => {
-      void refresh();
+      if (Date.now() - lastAttempt >= PRODUCT_FOCUS_REFRESH_MS) refresh();
     };
     window.addEventListener("focus", onFocus);
     return () => {
       cancelled = true;
       window.removeEventListener("focus", onFocus);
     };
-  }, [id, initialProduct]);
+  }, [id, initialProduct, fetchedAt, attempt]);
 
-  if (product)
-    return (
+  useEffect(() => {
+    if (!focusAfterRetry.current) return;
+    const region = regionRef.current;
+    if (status !== "loading") focusAfterRetry.current = false;
+    region
+      ?.querySelector<HTMLElement>(status === "loading" ? "[data-loading-status]" : "h1")
+      ?.focus();
+  }, [status]);
+
+  let content: ReactNode;
+  if (product && status === "ready") {
+    content = (
       <>
         {refreshFailed && (
-          <p role="status" className="mx-auto max-w-7xl bg-blush px-5 py-3 text-sm text-stone">
-            We couldn’t refresh this bouquet. Checkout will confirm the latest price and
-            availability.
+          <p
+            role="status"
+            className="mx-auto max-w-7xl border-b border-line px-4 py-3 text-sm text-stone sm:px-8"
+          >
+            {t.refreshFailed}
           </p>
         )}
         <ProductDetail product={product} />
       </>
     );
+  } else if (status === "loading") {
+    content = (
+      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-8" aria-busy="true">
+        <p
+          role="status"
+          data-loading-status
+          tabIndex={-1}
+          className="text-sm text-stone focus:outline-none"
+        >
+          {t.loading}
+        </p>
+        <div aria-hidden="true" className="mt-6 grid gap-8 lg:grid-cols-2 lg:gap-14">
+          <div className="aspect-[4/5] animate-pulse rounded-sm bg-herowash motion-reduce:animate-none lg:aspect-square" />
+          <div className="space-y-4">
+            <div className="h-9 w-3/4 rounded-sm bg-herowash" />
+            <div className="h-5 w-1/3 rounded-sm bg-herowash" />
+            <div className="h-12 w-full rounded-sm bg-herowash sm:w-2/3" />
+          </div>
+        </div>
+      </main>
+    );
+  } else {
+    content = (
+      <main className="mx-auto max-w-2xl px-4 py-16 sm:px-8">
+        <section className="border-y border-line py-10">
+          {status === "missing" ? (
+            <>
+              <h1 tabIndex={-1} className="font-display text-3xl text-pinedeep focus:outline-none">
+                {t.missingTitle}
+              </h1>
+              <p className="mt-3 text-sm text-stone">{t.missingText}</p>
+              <Link
+                href="/#catalog"
+                className="mt-6 inline-flex min-h-11 items-center rounded-sm bg-pine px-6 text-sm font-semibold text-white transition-colors hover:bg-pinedeep"
+              >
+                {t.browse}
+              </Link>
+            </>
+          ) : (
+            <>
+              <div role="alert">
+                <h1
+                  tabIndex={-1}
+                  className="font-display text-3xl text-pinedeep focus:outline-none"
+                >
+                  {t.unavailableTitle}
+                </h1>
+                <p className="mt-3 text-sm text-stone">{t.unavailableText}</p>
+              </div>
+              <div className="mt-6 flex flex-wrap gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    focusAfterRetry.current = true;
+                    setStatus("loading");
+                    setRefreshFailed(false);
+                    setAttempt((value) => value + 1);
+                  }}
+                  className="min-h-11 rounded-sm bg-pine px-6 text-sm font-semibold text-white transition-colors hover:bg-pinedeep"
+                >
+                  {t.retry}
+                </button>
+                <Link
+                  href="/#catalog"
+                  className="inline-flex min-h-11 items-center rounded-sm border border-line px-6 text-sm font-semibold text-pine transition-colors hover:border-pine"
+                >
+                  {t.browse}
+                </Link>
+              </div>
+            </>
+          )}
+        </section>
+      </main>
+    );
+  }
 
   return (
-    <main className="mx-auto grid min-h-[calc(100vh-66px)] max-w-2xl place-items-center px-5 text-center">
-      <section className="rounded-3xl bg-card px-8 py-12 shadow-soft">
-        <p className="text-sm font-bold uppercase tracking-[0.18em] text-stone">
-          {loading ? "Loading" : "Not found"}
-        </p>
-        <h1 className="mt-3 font-display text-3xl font-bold">
-          {loading ? "Preparing bouquet details..." : "This product is unavailable"}
-        </h1>
-        {!loading && notFound && (
-          <Link
-            href="/#catalog"
-            className="mt-6 inline-flex rounded-full bg-blossomdeep px-6 py-3 text-sm font-bold text-white shadow-glow"
-          >
-            Back to catalog
-          </Link>
-        )}
-      </section>
-    </main>
+    <div ref={regionRef} className="contents">
+      {content}
+    </div>
   );
 }

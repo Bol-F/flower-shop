@@ -2,20 +2,21 @@ import Link from "next/link";
 
 export default function NotFound() {
   return (
-    <main className="mx-auto grid max-w-7xl place-items-center px-4 py-24 text-center">
-      <div>
-        <p className="text-6xl">🥀</p>
-        <h1 className="mt-4 font-display text-3xl font-bold sm:text-4xl">This page has wilted</h1>
-        <p className="mt-2 text-sm text-stone">
-          The bouquet you&apos;re looking for doesn&apos;t exist or was sold out.
+    <main className="mx-auto max-w-2xl px-4 py-20 sm:px-8">
+      <section className="border-y border-line py-10">
+        <h1 className="font-display text-3xl text-pinedeep sm:text-4xl">
+          We can&apos;t find that page
+        </h1>
+        <p className="mt-3 text-sm text-stone">
+          The link may be out of date, or the bouquet is no longer listed.
         </p>
         <Link
-          href="/"
-          className="mt-6 inline-block rounded-full bg-blossomdeep px-8 py-3 text-sm font-bold text-white shadow-lift transition hover:bg-raspberry active:scale-95"
+          href="/#catalog"
+          className="mt-6 inline-flex min-h-11 items-center rounded-sm bg-pine px-6 text-sm font-semibold text-white transition-colors hover:bg-pinedeep"
         >
-          Back to the flowers
+          Browse bouquets
         </Link>
-      </div>
+      </section>
     </main>
   );
 }

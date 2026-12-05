@@ -1,8 +1,14 @@
+"use client";
+
 import Link from "next/link";
+import { useEffect, useRef } from "react";
 import type { ApiOrder, ApiPaymentAttempt } from "@/lib/api";
 import { CashIcon } from "../icons";
+import { fill, providerName, type ConfirmationCopy } from "./checkoutText";
+import { errorBox, primaryButton, secondaryButton } from "./ui";
 
 interface Props {
+  text: ConfirmationCopy;
   createdOrder: ApiOrder;
   createdPayment: ApiPaymentAttempt | null;
   testPaying: boolean;
@@ -13,7 +19,10 @@ interface Props {
   onClose: () => void;
 }
 
+const panel = "mt-4 border border-line bg-card p-4";
+
 export default function OrderConfirmation({
+  text,
   createdOrder,
   createdPayment,
   testPaying,
@@ -27,91 +36,80 @@ export default function OrderConfirmation({
     createdPayment?.provider === "test" &&
     (createdOrder.payment_method === "card" || createdOrder.payment_method === "online") &&
     createdPayment.status === "pending";
+  const settled =
+    createdOrder.payment_status === "paid" || createdOrder.payment_status === "not_required";
+  const reference = createdPayment?.provider_reference || createdOrder.payment_reference;
+  const headingRef = useRef<HTMLParagraphElement>(null);
+
+  // The checkout form that had focus is gone; move focus to the result.
+  useEffect(() => {
+    headingRef.current?.focus();
+  }, []);
 
   return (
-    <div className="mt-4 rounded-2xl bg-paper p-4" role="status" aria-live="polite">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="font-display text-xl font-bold">Order #{createdOrder.id}</p>
-          {createdOrder.payment_status !== "not_required" && (
-            <p className="mt-1 text-sm font-semibold text-stone">
-              {createdOrder.payment_method_display} · {createdOrder.payment_status_display}
-            </p>
-          )}
-        </div>
-        <span
-          className={`rounded-full px-3 py-1 text-xs font-extrabold ${
-            createdOrder.payment_status === "paid" || createdOrder.payment_status === "not_required"
-              ? "bg-mint text-leaf"
-              : "bg-[#fff3d8] text-[#9a6410]"
-          }`}
-        >
-          {createdOrder.payment_status_display}
-        </span>
-      </div>
-
-      {(createdPayment?.provider_reference || createdOrder.payment_reference) && (
-        <p className="mt-3 rounded-xl bg-card px-3 py-2 text-xs font-bold text-stone">
-          Payment ref {createdPayment?.provider_reference || createdOrder.payment_reference}
+    <div className="mt-4">
+      <div role="status" className="border-b border-line pb-4">
+        <p ref={headingRef} tabIndex={-1} className="font-display text-2xl text-pinedeep">
+          {fill(text.order, { id: createdOrder.id })}
         </p>
-      )}
+        <p className="mt-1 text-sm text-stone">
+          {createdOrder.payment_status !== "not_required" && (
+            <>{createdOrder.payment_method_display} · </>
+          )}
+          <span className={settled ? "font-semibold text-leaf" : "font-semibold text-ink"}>
+            {createdOrder.payment_status_display}
+          </span>
+        </p>
+        {reference && (
+          <p className="mt-2 text-xs text-stone">{fill(text.paymentReference, { reference })}</p>
+        )}
+      </div>
 
       {createdOrder.payment_status === "not_required" ||
       (createdOrder.payment_status === "paid" &&
         createdPayment?.provider !== "test") ? null : createdOrder.payment_method === "cash" ? (
-        <div className="mt-3 flex gap-3 rounded-2xl border border-[#bfe6cc] bg-mint p-3 text-leaf">
-          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-card">
-            <CashIcon className="size-5" />
-          </span>
+        <div className={`flex gap-3 ${panel}`}>
+          <CashIcon className="mt-0.5 size-5 shrink-0 text-pine" />
           <div>
-            <p className="text-sm font-extrabold">Cash on delivery confirmed</p>
-            <p className="mt-1 text-xs font-semibold leading-relaxed">
-              Pay the courier when your flowers arrive. No card payment is required now.
-            </p>
+            <p className="text-sm font-semibold text-ink">{text.cashTitle}</p>
+            <p className="mt-1 text-sm leading-relaxed text-stone">{text.cashText}</p>
           </div>
         </div>
       ) : createdPayment?.provider === "test" ? (
-        <div className="mt-3 rounded-2xl border border-line bg-card p-3">
-          <p className="text-sm font-bold text-ink">
-            This is a test payment. No real money will be charged.
-          </p>
-          <p className="mt-1 text-xs font-semibold text-stone">
-            No card details are needed or saved.
-          </p>
+        <div className={panel}>
+          <p className="text-sm font-semibold text-ink">{text.testTitle}</p>
+          <p className="mt-1 text-sm text-stone">{text.testText}</p>
           {createdOrderNeedsTestPayment ? (
             <button
               type="button"
               disabled={testPaying}
               onClick={() => void onPayTestOrder()}
-              className="mt-3 w-full rounded-full bg-ink py-2.5 text-sm font-extrabold text-white transition hover:bg-raspberry disabled:cursor-wait disabled:opacity-70"
+              className={`mt-3 w-full ${primaryButton}`}
             >
-              {testPaying ? "Paying..." : "Pay test order"}
+              {testPaying ? text.paying : text.payTest}
             </button>
           ) : createdOrder.payment_status === "paid" ? (
-            <p className="mt-3 rounded-xl bg-mint px-3 py-2 text-sm font-bold text-leaf">
-              Test payment complete.
-            </p>
+            <p className="mt-3 text-sm font-semibold text-leaf">{text.testComplete}</p>
           ) : (
-            <p className="mt-3 rounded-xl bg-berrysoft px-3 py-2 text-sm font-bold text-berry">
-              Payment is {createdOrder.payment_status_display.toLowerCase()}.
+            <p className={`mt-3 ${errorBox}`}>
+              {fill(text.paymentStatus, { status: createdOrder.payment_status_display })}
             </p>
           )}
         </div>
       ) : createdPayment?.checkout_url ? (
-        <div className="mt-3 rounded-2xl border border-line bg-card p-3">
-          <p className="text-sm font-bold text-ink">
-            Continue to <span className="capitalize">{createdPayment.provider}</span> to pay
-            securely.
+        <div className={panel}>
+          <p className="text-sm font-semibold text-ink">
+            {fill(text.continueTitle, { provider: providerName(createdPayment.provider) })}
           </p>
-          <p className="mt-1 text-xs font-semibold text-stone">
-            Card details are entered on the provider page and never touch Bloom &amp; Petal.
+          <p className="mt-1 text-sm text-stone">
+            {fill(text.continueText, { provider: providerName(createdPayment.provider) })}
           </p>
           <button
             type="button"
             onClick={() => window.location.assign(createdPayment.checkout_url)}
-            className="mt-3 w-full rounded-full bg-blossomdeep py-2.5 text-sm font-extrabold text-white shadow-glow transition hover:bg-raspberry"
+            className={`mt-3 w-full ${primaryButton}`}
           >
-            Continue to <span className="capitalize">{createdPayment.provider}</span>
+            {fill(text.continueButton, { provider: providerName(createdPayment.provider) })}
           </button>
         </div>
       ) : (
@@ -119,32 +117,24 @@ export default function OrderConfirmation({
           type="button"
           disabled={paymentPreparing}
           onClick={() => void onRetryPayment()}
-          className="mt-3 w-full rounded-full border border-blossomdeep py-2.5 text-sm font-extrabold text-blossomdeep disabled:cursor-wait disabled:opacity-60"
+          className={`mt-4 w-full ${secondaryButton}`}
         >
-          {paymentPreparing ? "Preparing secure checkout…" : "Retry secure checkout"}
+          {paymentPreparing ? text.preparing : text.retryPayment}
         </button>
       )}
 
       {testPayError && (
-        <p className="mt-3 rounded-2xl bg-berrysoft px-3 py-2 text-xs font-bold text-berry">
+        <p role="alert" className={`mt-3 ${errorBox}`}>
           {testPayError}
         </p>
       )}
 
-      <div className="mt-4 grid grid-cols-2 gap-2">
-        <Link
-          href="/profile"
-          onClick={onClose}
-          className="rounded-full border border-line py-2.5 text-center text-sm font-bold text-stone transition hover:border-blossomdeep hover:text-blossomdeep"
-        >
-          Order history
+      <div className="mt-6 grid gap-2 sm:grid-cols-2">
+        <Link href="/profile" onClick={onClose} className={secondaryButton}>
+          {text.history}
         </Link>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded-full bg-blossomdeep py-2.5 text-sm font-extrabold text-white shadow-glow transition hover:bg-raspberry"
-        >
-          Done
+        <button type="button" onClick={onClose} className={primaryButton}>
+          {text.done}
         </button>
       </div>
     </div>

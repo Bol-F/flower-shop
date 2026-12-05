@@ -14,6 +14,9 @@ import {
 } from "./api";
 
 const authKey = "bloompetal:auth";
+const oauthVerifiersKey = "bloompetal:oauth-verifiers:v1";
+const clientChallenge = "c".repeat(43);
+const clientVerifier = "v".repeat(43);
 const originalUser = {
   id: 1,
   username: "original",
@@ -59,8 +62,15 @@ const userRequests = [
 ];
 const authenticationRequests = [
   { name: "password sign-in", run: () => login("original@example.com", "password") },
-  { name: "OAuth sign-in", run: () => completeOAuth("one-time-login-code") },
+  {
+    name: "OAuth sign-in",
+    run: () => completeOAuth("one-time-login-code", clientChallenge),
+  },
 ];
+
+function isLogoutCall([url]: unknown[]) {
+  return String(url).endsWith("/api/auth/logout/");
+}
 
 function jsonResponse(status: number, body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -76,11 +86,16 @@ describe("OAuth API authentication state", () => {
       authKey,
       JSON.stringify({ access: "old-access", refresh: "old-refresh", user: originalUser }),
     );
+    sessionStorage.setItem(
+      oauthVerifiersKey,
+      JSON.stringify({ [clientChallenge]: { verifier: clientVerifier, createdAt: Date.now() } }),
+    );
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
     localStorage.clear();
+    sessionStorage.clear();
   });
 
   it("keeps SimpleJWT's rotated refresh token after retrying an authenticated request", async () => {
@@ -277,7 +292,7 @@ describe("OAuth API authentication state", () => {
       if (change === "account switch") {
         localStorage.setItem(authKey, JSON.stringify(replacement));
       } else {
-        logout();
+        void logout();
       }
       const authChanged = vi.fn();
       window.addEventListener("bloompetal:auth-changed", authChanged);
@@ -288,7 +303,9 @@ describe("OAuth API authentication state", () => {
           change === "account switch" ? replacement : null,
         );
         expect(authChanged).not.toHaveBeenCalled();
-        expect(fetchMock).toHaveBeenCalledOnce();
+        const apiCalls = fetchMock.mock.calls.filter((call) => !isLogoutCall(call));
+        expect(apiCalls).toHaveLength(1);
+        expect(fetchMock.mock.calls.filter(isLogoutCall)).toHaveLength(change === "logout" ? 1 : 0);
       } finally {
         window.removeEventListener("bloompetal:auth-changed", authChanged);
       }
@@ -479,7 +496,7 @@ describe("OAuth API authentication state", () => {
       vi.stubGlobal("fetch", vi.fn().mockReturnValue(flight.promise));
       const pending = run();
       const rejected = expect(pending).rejects.toMatchObject({ status: 409 });
-      logout();
+      void logout();
       flight.resolve(jsonResponse(200, replacement));
 
       await rejected;
@@ -510,7 +527,7 @@ describe("OAuth API authentication state", () => {
         .mockReturnValueOnce(firstFlight.promise)
         .mockResolvedValueOnce(jsonResponse(200, replacement)),
     );
-    const pending = completeOAuth("older-code");
+    const pending = completeOAuth("older-code", clientChallenge);
     const rejected = expect(pending).rejects.toMatchObject({ status: 409 });
     await login("other@example.com", "password");
     firstFlight.resolve(
@@ -530,14 +547,16 @@ describe("OAuth API authentication state", () => {
     const signedInAgain = { access: "fresh-access", refresh: "fresh-refresh", user: originalUser };
     vi.stubGlobal(
       "fetch",
-      vi
-        .fn()
-        .mockReturnValueOnce(profileFlight.promise)
-        .mockResolvedValueOnce(jsonResponse(200, signedInAgain)),
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/auth/profile/")) return profileFlight.promise;
+        if (url.endsWith("/api/auth/logout/")) return jsonResponse(200, {});
+        return jsonResponse(200, signedInAgain);
+      }),
     );
     const pending = fetchProfile();
     const rejected = expect(pending).rejects.toMatchObject({ status: 409 });
-    logout();
+    void logout();
     await login("original@example.com", "password");
     profileFlight.resolve(jsonResponse(200, refreshedUser));
 
@@ -577,7 +596,7 @@ describe("OAuth API authentication state", () => {
         )
         .mockResolvedValueOnce(jsonResponse(200, refreshedUser)),
     );
-    const pending = completeOAuth("replacement-login-code");
+    const pending = completeOAuth("replacement-login-code", clientChallenge);
     await expect(fetchProfile()).resolves.toEqual(refreshedUser);
     oauthFlight.resolve(jsonResponse(200, replacement));
 

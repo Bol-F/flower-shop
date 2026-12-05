@@ -4,11 +4,13 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEven
 import {
   ApiError,
   OfflineError,
-  fetchAdminSupportMessages,
+  apiErrorMessage,
+  fetchAdminMessagesPage,
   login as apiLogin,
   markSupportMessageRead,
   sendAdminSupportMessage,
   type AdminSupportMessage,
+  type Paged,
 } from "@/lib/api";
 import { useStore } from "@/lib/store";
 
@@ -21,10 +23,19 @@ type Conversation = {
   unread: number;
 };
 
+/** Oldest page loaded so far, and the server's row count for that list. */
+type Paging = { page: number; total: number; done: boolean };
+
+const POLL_MS = 7000;
+/** Unread customer messages are re-read in full on every poll, up to this many pages. */
+const MAX_UNREAD_PAGES = 10;
+/** Most pages one "show earlier" click follows before stopping. */
+const MAX_OLDER_PAGES = 5;
+const FIRST_PAGE: Paging = { page: 1, total: 0, done: false };
+
 function firstError(error: unknown, fallback: string) {
   if (error instanceof OfflineError) return "Backend is not available.";
-  if (error instanceof ApiError) return error.message;
-  return error instanceof Error ? error.message : fallback;
+  return apiErrorMessage(error, fallback);
 }
 
 function formatChatTime(value: string) {
@@ -41,19 +52,77 @@ function initials(name: string, email: string) {
   return source.slice(0, 2).toUpperCase();
 }
 
+/** Stable identity of the customer a message belongs to. */
+function conversationKey(message: AdminSupportMessage) {
+  return message.user_email || `user-${message.id}`;
+}
+
+function chronological(a: AdminSupportMessage, b: AdminSupportMessage) {
+  return new Date(a.created_at).getTime() - new Date(b.created_at).getTime() || a.id - b.id;
+}
+
+/** Snapshot of this tab's reads for a merge, forgetting those the server now confirms. */
+function pendingReads(locallyRead: Set<number>, fetched: AdminSupportMessage[]) {
+  for (const message of fetched) {
+    if (message.is_read) locallyRead.delete(message.id);
+  }
+  return new Set(locallyRead);
+}
+
+function withLocalReads(message: AdminSupportMessage, readIds: ReadonlySet<number>) {
+  return readIds.has(message.id) && !message.is_read ? { ...message, is_read: true } : message;
+}
+
+function mergeById(
+  current: AdminSupportMessage[],
+  incoming: AdminSupportMessage[],
+  readIds: ReadonlySet<number>,
+) {
+  if (incoming.length === 0) return current;
+  const byId = new Map(current.map((message) => [message.id, message]));
+  for (const message of incoming) byId.set(message.id, withLocalReads(message, readIds));
+  return [...byId.values()];
+}
+
+/**
+ * Accumulate the newest page and every unread message. Nothing already loaded is
+ * dropped, so a conversation never disappears because newer traffic pushed it
+ * off the first page. When the unread list was read in full, older rows the
+ * server no longer lists as unread were read elsewhere (another tab or staff).
+ */
+function mergeQueue(
+  current: AdminSupportMessage[],
+  latest: AdminSupportMessage[],
+  unread: AdminSupportMessage[],
+  unreadComplete: boolean,
+  readIds: ReadonlySet<number>,
+) {
+  const merged = mergeById(mergeById(current, latest, readIds), unread, readIds);
+  if (!unreadComplete || latest.length === 0) return merged;
+  const unreadIds = new Set(unread.map((message) => message.id));
+  // Only rows that already existed when the unread list was requested.
+  const settledUpTo = Math.max(...latest.map((message) => message.id));
+  return merged.map((message) =>
+    !message.is_from_admin &&
+    !message.is_read &&
+    message.id <= settledUpTo &&
+    !unreadIds.has(message.id)
+      ? { ...message, is_read: true }
+      : message,
+  );
+}
+
 function buildConversations(messages: AdminSupportMessage[]): Conversation[] {
   const grouped = new Map<string, AdminSupportMessage[]>();
 
   for (const message of messages) {
-    const key = message.user_email || `user-${message.id}`;
+    const key = conversationKey(message);
     grouped.set(key, [...(grouped.get(key) ?? []), message]);
   }
 
   return [...grouped.entries()]
     .map(([key, group]) => {
-      const ordered = [...group].sort(
-        (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
-      );
+      const ordered = [...group].sort(chronological);
       const lastMessage = ordered[ordered.length - 1];
       return {
         key,
@@ -64,10 +133,34 @@ function buildConversations(messages: AdminSupportMessage[]): Conversation[] {
         unread: ordered.filter((message) => !message.is_from_admin && !message.is_read).length,
       };
     })
-    .sort(
-      (a, b) =>
-        new Date(b.lastMessage.created_at).getTime() - new Date(a.lastMessage.created_at).getTime(),
-    );
+    .sort((a, b) => chronological(b.lastMessage, a.lastMessage));
+}
+
+/** Next older pages of a list, stopping at the first page that adds something new. */
+async function fetchOlder(
+  fetchPage: (page: number) => Promise<Paged<AdminSupportMessage>>,
+  paging: Paging,
+  known: ReadonlySet<number>,
+) {
+  const results: AdminSupportMessage[] = [];
+  let next = paging;
+  for (let step = 0; step < MAX_OLDER_PAGES; step++) {
+    const page = next.page + 1;
+    let data: Paged<AdminSupportMessage>;
+    try {
+      data = await fetchPage(page);
+    } catch (err) {
+      // The list shrank since its count was read; there is nothing older.
+      if (err instanceof ApiError && err.status === 404) {
+        return { results, paging: { ...next, done: true } };
+      }
+      throw err;
+    }
+    results.push(...data.results);
+    next = { page, total: data.count, done: data.next === null };
+    if (next.done || data.results.some(({ id }) => !known.has(id))) break;
+  }
+  return { results, paging: next };
 }
 
 function AdminLogin() {
@@ -145,92 +238,6 @@ function AdminLogin() {
 
 export default function AdminSupportInbox() {
   const { user, hydrated } = useStore();
-  const [messages, setMessages] = useState<AdminSupportMessage[]>([]);
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [reply, setReply] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState("");
-  const replyInputRef = useRef<HTMLTextAreaElement>(null);
-
-  const conversations = useMemo(() => buildConversations(messages), [messages]);
-  const totalMessages = messages.length;
-  const selectedConversation =
-    conversations.find((conversation) => conversation.key === selectedKey) ??
-    conversations[0] ??
-    null;
-  const replyTarget = selectedConversation?.lastMessage ?? null;
-
-  async function loadMessages(showSpinner = false) {
-    try {
-      if (showSpinner) setLoading(true);
-      const data = await fetchAdminSupportMessages();
-      setMessages(data);
-      setError("");
-    } catch (err) {
-      setError(firstError(err, "Could not load support messages."));
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    if (!hydrated || !user?.is_staff) return;
-    const firstLoad = window.setTimeout(() => {
-      void loadMessages(true);
-    }, 0);
-    const timer = window.setInterval(() => loadMessages(false), 7000);
-    return () => {
-      window.clearTimeout(firstLoad);
-      window.clearInterval(timer);
-    };
-  }, [hydrated, user?.is_staff]);
-
-  useEffect(() => {
-    const input = replyInputRef.current;
-    if (!input) return;
-    input.style.height = "0px";
-    input.style.height = `${Math.min(input.scrollHeight, 132)}px`;
-  }, [reply]);
-
-  async function selectConversation(conversation: Conversation) {
-    setSelectedKey(conversation.key);
-    const unread = conversation.messages.filter(
-      (message) => !message.is_from_admin && !message.is_read,
-    );
-    if (unread.length === 0) return;
-    setMessages((current) =>
-      current.map((message) =>
-        unread.some((item) => item.id === message.id) ? { ...message, is_read: true } : message,
-      ),
-    );
-    await Promise.allSettled(unread.map((message) => markSupportMessageRead(message.id)));
-  }
-
-  async function onReply(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const trimmed = reply.trim();
-    if (!trimmed || !replyTarget || sending) return;
-
-    try {
-      setSending(true);
-      const sent = await sendAdminSupportMessage(replyTarget.id, trimmed);
-      setMessages((current) => [sent, ...current]);
-      setReply("");
-      setError("");
-    } catch (err) {
-      setError(firstError(err, "Could not send reply."));
-    } finally {
-      setSending(false);
-    }
-  }
-
-  function onReplyKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key !== "Enter" || event.shiftKey) return;
-    event.preventDefault();
-    if (!reply.trim() || sending) return;
-    event.currentTarget.form?.requestSubmit();
-  }
 
   if (!hydrated) {
     return (
@@ -256,6 +263,224 @@ export default function AdminSupportInbox() {
         </section>
       </main>
     );
+  }
+
+  // Drafts and selection belong to one staff session; a new account starts clean.
+  return <SupportInbox key={user.id} />;
+}
+
+function SupportInbox() {
+  const [messages, setMessages] = useState<AdminSupportMessage[]>([]);
+  const [listPaging, setListPaging] = useState<Paging>(FIRST_PAGE);
+  const [threadPaging, setThreadPaging] = useState<Record<string, Paging>>({});
+  // The reply recipient. Set explicitly (first load or a click) and never derived
+  // from list order, so polling can't move a draft to another customer.
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  const replyInputRef = useRef<HTMLTextAreaElement>(null);
+  const loadInFlightRef = useRef(false);
+  // Messages this tab marked read, kept read until a fetch shows the server agrees.
+  const locallyReadRef = useRef(new Set<number>());
+
+  const conversations = useMemo(() => buildConversations(messages), [messages]);
+  const selectedConversation =
+    conversations.find((conversation) => conversation.key === selectedKey) ?? null;
+  const selectedEmail = selectedConversation?.email || null;
+  const reply = selectedKey ? (drafts[selectedKey] ?? "") : "";
+  const totalMessages = Math.max(listPaging.total, messages.length);
+  const hasOlderChats = !listPaging.done && messages.length < listPaging.total;
+  const selectedThreadPaging = selectedKey ? threadPaging[selectedKey] : undefined;
+  const hasOlderInThread = Boolean(
+    selectedConversation &&
+    selectedThreadPaging &&
+    !selectedThreadPaging.done &&
+    selectedConversation.messages.length < selectedThreadPaging.total,
+  );
+
+  async function loadMessages(showSpinner = false) {
+    if (loadInFlightRef.current) return;
+    loadInFlightRef.current = true;
+    try {
+      if (showSpinner) setLoading(true);
+      // Newest page first, then the unread list, so the unread list is the later
+      // snapshot when reconciling read state.
+      const latest = await fetchAdminMessagesPage();
+      const unread: AdminSupportMessage[] = [];
+      let unreadComplete = false;
+      for (let page = 1; page <= MAX_UNREAD_PAGES; page++) {
+        const data = await fetchAdminMessagesPage({ isRead: false, page });
+        unread.push(...data.results);
+        if (!data.next) {
+          unreadComplete = true;
+          break;
+        }
+      }
+      const readIds = pendingReads(locallyReadRef.current, latest.results);
+      setMessages((current) =>
+        mergeQueue(current, latest.results, unread, unreadComplete, readIds),
+      );
+      setListPaging((current) => ({ ...current, total: latest.count }));
+      const newest = latest.results[0] ?? unread[0];
+      if (newest) {
+        const firstKey = conversationKey(newest);
+        setSelectedKey((current) => current ?? firstKey);
+      }
+      setError("");
+    } catch (err) {
+      setError(firstError(err, "Could not load support messages."));
+    } finally {
+      loadInFlightRef.current = false;
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    const firstLoad = window.setTimeout(() => {
+      void loadMessages(true);
+    }, 0);
+    const timer = window.setInterval(() => void loadMessages(false), POLL_MS);
+    return () => {
+      window.clearTimeout(firstLoad);
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    // Load the open customer's own thread so history beyond the queue pages shows.
+    if (!selectedEmail) return;
+    let active = true;
+    fetchAdminMessagesPage({ userEmail: selectedEmail }).then(
+      (data) => {
+        if (!active) return;
+        const readIds = pendingReads(locallyReadRef.current, data.results);
+        setMessages((current) => mergeById(current, data.results, readIds));
+        setThreadPaging((current) => ({
+          ...current,
+          [selectedEmail]: { ...(current[selectedEmail] ?? FIRST_PAGE), total: data.count },
+        }));
+      },
+      () => {
+        // The queue poll reports connectivity problems.
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [selectedEmail]);
+
+  useEffect(() => {
+    const input = replyInputRef.current;
+    if (!input) return;
+    input.style.height = "0px";
+    input.style.height = `${Math.min(input.scrollHeight, 132)}px`;
+  }, [reply]);
+
+  async function selectConversation(conversation: Conversation) {
+    setSelectedKey(conversation.key);
+    const unread = conversation.messages.filter(
+      (message) => !message.is_from_admin && !message.is_read,
+    );
+    if (unread.length === 0) return;
+    const unreadIds = new Set(unread.map((message) => message.id));
+    for (const id of unreadIds) locallyReadRef.current.add(id);
+    setMessages((current) =>
+      current.map((message) =>
+        unreadIds.has(message.id) ? { ...message, is_read: true } : message,
+      ),
+    );
+    const results = await Promise.allSettled(
+      unread.map((message) => markSupportMessageRead(message.id)),
+    );
+    // Let the next poll restore the server's state for anything not saved.
+    results.forEach((result, index) => {
+      if (result.status === "rejected") locallyReadRef.current.delete(unread[index].id);
+    });
+  }
+
+  async function loadOlderChats() {
+    if (loadingOlder || !hasOlderChats) return;
+    try {
+      setLoadingOlder(true);
+      const known = new Set(messages.map((message) => message.id));
+      const older = await fetchOlder((page) => fetchAdminMessagesPage({ page }), listPaging, known);
+      const readIds = pendingReads(locallyReadRef.current, older.results);
+      setMessages((current) => mergeById(current, older.results, readIds));
+      setListPaging(older.paging);
+      setError("");
+    } catch (err) {
+      setError(firstError(err, "Could not load older chats."));
+    } finally {
+      setLoadingOlder(false);
+    }
+  }
+
+  async function loadOlderInThread() {
+    const email = selectedEmail;
+    if (loadingOlder || !email || !selectedThreadPaging || !hasOlderInThread) return;
+    try {
+      setLoadingOlder(true);
+      const known = new Set(messages.map((message) => message.id));
+      const older = await fetchOlder(
+        (page) => fetchAdminMessagesPage({ page, userEmail: email }),
+        selectedThreadPaging,
+        known,
+      );
+      const readIds = pendingReads(locallyReadRef.current, older.results);
+      setMessages((current) => mergeById(current, older.results, readIds));
+      setThreadPaging((current) => ({ ...current, [email]: older.paging }));
+      setError("");
+    } catch (err) {
+      setError(firstError(err, "Could not load earlier messages."));
+    } finally {
+      setLoadingOlder(false);
+    }
+  }
+
+  function setReply(value: string) {
+    if (!selectedKey) return;
+    const key = selectedKey;
+    setDrafts((current) => ({ ...current, [key]: value }));
+  }
+
+  async function onReply(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const key = selectedKey;
+    if (!key || sending) return;
+    const draft = drafts[key] ?? "";
+    const trimmed = draft.trim();
+    // The target comes from the selected customer only, never from list position.
+    const target = conversations.find((conversation) => conversation.key === key)?.lastMessage;
+    if (!trimmed || !target || conversationKey(target) !== key) return;
+
+    try {
+      setSending(true);
+      const sent = await sendAdminSupportMessage(target.id, trimmed);
+      const readIds = pendingReads(locallyReadRef.current, [sent]);
+      setMessages((current) => mergeById(current, [sent], readIds));
+      setDrafts((current) => {
+        // Keep anything typed while the reply was in flight.
+        if (current[key] !== draft) return current;
+        const next = { ...current };
+        delete next[key];
+        return next;
+      });
+      setError("");
+    } catch (err) {
+      setError(firstError(err, "Could not send reply."));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  function onReplyKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key !== "Enter" || event.shiftKey) return;
+    event.preventDefault();
+    if (!reply.trim() || sending) return;
+    event.currentTarget.form?.requestSubmit();
   }
 
   return (
@@ -312,10 +537,12 @@ export default function AdminSupportInbox() {
             )}
             {conversations.map((conversation) => {
               const active = selectedConversation?.key === conversation.key;
+              const draft = drafts[conversation.key]?.trim();
               return (
                 <button
                   key={conversation.key}
                   type="button"
+                  aria-current={active ? "true" : undefined}
                   onClick={() => selectConversation(conversation)}
                   className={`flex w-full items-center gap-3 border-b border-line px-4 py-3 text-left transition ${
                     active ? "bg-card" : "hover:bg-card/70"
@@ -334,8 +561,17 @@ export default function AdminSupportInbox() {
                       </span>
                     </span>
                     <span className="mt-0.5 block truncate text-xs text-stone">
-                      {conversation.lastMessage.is_from_admin ? "You: " : ""}
-                      {conversation.lastMessage.body}
+                      {draft && !active ? (
+                        <>
+                          <span className="font-bold text-berry">Draft: </span>
+                          {draft}
+                        </>
+                      ) : (
+                        <>
+                          {conversation.lastMessage.is_from_admin ? "You: " : ""}
+                          {conversation.lastMessage.body}
+                        </>
+                      )}
                     </span>
                   </span>
                   <span className="flex shrink-0 flex-col items-end gap-1">
@@ -345,12 +581,25 @@ export default function AdminSupportInbox() {
                     {conversation.unread > 0 && (
                       <span className="grid size-5 place-items-center rounded-full bg-blossomdeep text-[11px] font-bold text-white">
                         {conversation.unread}
+                        <span className="sr-only"> unread</span>
                       </span>
                     )}
                   </span>
                 </button>
               );
             })}
+            {hasOlderChats && (
+              <div className="p-4 text-center">
+                <button
+                  type="button"
+                  onClick={() => void loadOlderChats()}
+                  disabled={loadingOlder}
+                  className="rounded-full bg-blush px-4 py-2 text-xs font-extrabold text-blossomdeep transition hover:bg-blushdeep disabled:cursor-wait disabled:opacity-60"
+                >
+                  {loadingOlder ? "Loading..." : "Load older chats"}
+                </button>
+              </div>
+            )}
           </div>
         </aside>
 
@@ -372,6 +621,16 @@ export default function AdminSupportInbox() {
               </header>
 
               <div className="flex-1 space-y-4 overflow-y-auto bg-blush px-5 py-5">
+                {hasOlderInThread && (
+                  <button
+                    type="button"
+                    onClick={() => void loadOlderInThread()}
+                    disabled={loadingOlder}
+                    className="mx-auto block rounded-full bg-card px-4 py-1.5 text-xs font-extrabold text-blossomdeep shadow-soft transition hover:bg-paper disabled:cursor-wait disabled:opacity-60"
+                  >
+                    {loadingOlder ? "Loading..." : "Show earlier messages"}
+                  </button>
+                )}
                 {selectedConversation.messages.map((message) => (
                   <div key={message.id} className="space-y-2">
                     {message.is_from_admin ? (
@@ -410,6 +669,16 @@ export default function AdminSupportInbox() {
               </div>
 
               <form onSubmit={onReply} className="border-t border-line bg-card p-4">
+                <p
+                  id="support-reply-recipient"
+                  className="mb-2 truncate text-xs font-bold text-stone"
+                >
+                  Replying to <span className="text-ink">{selectedConversation.name}</span>
+                  {selectedConversation.email &&
+                  selectedConversation.email !== selectedConversation.name
+                    ? ` · ${selectedConversation.email}`
+                    : ""}
+                </p>
                 <div className="flex items-end gap-3">
                   <textarea
                     ref={replyInputRef}
@@ -417,6 +686,8 @@ export default function AdminSupportInbox() {
                     onChange={(event) => setReply(event.target.value)}
                     onKeyDown={onReplyKeyDown}
                     rows={1}
+                    aria-label={`Reply to ${selectedConversation.name}`}
+                    aria-describedby="support-reply-recipient"
                     placeholder={`Message ${selectedConversation.name}`}
                     className="max-h-32 min-h-12 flex-1 resize-none overflow-y-auto rounded-[1.35rem] border border-line bg-blush px-4 py-3 text-sm leading-6 outline-none transition placeholder:text-stone focus:border-blossomdeep focus:bg-card"
                   />

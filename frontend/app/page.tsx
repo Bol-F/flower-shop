@@ -1,5 +1,5 @@
+import type { Metadata } from "next";
 import Hero from "@/components/Hero";
-import CategoryRail from "@/components/CategoryRail";
 import Catalog from "@/components/Catalog";
 import PerksStrip from "@/components/PerksStrip";
 import { siteOrigin } from "@/lib/seo";
@@ -22,10 +22,9 @@ export default function Home() {
   return (
     <main>
       <Hero />
-      <CategoryRail />
+      {/* Catalog renders the category rail too, so both share one load and one retry. */}
       <Catalog />
       <PerksStrip />
     </main>
   );
 }
-import type { Metadata } from "next";

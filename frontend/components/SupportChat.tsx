@@ -5,14 +5,15 @@ import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import {
   ApiError,
-  OfflineError,
-  fetchMyMessages,
+  apiErrorMessage,
   fetchAssistantCapabilities,
+  fetchMyMessagesPage,
   sendSupportMessage,
+  type Paged,
   type SupportMessage,
 } from "@/lib/api";
 import { useStore } from "@/lib/store";
-import { SUPPORT_TELEGRAM_URL } from "@/lib/support";
+import { OPEN_SUPPORT_CHAT_EVENT, SUPPORT_TELEGRAM_URL } from "@/lib/support";
 
 const text = {
   EN: {
@@ -24,6 +25,7 @@ const text = {
     placeholder: "Write your message...",
     send: "Send",
     empty: "Write your first question. We will answer here.",
+    earlier: "Show earlier messages",
     staff: "Staff accounts answer customers from the admin chat.",
     admin: "Open admin chat",
     offline: "Backend is not available.",
@@ -39,6 +41,7 @@ const text = {
     placeholder: "Напишите сообщение...",
     send: "Отправить",
     empty: "Напишите первый вопрос. Ответ появится здесь.",
+    earlier: "Показать предыдущие сообщения",
     staff: "Сотрудники отвечают клиентам в админ-чате.",
     admin: "Открыть админ-чат",
     offline: "Бэкенд недоступен.",
@@ -54,6 +57,7 @@ const text = {
     placeholder: "Xabaringizni yozing...",
     send: "Yuborish",
     empty: "Birinchi savolingizni yozing. Javob shu yerda chiqadi.",
+    earlier: "Oldingi xabarlarni ko‘rsatish",
     staff: "Xodimlar mijozlarga admin chatdan javob beradi.",
     admin: "Admin chatni ochish",
     offline: "Backend ishlamayapti.",
@@ -62,11 +66,11 @@ const text = {
   },
 } as const;
 
-function errorMessage(error: unknown, fallback: string) {
-  if (error instanceof OfflineError) return fallback;
-  if (error instanceof ApiError) return error.message;
-  return error instanceof Error ? error.message : fallback;
-}
+const POLL_MS = 8000;
+/** Most pages one poll or "show earlier" click follows before stopping. */
+const MAX_PAGES_PER_FETCH = 5;
+
+type Paging = { page: number; total: number; done: boolean };
 
 function timeLabel(value: string | null) {
   if (!value) return "";
@@ -78,20 +82,105 @@ function timeLabel(value: string | null) {
   }).format(new Date(value));
 }
 
+function mergeById(current: SupportMessage[], incoming: SupportMessage[]) {
+  if (incoming.length === 0) return current;
+  const byId = new Map(current.map((message) => [message.id, message]));
+  for (const message of incoming) byId.set(message.id, message);
+  return [...byId.values()];
+}
+
+function chronological(a: SupportMessage, b: SupportMessage) {
+  return new Date(a.created_at).getTime() - new Date(b.created_at).getTime() || a.id - b.id;
+}
+
+/**
+ * Newest page of the thread. When none of it is already on screen (the tab slept
+ * through a burst of replies), keep reading until the pages meet what is shown.
+ */
+async function fetchLatest(known: ReadonlySet<number>, isCancelled: () => boolean) {
+  let data = await fetchMyMessagesPage();
+  const results = [...data.results];
+  const total = data.count;
+  for (let page = 2; page <= MAX_PAGES_PER_FETCH; page++) {
+    if (known.size === 0 || !data.next || data.results.some(({ id }) => known.has(id))) break;
+    if (isCancelled()) return null;
+    data = await fetchMyMessagesPage(page);
+    results.push(...data.results);
+  }
+  return { results, total };
+}
+
+/** Next older pages, stopping at the first page that adds something new. */
+async function fetchOlder(paging: Paging, known: ReadonlySet<number>) {
+  const results: SupportMessage[] = [];
+  let next = paging;
+  for (let step = 0; step < MAX_PAGES_PER_FETCH; step++) {
+    const page = next.page + 1;
+    let data: Paged<SupportMessage>;
+    try {
+      data = await fetchMyMessagesPage(page);
+    } catch (err) {
+      // The thread shrank since the count was read; there is nothing older.
+      if (err instanceof ApiError && err.status === 404) {
+        return { results, paging: { ...next, done: true } };
+      }
+      throw err;
+    }
+    results.push(...data.results);
+    next = { page, total: data.count, done: data.next === null };
+    if (next.done || data.results.some(({ id }) => !known.has(id))) break;
+  }
+  return { results, paging: next };
+}
+
+/**
+ * Support history is private to one account. Keying the widget on the account
+ * drops every message, draft and error the moment the account changes, and any
+ * response still in flight for the previous account lands on an unmounted tree.
+ */
 export default function SupportChat() {
+  const { user } = useStore();
+  return <SupportChatWidget key={user ? `user-${user.id}` : "guest"} />;
+}
+
+function SupportChatWidget() {
   const { user, hydrated, language } = useStore();
   const pathname = usePathname();
   const t = text[language];
+  const hidden = Boolean(
+    pathname?.startsWith("/profile") ||
+    pathname?.startsWith("/admin") ||
+    (hydrated && user?.is_staff),
+  );
+  const customerId = hydrated && user && !user.is_staff ? user.id : null;
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<SupportMessage[]>([]);
+  const [paging, setPaging] = useState<Paging>({ page: 1, total: 0, done: false });
   const [body, setBody] = useState("");
   const [loading, setLoading] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [assistantEnabled, setAssistantEnabled] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const bodyInputRef = useRef<HTMLTextAreaElement>(null);
+  const knownIdsRef = useRef<ReadonlySet<number>>(new Set());
+
+  useEffect(() => {
+    knownIdsRef.current = new Set(messages.map((message) => message.id));
+  }, [messages]);
+
+  useEffect(() => {
+    // Hidden here (staff, /profile, /admin): leave the event for the caller's fallback.
+    if (hidden) return;
+    const openFromElsewhere = (event: Event) => {
+      event.preventDefault();
+      setOpen(true);
+    };
+    window.addEventListener(OPEN_SUPPORT_CHAT_EVENT, openFromElsewhere);
+    return () => window.removeEventListener(OPEN_SUPPORT_CHAT_EVENT, openFromElsewhere);
+  }, [hidden]);
 
   useEffect(() => {
     if (!open) return;
@@ -109,47 +198,49 @@ export default function SupportChat() {
     };
   }, [open]);
 
-  const orderedMessages = useMemo(
-    () =>
-      [...messages].sort(
-        (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
-      ),
-    [messages],
-  );
+  const orderedMessages = useMemo(() => [...messages].sort(chronological), [messages]);
+  const newestId = orderedMessages.at(-1)?.id;
+  const hasOlder = !paging.done && messages.length < paging.total;
 
   useEffect(() => {
-    if (!open || !user || user.is_staff) return;
+    if (!open || hidden || customerId === null) return;
 
     let cancelled = false;
-    async function loadMessages(showSpinner = false) {
+    let inFlight = false;
+    async function loadLatest(showSpinner = false) {
+      if (inFlight) return;
+      inFlight = true;
       try {
         if (showSpinner) setLoading(true);
-        const data = await fetchMyMessages();
-        if (!cancelled) {
-          setMessages(data);
-          setError("");
-        }
+        const latest = await fetchLatest(knownIdsRef.current, () => cancelled);
+        if (cancelled || !latest) return;
+        // Merge rather than replace, so older pages the customer opened stay put.
+        setMessages((current) => mergeById(current, latest.results));
+        setPaging((current) => ({ ...current, total: latest.total }));
+        setError("");
       } catch (err) {
-        if (!cancelled) setError(errorMessage(err, t.offline));
+        if (!cancelled) setError(apiErrorMessage(err, t.offline));
       } finally {
+        inFlight = false;
         if (!cancelled) setLoading(false);
       }
     }
 
-    loadMessages(true);
-    const timer = window.setInterval(() => loadMessages(false), 8000);
+    void loadLatest(true);
+    const timer = window.setInterval(() => void loadLatest(false), POLL_MS);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [open, t.offline, user]);
+  }, [open, hidden, customerId, t.offline]);
 
   useEffect(() => {
+    // Follow new messages; loading older history must not jump to the bottom.
     scrollRef.current?.scrollTo({
       top: scrollRef.current.scrollHeight,
       behavior: "smooth",
     });
-  }, [orderedMessages.length, open]);
+  }, [newestId, open]);
 
   useEffect(() => {
     const input = bodyInputRef.current;
@@ -157,6 +248,21 @@ export default function SupportChat() {
     input.style.height = "0px";
     input.style.height = `${Math.min(input.scrollHeight, 112)}px`;
   }, [body]);
+
+  async function loadOlder() {
+    if (loadingOlder || !hasOlder) return;
+    try {
+      setLoadingOlder(true);
+      const older = await fetchOlder(paging, knownIdsRef.current);
+      setMessages((current) => mergeById(current, older.results));
+      setPaging(older.paging);
+      setError("");
+    } catch (err) {
+      setError(apiErrorMessage(err, t.offline));
+    } finally {
+      setLoadingOlder(false);
+    }
+  }
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -167,16 +273,14 @@ export default function SupportChat() {
       setSending(true);
       const sent = await sendSupportMessage(trimmed);
       // A poll can land between the POST resolving and this update, already
-      // carrying the sent message — guard against a duplicate id (React key).
-      setMessages((current) =>
-        current.some((m) => m.id === sent.id) ? current : [sent, ...current],
-      );
+      // carrying the sent message; merging by id keeps React keys unique.
+      setMessages((current) => mergeById(current, [sent]));
       setBody("");
       setError("");
       setSuccess(t.sent);
     } catch (err) {
       setSuccess("");
-      setError(errorMessage(err, t.failed));
+      setError(apiErrorMessage(err, t.failed));
     } finally {
       setSending(false);
     }
@@ -189,13 +293,7 @@ export default function SupportChat() {
     event.currentTarget.form?.requestSubmit();
   }
 
-  if (
-    pathname?.startsWith("/profile") ||
-    pathname?.startsWith("/admin") ||
-    (hydrated && user?.is_staff)
-  ) {
-    return null;
-  }
+  if (hidden) return null;
 
   return (
     <div className="fixed bottom-4 right-4 z-50 sm:bottom-5 sm:right-6">
@@ -250,11 +348,12 @@ export default function SupportChat() {
                 >
                   {t.login}
                 </Link>
+                {/* #0b6aa8 keeps Telegram's blue at 5.4:1 on paper (WCAG AA body text). */}
                 <a
                   href={SUPPORT_TELEGRAM_URL}
                   target="_blank"
                   rel="noreferrer"
-                  className="mt-5 block text-base font-extrabold text-[#1d9bf0]"
+                  className="mt-5 block text-base font-extrabold text-[#0b6aa8] underline-offset-4 hover:underline"
                 >
                   {t.telegram}
                 </a>
@@ -279,6 +378,16 @@ export default function SupportChat() {
           ) : (
             <>
               <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
+                {hasOlder && (
+                  <button
+                    type="button"
+                    onClick={() => void loadOlder()}
+                    disabled={loadingOlder}
+                    className="mx-auto block rounded-full bg-blush px-4 py-1.5 text-xs font-extrabold text-blossomdeep transition hover:bg-blushdeep disabled:cursor-wait disabled:opacity-60"
+                  >
+                    {loadingOlder ? "..." : t.earlier}
+                  </button>
+                )}
                 {loading && <p className="text-center text-sm font-semibold text-stone">...</p>}
                 {!loading && orderedMessages.length === 0 && (
                   <p className="mx-auto mt-12 max-w-64 text-center text-sm leading-relaxed text-stone">
