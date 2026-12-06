@@ -4,6 +4,7 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
+from django.utils.translation import gettext
 from rest_framework.exceptions import ValidationError
 
 from apps.cart.limits import max_item_quantity
@@ -25,7 +26,7 @@ def resolve_city(city_slug: str | None, user=None) -> City | None:
     if city_slug:
         city = City.objects.filter(slug=city_slug, is_active=True).first()
         if not city:
-            raise ValidationError({'city': 'Selected city is not available.'})
+            raise ValidationError({'city': gettext('Selected city is not available.')})
         return city
 
     user_city = getattr(user, 'city', '') if user else ''
@@ -58,7 +59,7 @@ def validate_promo_code(code: str | None, subtotal: Decimal) -> tuple[PromoCode 
     try:
         promo = PromoCode.objects.get(code=normalized)
     except PromoCode.DoesNotExist:
-        raise ValidationError({'promo_code': 'Promo code was not found.'})
+        raise ValidationError({'promo_code': gettext('Promo code was not found.')})
 
     now = timezone.now()
     # Legacy rows or direct ORM writes may predate model/admin validation.
@@ -74,17 +75,17 @@ def validate_promo_code(code: str | None, subtotal: Decimal) -> tuple[PromoCode 
         or (promo.max_discount_amount is not None and promo.max_discount_amount < 0)
         or (promo.valid_until and promo.valid_until <= promo.valid_from)
     ):
-        raise ValidationError({'promo_code': 'Promo code configuration is invalid.'})
+        raise ValidationError({'promo_code': gettext('Promo code configuration is invalid.')})
     if not promo.is_active:
-        raise ValidationError({'promo_code': 'Promo code is not active.'})
+        raise ValidationError({'promo_code': gettext('Promo code is not active.')})
     if promo.valid_from and promo.valid_from > now:
-        raise ValidationError({'promo_code': 'Promo code is not active yet.'})
+        raise ValidationError({'promo_code': gettext('Promo code is not active yet.')})
     if promo.valid_until and promo.valid_until < now:
-        raise ValidationError({'promo_code': 'Promo code has expired.'})
+        raise ValidationError({'promo_code': gettext('Promo code has expired.')})
     if promo.usage_limit is not None and promo.used_count >= promo.usage_limit:
-        raise ValidationError({'promo_code': 'Promo code usage limit reached.'})
+        raise ValidationError({'promo_code': gettext('Promo code usage limit reached.')})
     if subtotal < promo.min_order_amount:
-        raise ValidationError({'promo_code': 'Order subtotal is below promo minimum.'})
+        raise ValidationError({'promo_code': gettext('Order subtotal is below promo minimum.')})
 
     return promo, calculate_promo_discount(promo, subtotal)
 
@@ -98,7 +99,7 @@ def mark_promo_used(promo: PromoCode | None) -> None:
         .update(used_count=F('used_count') + 1)
     )
     if not updated:
-        raise ValidationError({'promo_code': 'Promo code usage limit reached.'})
+        raise ValidationError({'promo_code': gettext('Promo code usage limit reached.')})
 
 
 @transaction.atomic
@@ -159,7 +160,7 @@ def _adjust_loyalty_balance(user_id: int, points: int) -> None:
 @transaction.atomic
 def repeat_order_to_cart(order: Order, user) -> dict:
     if order.user_id != user.id and not user.is_staff:
-        raise ValidationError('You cannot repeat this order.')
+        raise ValidationError(gettext('You cannot repeat this order.'))
 
     cart = get_cart_for_update(user)
     quantities = dict(cart.items.values_list('product_id', 'quantity'))

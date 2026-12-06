@@ -116,7 +116,7 @@ def client_verifier_matches(verifier, challenge: str) -> bool:
 
 def provider_config(provider: str) -> dict:
     if provider not in PROVIDER_ENDPOINTS:
-        raise OAuthError('unsupported_provider', 'Unsupported sign-in provider.')
+        raise OAuthError('unsupported_provider', gettext('Unsupported sign-in provider.'))
     config = {
         key: str(value or '').strip()
         for key, value in settings.OAUTH_PROVIDERS.get(provider, {}).items()
@@ -157,7 +157,7 @@ def _microsoft_tenant(config: dict) -> str:
     if not valid_microsoft_tenant(tenant):
         raise OAuthError(
             'provider_configuration',
-            'Microsoft sign-in has an invalid tenant configuration.',
+            gettext('Microsoft sign-in has an invalid tenant configuration.'),
         )
     return tenant
 
@@ -208,7 +208,9 @@ def create_login_attempt(
     if linking_user is not None:
         current_user = User.objects.select_for_update().get(pk=linking_user.pk)
         if not current_user.is_active or current_user.password != linking_user.password:
-            raise OAuthError('session_expired', 'Please sign in again before linking an account.')
+            raise OAuthError(
+                'session_expired', gettext('Please sign in again before linking an account.')
+            )
         linking_user = current_user
         # Link codes are bound to the authenticated user instead.
         client_challenge = ''
@@ -217,7 +219,7 @@ def create_login_attempt(
         # any browser the attacker sends it to (login CSRF).
         raise OAuthError(
             'invalid_request',
-            'This sign-in request could not be verified. Please start sign-in again.',
+            gettext('This sign-in request could not be verified. Please start sign-in again.'),
         )
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(64)
@@ -274,11 +276,11 @@ def consume_login_attempt(
         .first()
     )
     if attempt is None or not hmac.compare_digest(attempt.state_digest, state_digest):
-        raise OAuthError('invalid_state', 'The sign-in request could not be verified.')
+        raise OAuthError('invalid_state', gettext('The sign-in request could not be verified.'))
     if attempt.linking_user_id is None and attempt.id != anonymous_attempt_id:
-        raise OAuthError('invalid_state', 'The sign-in request could not be verified.')
+        raise OAuthError('invalid_state', gettext('The sign-in request could not be verified.'))
     if attempt.used_at is not None:
-        raise OAuthError('already_used', 'This sign-in request has already been used.')
+        raise OAuthError('already_used', gettext('This sign-in request has already been used.'))
     if attempt.expires_at <= timezone.now():
         raise OAuthError('expired', gettext('This sign-in request has expired. Please try again.'))
     attempt.used_at = timezone.now()
@@ -295,7 +297,9 @@ def exchange_provider_code(
         return _github_identity(token)
     id_token = token.get('id_token')
     if not isinstance(id_token, str) or not id_token:
-        raise OAuthError('invalid_token', 'The identity provider did not return an ID token.')
+        raise OAuthError(
+            'invalid_token', gettext('The identity provider did not return an ID token.')
+        )
     claims = _verified_oidc_claims(provider, config, id_token, attempt.nonce)
     if provider == 'google':
         return ProviderIdentity(
@@ -323,7 +327,7 @@ def exchange_provider_code(
 
 def _token_exchange(provider: str, config: dict, code: str, verifier: str) -> dict:
     if not code:
-        raise OAuthError('missing_code', 'The identity provider did not return a code.')
+        raise OAuthError('missing_code', gettext('The identity provider did not return a code.'))
     if provider == 'microsoft':
         tenant = _microsoft_tenant(config)
         endpoint = f'https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token'
@@ -347,9 +351,13 @@ def _token_exchange(provider: str, config: dict, code: str, verifier: str) -> di
         )
         data = response.json()
     except (requests.RequestException, ValueError) as exc:
-        raise OAuthError('provider_error', 'The identity provider could not be reached.') from exc
+        raise OAuthError(
+            'provider_error', gettext('The identity provider could not be reached.')
+        ) from exc
     if not isinstance(data, dict):
-        raise OAuthError('provider_rejected', 'The identity provider returned an invalid response.')
+        raise OAuthError(
+            'provider_rejected', gettext('The identity provider returned an invalid response.')
+        )
     access_token = data.get('access_token')
     token_type = data.get('token_type')
     if (
@@ -359,7 +367,9 @@ def _token_exchange(provider: str, config: dict, code: str, verifier: str) -> di
         or not access_token
         or (token_type is not None and str(token_type).lower() != 'bearer')
     ):
-        raise OAuthError('provider_rejected', 'The identity provider rejected the sign-in request.')
+        raise OAuthError(
+            'provider_rejected', gettext('The identity provider rejected the sign-in request.')
+        )
     return data
 
 
@@ -371,9 +381,13 @@ def _fetch_json(url: str, *, token: str = '') -> dict | list:
         response = requests.get(url, headers=headers, timeout=settings.OAUTH_HTTP_TIMEOUT_SECONDS)
         data = response.json()
     except (requests.RequestException, ValueError) as exc:
-        raise OAuthError('provider_error', 'The identity provider could not be reached.') from exc
+        raise OAuthError(
+            'provider_error', gettext('The identity provider could not be reached.')
+        ) from exc
     if not response.ok:
-        raise OAuthError('provider_rejected', 'The identity provider rejected the profile request.')
+        raise OAuthError(
+            'provider_rejected', gettext('The identity provider rejected the profile request.')
+        )
     return data
 
 
@@ -391,7 +405,9 @@ def _verified_oidc_claims(provider: str, config: dict, id_token: str, nonce: str
         )
         claims = token.claims
     except (JoseError, ValueError, TypeError, KeyError) as exc:
-        raise OAuthError('invalid_token', 'The identity token could not be verified.') from exc
+        raise OAuthError(
+            'invalid_token', gettext('The identity token could not be verified.')
+        ) from exc
 
     if provider == 'google':
         valid_issuers = ['https://accounts.google.com', 'accounts.google.com']
@@ -399,16 +415,16 @@ def _verified_oidc_claims(provider: str, config: dict, id_token: str, nonce: str
         tenant = _microsoft_tenant(config)
         tenant_id = str(claims.get('tid') or '').strip().lower()
         if not MICROSOFT_TENANT_ID_RE.fullmatch(tenant_id):
-            raise OAuthError('invalid_token', 'The identity token issuer is not trusted.')
+            raise OAuthError('invalid_token', gettext('The identity token issuer is not trusted.'))
         if tenant == 'organizations' and tenant_id == MICROSOFT_CONSUMER_TENANT_ID:
-            raise OAuthError('invalid_token', 'The identity token issuer is not trusted.')
+            raise OAuthError('invalid_token', gettext('The identity token issuer is not trusted.'))
         if tenant == 'consumers' and tenant_id != MICROSOFT_CONSUMER_TENANT_ID:
-            raise OAuthError('invalid_token', 'The identity token issuer is not trusted.')
+            raise OAuthError('invalid_token', gettext('The identity token issuer is not trusted.'))
         if tenant not in MICROSOFT_TENANT_ALIASES and tenant_id != tenant:
-            raise OAuthError('invalid_token', 'The identity token issuer is not trusted.')
+            raise OAuthError('invalid_token', gettext('The identity token issuer is not trusted.'))
         valid_issuers = [f'https://login.microsoftonline.com/{tenant_id}/v2.0']
     if not valid_issuers:
-        raise OAuthError('invalid_token', 'The identity token issuer is not trusted.')
+        raise OAuthError('invalid_token', gettext('The identity token issuer is not trusted.'))
     try:
         JWTClaimsRegistry(
             leeway=60,
@@ -421,17 +437,21 @@ def _verified_oidc_claims(provider: str, config: dict, id_token: str, nonce: str
         ).validate(claims)
     except (JoseError, ValueError, TypeError, KeyError) as exc:
         raise OAuthError(
-            'invalid_token', 'The identity token claims could not be verified.'
+            'invalid_token', gettext('The identity token claims could not be verified.')
         ) from exc
     audience = claims.get('aud')
     subject = claims.get('sub')
     if not isinstance(subject, str) or not subject.strip() or len(subject) > 255:
-        raise OAuthError('invalid_token', 'The identity token has an invalid subject.')
+        raise OAuthError('invalid_token', gettext('The identity token has an invalid subject.'))
     authorized_party = claims.get('azp')
     if authorized_party is not None and authorized_party != config['client_id']:
-        raise OAuthError('invalid_token', 'The identity token claims could not be verified.')
+        raise OAuthError(
+            'invalid_token', gettext('The identity token claims could not be verified.')
+        )
     if isinstance(audience, (list, tuple)) and len(audience) > 1 and not authorized_party:
-        raise OAuthError('invalid_token', 'The identity token claims could not be verified.')
+        raise OAuthError(
+            'invalid_token', gettext('The identity token claims could not be verified.')
+        )
     return claims
 
 
@@ -440,7 +460,7 @@ def _github_identity(token: dict) -> ProviderIdentity:
     profile = _fetch_json('https://api.github.com/user', token=access_token)
     emails = _fetch_json('https://api.github.com/user/emails', token=access_token)
     if not isinstance(profile, dict) or not isinstance(emails, list):
-        raise OAuthError('invalid_profile', 'GitHub returned an invalid profile.')
+        raise OAuthError('invalid_profile', gettext('GitHub returned an invalid profile.'))
     verified = [
         item
         for item in emails
@@ -560,9 +580,13 @@ def _claim_unverified_account(user: User, provider: str) -> None:
 @transaction.atomic
 def resolve_social_user(provider: str, identity: ProviderIdentity, *, linking_user=None) -> User:
     if not identity.subject:
-        raise OAuthError('invalid_profile', 'The provider profile has no stable identifier.')
+        raise OAuthError(
+            'invalid_profile', gettext('The provider profile has no stable identifier.')
+        )
     if len(identity.subject) > 255 or len(identity.issuer) > 255 or len(identity.email) > 254:
-        raise OAuthError('invalid_profile', 'The provider profile contains invalid identity data.')
+        raise OAuthError(
+            'invalid_profile', gettext('The provider profile contains invalid identity data.')
+        )
     candidates = SocialIdentity.objects.filter(provider=provider, subject=identity.subject)
     # Lock accounts before their identities, the order unlink, refresh and
     # password changes use. Locking an identity first could deadlock them.
@@ -594,11 +618,15 @@ def resolve_social_user(provider: str, identity: ProviderIdentity, *, linking_us
             else:
                 raise OAuthError(
                     'legacy_identity_requires_link',
-                    'Sign in with your existing account, then reconnect this provider in Profile.',
+                    gettext(
+                        'Sign in with your existing account, then reconnect this provider in Profile.'
+                    ),
                 )
     if existing_identity:
         if linking_user and existing_identity.user_id != linking_user.id:
-            raise OAuthError('identity_in_use', 'This provider account is linked elsewhere.')
+            raise OAuthError(
+                'identity_in_use', gettext('This provider account is linked elsewhere.')
+            )
         owner = locked_users.get(existing_identity.user_id)
         if owner is None:
             # The identity was unlinked and relinked to another account after
@@ -607,7 +635,7 @@ def resolve_social_user(provider: str, identity: ProviderIdentity, *, linking_us
                 'expired', gettext('This sign-in request has expired. Please try again.')
             )
         if not owner.is_active:
-            raise OAuthError('account_inactive', 'This account is not available.')
+            raise OAuthError('account_inactive', gettext('This account is not available.'))
         existing_identity.issuer = identity.issuer
         existing_identity.email = identity.email
         existing_identity.email_verified = identity.email_verified
@@ -619,19 +647,19 @@ def resolve_social_user(provider: str, identity: ProviderIdentity, *, linking_us
 
     user = linking_user
     if user is not None and not user.is_active:
-        raise OAuthError('account_inactive', 'This account is not available.')
+        raise OAuthError('account_inactive', gettext('This account is not available.'))
     if user is None:
         if not identity.email:
             raise OAuthError(
                 'email_required',
-                'A usable email address is required to create an account.',
+                gettext('A usable email address is required to create an account.'),
             )
         # Check verification before collisions so an unverified provider email
         # cannot be used to probe which addresses have local accounts.
         if not identity.email_verified:
             raise OAuthError(
                 'verified_email_required',
-                'Sign in with email first, then connect this provider in Profile.',
+                gettext('Sign in with email first, then connect this provider in Profile.'),
             )
         email_owner = locked_users.get(email_owner_id)
         if email_owner is not None and _claimable(email_owner, identity):
@@ -643,7 +671,9 @@ def resolve_social_user(provider: str, identity: ProviderIdentity, *, linking_us
         if User.objects.filter(email__iexact=identity.email).exists():
             raise OAuthError(
                 'account_exists',
-                'Sign in with your existing account, then connect this provider in Profile.',
+                gettext(
+                    'Sign in with your existing account, then connect this provider in Profile.'
+                ),
             )
         user = User(
             email=identity.email,
@@ -710,7 +740,9 @@ def _link_identity(user: User, provider: str, identity: ProviderIdentity) -> Use
             email_verified=identity.email_verified,
         )
     except IntegrityError as exc:
-        raise OAuthError('identity_in_use', 'This provider account is linked elsewhere.') from exc
+        raise OAuthError(
+            'identity_in_use', gettext('This provider account is linked elsewhere.')
+        ) from exc
     verified_fields = _note_provider_verified_email(user, identity)
     user.last_login = timezone.now()
     user.save(update_fields=('last_login', *verified_fields))

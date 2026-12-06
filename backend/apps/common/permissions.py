@@ -1,3 +1,4 @@
+from django.utils.translation import gettext_lazy
 from rest_framework.permissions import BasePermission, SAFE_METHODS
 
 
@@ -52,7 +53,7 @@ class IsOwnerOrAdmin(BasePermission):
 class IsCustomer(BasePermission):
     """Authenticated non-staff users only — staff are support, not customers."""
 
-    message = 'Staff accounts reply from the admin dashboard, not the support chat.'
+    message = gettext_lazy('Staff accounts reply from the admin dashboard, not the support chat.')
 
     def has_permission(self, request, view):
         return bool(request.user and request.user.is_authenticated and not request.user.is_staff)

@@ -120,7 +120,7 @@ class RegisterSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         if attrs['password'] != attrs['password_confirm']:
-            raise serializers.ValidationError({'password': 'Passwords do not match.'})
+            raise serializers.ValidationError({'password': gettext('Passwords do not match.')})
         candidate = User(
             **{
                 key: value
@@ -134,7 +134,7 @@ class RegisterSerializer(serializers.ModelSerializer):
     def validate_email(self, value):
         normalized = User.objects.normalize_email(value).strip().lower()
         if User.objects.filter(email__iexact=normalized).exists():
-            raise serializers.ValidationError('A user with this email already exists.')
+            raise serializers.ValidationError(gettext('A user with this email already exists.'))
         return normalized
 
     def validate_city(self, value):
@@ -156,13 +156,13 @@ class RegisterSerializer(serializers.ModelSerializer):
             if User.objects.filter(email__iexact=validated_data['email']).exists():
                 raise serializers.ValidationError(
                     {
-                        'email': 'A user with this email already exists.',
+                        'email': gettext('A user with this email already exists.'),
                     }
                 ) from None
             if User.objects.filter(username=validated_data['username']).exists():
                 raise serializers.ValidationError(
                     {
-                        'username': 'A user with that username already exists.',
+                        'username': gettext('A user with that username already exists.'),
                     }
                 ) from None
             raise
@@ -242,12 +242,14 @@ class ChangePasswordSerializer(serializers.Serializer):
     def validate_old_password(self, value):
         user = self.context['request'].user
         if not user.check_password(value):
-            raise serializers.ValidationError('Current password is incorrect.')
+            raise serializers.ValidationError(gettext('Current password is incorrect.'))
         return value
 
     def validate(self, attrs):
         if attrs['new_password'] != attrs['new_password_confirm']:
-            raise serializers.ValidationError({'new_password_confirm': 'Passwords do not match.'})
+            raise serializers.ValidationError(
+                {'new_password_confirm': gettext('Passwords do not match.')}
+            )
         validate_password(attrs['new_password'], user=self.context['request'].user)
         return attrs
 
@@ -259,7 +261,9 @@ class ChangePasswordSerializer(serializers.Serializer):
         # was ended while this request waited for the account lock.
         require_current_session(getattr(request, 'auth', None), user)
         if not user.is_active or not user.check_password(self.validated_data['old_password']):
-            raise serializers.ValidationError({'old_password': 'Current password is incorrect.'})
+            raise serializers.ValidationError(
+                {'old_password': gettext('Current password is incorrect.')}
+            )
         user.set_password(self.validated_data['new_password'])
         user.save(update_fields=['password'])
         return user

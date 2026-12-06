@@ -1,4 +1,5 @@
 from django.utils.text import slugify
+from django.utils.translation import gettext
 from rest_framework import serializers
 
 
@@ -21,7 +22,11 @@ class AutoSlugModelSerializer(serializers.ModelSerializer):
             conflicts = conflicts.exclude(pk=self.instance.pk)
         if conflicts.exists():
             raise serializers.ValidationError(
-                {'name': 'This name produces an existing URL slug. Choose a different name.'}
+                {
+                    'name': gettext(
+                        'This name produces an existing URL slug. Choose a different name.'
+                    )
+                }
             )
         attrs['slug'] = slug
         return attrs

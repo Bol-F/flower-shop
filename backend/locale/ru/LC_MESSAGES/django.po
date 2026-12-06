@@ -80,7 +80,7 @@ msgid "total price"
 msgstr "итоговая цена"
 
 msgid "shipping address"
-msgstr "адрес доставки"
+msgstr "адрес, указанный при оформлении"
 
 msgid "phone"
 msgstr "телефон"
@@ -511,10 +511,6 @@ msgstr "Укажите причину возврата."
 msgid "Record a refund made in the Click merchant cabinet"
 msgstr "Записать возврат, сделанный в кабинете продавца Click"
 
-#, python-format
-msgid "Click refund recorded: %(reason)s"
-msgstr "Возврат через Click записан: %(reason)s"
-
 msgid "Click refund recorded"
 msgstr "Возврат через Click записан"
 
@@ -571,9 +567,6 @@ msgid ""
 msgstr ""
 "Пропущено заказов: %(count)d (в том числе №%(sample)s): они уже обновлены "
 "или не подходят."
-
-msgid "Cash payment marked paid"
-msgstr "Оплата наличными отмечена как полученная"
 
 msgid "Cash payment recorded"
 msgstr "Оплата наличными записана"
@@ -966,3 +959,893 @@ msgstr "Не указан"
 
 msgid "Not selected"
 msgstr "Не выбрано"
+
+#: marketplace: cities, florists, couriers, promo codes
+msgid "Marketplace"
+msgstr "Маркетплейс"
+
+msgid "Uzbek so'm"
+msgstr "Узбекский сум"
+
+msgid "US Dollar"
+msgstr "Доллар США"
+
+msgid "country"
+msgstr "страна"
+
+msgid "currency"
+msgstr "валюта"
+
+msgid "is active"
+msgstr "активен"
+
+msgid "default delivery fee"
+msgstr "стоимость доставки по умолчанию"
+
+msgid "Stored in the backend base price unit."
+msgstr "Хранится в базовой ценовой единице системы."
+
+msgid "free delivery threshold"
+msgstr "порог бесплатной доставки"
+
+msgid "City"
+msgstr "Город"
+
+msgid "Cities"
+msgstr "Города"
+
+msgid "city"
+msgstr "город"
+
+msgid "commission percent"
+msgstr "процент комиссии"
+
+msgid "Vendor"
+msgstr "Флорист"
+
+msgid "Vendors"
+msgstr "Флористы"
+
+msgid "Available"
+msgstr "Свободен"
+
+msgid "Busy"
+msgstr "Занят"
+
+msgid "Offline"
+msgstr "Не на смене"
+
+msgid "current status"
+msgstr "текущий статус"
+
+msgid "Courier"
+msgstr "Курьер"
+
+msgid "Couriers"
+msgstr "Курьеры"
+
+msgid "Fixed amount"
+msgstr "Фиксированная сумма"
+
+msgid "Percent"
+msgstr "Процент"
+
+msgid "code"
+msgstr "код"
+
+msgid "discount type"
+msgstr "тип скидки"
+
+msgid "discount value"
+msgstr "размер скидки"
+
+msgid "minimum order amount"
+msgstr "минимальная сумма заказа"
+
+msgid "maximum discount amount"
+msgstr "максимальная сумма скидки"
+
+msgid "valid from"
+msgstr "действует с"
+
+msgid "valid until"
+msgstr "действует до"
+
+msgid "usage limit"
+msgstr "лимит использований"
+
+msgid "used count"
+msgstr "число использований"
+
+msgid "Promo code"
+msgstr "Промокод"
+
+msgid "Promo codes"
+msgstr "Промокоды"
+
+msgid "A percentage discount cannot exceed 100%."
+msgstr "Скидка в процентах не может превышать 100%."
+
+msgid "End date must be after start date."
+msgstr "Дата окончания должна быть позже даты начала."
+
+msgid "Earned"
+msgstr "Начислено"
+
+msgid "Reversed"
+msgstr "Отменено"
+
+msgid "Wishlist item"
+msgstr "Товар в избранном"
+
+msgid "Wishlist items"
+msgstr "Товары в избранном"
+
+msgid "availability"
+msgstr "доступность"
+
+msgid "Usable now"
+msgstr "Действует сейчас"
+
+msgid "Scheduled"
+msgstr "Запланирован"
+
+msgid "Expired"
+msgstr "Истёк"
+
+msgid "Usage limit reached"
+msgstr "Лимит использований исчерпан"
+
+msgid "Disabled"
+msgstr "Отключён"
+
+msgid "Usability"
+msgstr "Применимость"
+
+msgid "Selected city is not available."
+msgstr "Выбранный город недоступен."
+
+msgid "Promo code was not found."
+msgstr "Промокод не найден."
+
+msgid "Promo code configuration is invalid."
+msgstr "Промокод настроен неправильно."
+
+msgid "Promo code is not active."
+msgstr "Промокод не активен."
+
+msgid "Promo code is not active yet."
+msgstr "Промокод ещё не действует."
+
+msgid "Promo code has expired."
+msgstr "Срок действия промокода истёк."
+
+msgid "Promo code usage limit reached."
+msgstr "Лимит использования промокода исчерпан."
+
+msgid "Order subtotal is below promo minimum."
+msgstr "Сумма заказа меньше минимальной для этого промокода."
+
+msgid "You cannot repeat this order."
+msgstr "Этот заказ нельзя повторить."
+
+#: order fields and choices
+msgid "Cash"
+msgstr "Наличные"
+
+msgid "Card"
+msgstr "Карта"
+
+msgid "Online payment"
+msgstr "Онлайн-оплата"
+
+msgid "09:00-12:00"
+msgstr "09:00–12:00"
+
+msgid "12:00-15:00"
+msgstr "12:00–15:00"
+
+msgid "15:00-18:00"
+msgstr "15:00–18:00"
+
+msgid "18:00-21:00"
+msgstr "18:00–21:00"
+
+msgid "vendor"
+msgstr "флорист"
+
+msgid "assigned courier"
+msgstr "назначенный курьер"
+
+msgid "payment method"
+msgstr "способ оплаты"
+
+msgid "payment status"
+msgstr "статус оплаты"
+
+msgid "payment provider"
+msgstr "платёжная система"
+
+msgid "payment reference"
+msgstr "идентификатор платежа"
+
+msgid "paid at"
+msgstr "оплачено"
+
+msgid "inventory released at"
+msgstr "резерв снят"
+
+msgid "promo code"
+msgstr "промокод"
+
+msgid "discount amount"
+msgstr "сумма скидки"
+
+msgid "delivery address"
+msgstr "адрес доставки"
+
+msgid "delivery latitude"
+msgstr "широта точки доставки"
+
+msgid "delivery longitude"
+msgstr "долгота точки доставки"
+
+msgid "delivery date"
+msgstr "дата доставки"
+
+msgid "delivery time slot"
+msgstr "интервал доставки"
+
+msgid "delivery zone"
+msgstr "зона доставки"
+
+msgid "delivery requires confirmation"
+msgstr "доставка требует подтверждения"
+
+msgid "courier assigned at"
+msgstr "курьер назначен"
+
+msgid "courier picked up at"
+msgstr "передано курьеру"
+
+msgid "delivered at"
+msgstr "доставлено"
+
+msgid "recipient name"
+msgstr "имя получателя"
+
+msgid "recipient phone"
+msgstr "телефон получателя"
+
+msgid "gift note"
+msgstr "записка к подарку"
+
+msgid "call recipient before delivery"
+msgstr "позвонить получателю перед доставкой"
+
+msgid "delivery fee"
+msgstr "стоимость доставки"
+
+msgid "loyalty points earned"
+msgstr "начислено бонусных баллов"
+
+msgid "Status changed"
+msgstr "Статус изменён"
+
+msgid "Staff"
+msgstr "Сотрудник"
+
+msgid "Payment provider"
+msgstr "Платёжная система"
+
+msgid "fee"
+msgstr "стоимость"
+
+msgid "requires manual confirmation"
+msgstr "требует ручного подтверждения"
+
+msgid "polygon"
+msgstr "полигон на карте"
+
+msgid "Console"
+msgstr "Консоль"
+
+msgid "Email"
+msgstr "Электронная почта"
+
+msgid "Sent"
+msgstr "Отправлено"
+
+msgid "Skipped"
+msgstr "Пропущено"
+
+msgid "related order"
+msgstr "связанный заказ"
+
+msgid "event type"
+msgstr "тип события"
+
+msgid "channel"
+msgstr "канал"
+
+msgid "recipient"
+msgstr "получатель"
+
+msgid "message"
+msgstr "сообщение"
+
+msgid "error message"
+msgstr "текст ошибки"
+
+msgid "sent at"
+msgstr "отправлено"
+
+msgid "Notification log"
+msgstr "Запись журнала уведомлений"
+
+msgid "Notification logs"
+msgstr "Журнал уведомлений"
+
+msgid "Created"
+msgstr "Создан"
+
+msgid "Provider"
+msgstr "Платёжная система"
+
+msgid "Admin"
+msgstr "Администратор"
+
+#: order admin
+msgid "Set both map coordinates, or clear both."
+msgstr "Укажите обе координаты на карте или очистите обе."
+
+msgid "Needs attention"
+msgstr "Требуют внимания"
+
+msgid "Awaiting card payment"
+msgstr "Ожидают оплаты картой"
+
+msgid "Cash to collect"
+msgstr "Нужно получить наличные"
+
+msgid "Courier not assigned"
+msgstr "Курьер не назначен"
+
+msgid "Delivery overdue"
+msgstr "Доставка просрочена"
+
+msgid "Refunded or unpaid in fulfilment: needs a staff decision"
+msgstr "Возврат или неоплата в работе: нужно решение сотрудника"
+
+msgid "On-duty courier"
+msgstr "Курьер на смене"
+
+msgid "Recorded in the order history, for example \"Refunded by Payme\"."
+msgstr ""
+"Сохраняется в истории заказа, например «Деньги возвращены через Payme»."
+
+msgid "Return the items to stock"
+msgstr "Вернуть товары на склад"
+
+msgid "Write the items off (already used or lost)"
+msgstr "Списать товары (уже использованы или утеряны)"
+
+msgid "Open in OpenStreetMap"
+msgstr "Открыть в OpenStreetMap"
+
+msgid "Mark selected cash orders as paid"
+msgstr "Отметить выбранные заказы с оплатой наличными как оплаченные"
+
+msgid "Assign an on-duty courier to selected orders"
+msgstr "Назначить курьера на смене для выбранных заказов"
+
+msgid "Courier assigned"
+msgstr "Курьер назначен"
+
+msgid "Assign courier"
+msgstr "Назначить курьера"
+
+msgid "Fulfillment status updated"
+msgstr "Статус выполнения обновлён"
+
+msgid "Cancel selected orders in fulfilment (refunded or failed delivery)"
+msgstr "Отменить выбранные заказы в работе (возврат или неудачная доставка)"
+
+msgid "Order cancelled"
+msgstr "Заказ отменён"
+
+msgid "Cancel orders in fulfilment"
+msgstr "Отмена заказов в работе"
+
+msgid "Cancel orders"
+msgstr "Отменить заказы"
+
+#, python-format
+msgid "Cancel %(count)s selected order that is already in fulfilment."
+msgid_plural "Cancel %(count)s selected orders that are already in fulfilment."
+msgstr[0] "Отменить %(count)s выбранный заказ, который уже в работе."
+msgstr[1] "Отменить %(count)s выбранных заказа, которые уже в работе."
+msgstr[2] "Отменить %(count)s выбранных заказов, которые уже в работе."
+msgstr[3] "Отменить %(count)s выбранных заказов, которые уже в работе."
+
+msgid ""
+"Only orders that are preparing or with the courier and are not paid "
+"(refunded, or a failed delivery) can be cancelled here. Other selected "
+"orders are skipped."
+msgstr ""
+"Здесь можно отменить только заказы, которые готовятся или уже у курьера и не "
+"оплачены (деньги возвращены или доставка не удалась). Остальные выбранные "
+"заказы будут пропущены."
+
+#, python-format
+msgid "Assign a courier to %(count)s selected order."
+msgid_plural "Assign a courier to %(count)s selected orders."
+msgstr[0] "Назначить курьера для %(count)s выбранного заказа."
+msgstr[1] "Назначить курьера для %(count)s выбранных заказов."
+msgstr[2] "Назначить курьера для %(count)s выбранных заказов."
+msgstr[3] "Назначить курьера для %(count)s выбранных заказов."
+
+msgid "Cancel"
+msgstr "Отмена"
+
+#, python-format
+msgid "Showing %(counter)s order with a delivery point."
+msgid_plural "Showing %(counter)s orders with delivery points."
+msgstr[0] "На карте %(counter)s заказ с точкой доставки."
+msgstr[1] "На карте %(counter)s заказа с точками доставки."
+msgstr[2] "На карте %(counter)s заказов с точками доставки."
+msgstr[3] "На карте %(counter)s заказов с точками доставки."
+
+msgid "Enter a slug using letters, numbers, hyphens, or underscores."
+msgstr "Введите слаг из букв, цифр, дефисов или подчёркиваний."
+
+msgid "Unassigned"
+msgstr "Без города"
+
+#: catalog, support and review admin
+msgid "Show selected flowers in the shop"
+msgstr "Показать выбранные цветы в магазине"
+
+#, python-format
+msgid "%d flower was made visible."
+msgid_plural "%d flowers were made visible."
+msgstr[0] "%d цветок теперь виден в магазине."
+msgstr[1] "%d цветка теперь видны в магазине."
+msgstr[2] "%d цветков теперь видны в магазине."
+msgstr[3] "%d цветков теперь видны в магазине."
+
+msgid "Hide selected flowers from the shop"
+msgstr "Скрыть выбранные цветы из магазина"
+
+#, python-format
+msgid "%d flower was hidden."
+msgid_plural "%d flowers were hidden."
+msgstr[0] "%d цветок скрыт."
+msgstr[1] "%d цветка скрыты."
+msgstr[2] "%d цветков скрыты."
+msgstr[3] "%d цветков скрыты."
+
+msgid "Direction"
+msgstr "Направление"
+
+msgid "Support to customer"
+msgstr "От поддержки покупателю"
+
+msgid "Customer to support"
+msgstr "От покупателя в поддержку"
+
+msgid "Mark selected incoming messages as read"
+msgstr "Отметить выбранные входящие сообщения как прочитанные"
+
+#, python-format
+msgid "%(count)d incoming message marked as read."
+msgid_plural "%(count)d incoming messages marked as read."
+msgstr[0] "%(count)d входящее сообщение отмечено как прочитанное."
+msgstr[1] "%(count)d входящих сообщения отмечены как прочитанные."
+msgstr[2] "%(count)d входящих сообщений отмечены как прочитанные."
+msgstr[3] "%(count)d входящих сообщений отмечены как прочитанные."
+
+msgid "is from admin"
+msgstr "от администратора"
+
+msgid "Reviews"
+msgstr "Отзывы"
+
+msgid "Review"
+msgstr "Отзыв"
+
+msgid "rating"
+msgstr "оценка"
+
+msgid "comment"
+msgstr "комментарий"
+
+#: checkout, payments and fulfilment
+msgid "Delivery address is required."
+msgstr "Укажите адрес доставки."
+
+msgid "Phone is required."
+msgstr "Укажите номер телефона."
+
+msgid "Checkout must contain serializable fields."
+msgstr "Данные заказа содержат значения, которые нельзя обработать."
+
+msgid "This checkout ID was already used for a different order."
+msgstr "Этот идентификатор оформления уже использован для другого заказа."
+
+msgid "A status is required."
+msgstr "Укажите статус."
+
+msgid "Enter a numeric id or \"none\"."
+msgstr "Введите числовой ID или «none»."
+
+msgid "Delivery fee settings must not be negative."
+msgstr "Настройки стоимости доставки не могут быть отрицательными."
+
+msgid "Choose a supported fulfillment stage."
+msgstr "Выберите поддерживаемый этап выполнения."
+
+msgid "A fulfilled or cancelled order cannot move backwards."
+msgstr "Выполненный или отменённый заказ нельзя вернуть на предыдущий этап."
+
+msgid "Online/card payment must be verified before fulfillment."
+msgstr ""
+"Перед выполнением заказа онлайн-оплата или оплата картой должна быть "
+"подтверждена."
+
+msgid "Failed or refunded cash orders cannot be fulfilled."
+msgstr ""
+"Заказы с неудавшейся или возвращённой оплатой наличными нельзя выполнять."
+
+msgid "Paid orders require a refund before cancellation."
+msgstr "Чтобы отменить оплаченный заказ, сначала верните деньги."
+
+msgid "Give a reason for cancelling an order that is already in fulfillment."
+msgstr "Укажите причину отмены заказа, который уже в работе."
+
+msgid "Choose whether the items return to stock or are written off."
+msgstr "Выберите, вернуть товары на склад или списать их."
+
+msgid ""
+"Payment confirmation is in progress. Check its status before cancelling."
+msgstr "Платёж ещё подтверждается. Проверьте его статус перед отменой."
+
+msgid "This order can no longer be cancelled."
+msgstr "Этот заказ уже нельзя отменить."
+
+msgid "This order is no longer available for assignment."
+msgstr "Этому заказу уже нельзя назначить курьера."
+
+msgid "Selected courier is no longer available."
+msgstr "Выбранный курьер больше недоступен."
+
+msgid "Choose an active, on-duty courier."
+msgstr "Выберите активного курьера, который сейчас на смене."
+
+msgid "Courier and order must belong to the same city."
+msgstr "Курьер и заказ должны относиться к одному городу."
+
+msgid "Unsupported payment method."
+msgstr "Этот способ оплаты не поддерживается."
+
+msgid "Payment conversion rate must be positive."
+msgstr "Курс пересчёта для оплаты должен быть больше нуля."
+
+msgid "Payment amount must be positive."
+msgstr "Сумма оплаты должна быть больше нуля."
+
+msgid "Cash on delivery"
+msgstr "Наличными при получении"
+
+msgid "Pay the courier when your flowers arrive"
+msgstr "Оплата курьеру при доставке цветов"
+
+msgid "Pay by card"
+msgstr "Оплата картой"
+
+msgid "Secure test checkout — no money is charged"
+msgstr "Безопасная тестовая оплата — деньги не списываются"
+
+#, python-format
+msgid "Secure checkout with %(provider)s"
+msgstr "Безопасная оплата через %(provider)s"
+
+msgid "This order does not require payment."
+msgstr "Этот заказ не требует оплаты."
+
+msgid "Cash orders do not use online checkout."
+msgstr "Заказы с оплатой наличными не оплачиваются онлайн."
+
+msgid "Cancelled orders cannot be paid."
+msgstr "Отменённый заказ нельзя оплатить."
+
+msgid "This order reservation has expired."
+msgstr "Срок резерва для этого заказа истёк."
+
+msgid "This order is already paid."
+msgstr "Этот заказ уже оплачен."
+
+msgid "A refunded order cannot be paid again."
+msgstr "Заказ, по которому деньги возвращены, нельзя оплатить повторно."
+
+msgid "Unsupported payment provider."
+msgstr "Эта платёжная система не поддерживается."
+
+msgid "This payment provider is not enabled."
+msgstr "Эта платёжная система не подключена."
+
+msgid "Test payments are disabled in production."
+msgstr "В рабочей среде тестовые платежи отключены."
+
+msgid "An idempotency key is required."
+msgstr "Нужен ключ идемпотентности."
+
+msgid "Another payment provider is already active."
+msgstr "Уже используется другая платёжная система."
+
+msgid "A cancelled or expired order cannot be paid."
+msgstr "Отменённый или просроченный заказ нельзя оплатить."
+
+msgid "This order already has a paid payment."
+msgstr "У этого заказа уже есть проведённый платёж."
+
+msgid "This order is already being fulfilled."
+msgstr "Этот заказ уже выполняется."
+
+msgid "Test payments are not enabled."
+msgstr "Тестовые платежи не включены."
+
+msgid "Provider-backed payments can only change via verified callbacks."
+msgstr ""
+"Статус платежа через платёжную систему меняется только по её подтверждённым "
+"уведомлениям."
+
+msgid "A reason is required for a manual cash adjustment."
+msgstr "Чтобы вручную изменить оплату наличными, укажите причину."
+
+msgid "Unsupported manual payment status."
+msgstr "Этот статус оплаты нельзя установить вручную."
+
+msgid "Cancelled orders cannot receive a new cash payment."
+msgstr "Для отменённого заказа нельзя записать новую оплату наличными."
+
+msgid "This merge ID was already used for different selections."
+msgstr ""
+"Этот идентификатор объединения уже использован для другого набора товаров."
+
+msgid "Set the initial stock with \"stock\" when creating a product."
+msgstr "При создании товара задайте начальный остаток в поле «stock»."
+
+msgid "Send either stock with expected_stock or stock_adjustment."
+msgstr "Передайте либо stock вместе с expected_stock, либо stock_adjustment."
+
+msgid ""
+"Send the stock value you loaded as expected_stock, or use stock_adjustment, "
+"so orders placed meanwhile are not overwritten."
+msgstr ""
+"Передайте загруженное значение остатка в expected_stock или используйте "
+"stock_adjustment, чтобы не перезаписать заказы, оформленные за это время."
+
+msgid "Send the new stock together with expected_stock."
+msgstr "Передайте новый остаток вместе с expected_stock."
+
+msgid "This name produces an existing URL slug. Choose a different name."
+msgstr ""
+"Из этого названия получается уже существующий слаг URL. Выберите другое "
+"название."
+
+#: support chat and flower advice
+msgid "Staff accounts reply from the admin dashboard, not the support chat."
+msgstr "Сотрудники отвечают из панели управления, а не из чата поддержки."
+
+msgid "Outgoing support messages cannot be changed. Send a new reply instead."
+msgstr ""
+"Исходящие сообщения поддержки нельзя изменить. Вместо этого отправьте новый "
+"ответ."
+
+msgid ""
+"Flower advice is temporarily unavailable. Please try again or contact "
+"support."
+msgstr ""
+"Советы по цветам временно недоступны. Попробуйте снова или обратитесь в "
+"поддержку."
+
+msgid "Web search is currently unavailable."
+msgstr "Поиск в интернете сейчас недоступен."
+
+#: accounts and sign-in
+msgid "English"
+msgstr "Английский"
+
+msgid "Russian"
+msgstr "Русский"
+
+msgid "Uzbek"
+msgstr "Узбекский"
+
+msgid "username"
+msgstr "имя пользователя"
+
+msgid "Required. 150 characters or fewer."
+msgstr "Обязательное поле. Не более 150 символов."
+
+msgid "A user with that username already exists."
+msgstr "Пользователь с таким именем уже существует."
+
+msgid "language"
+msgstr "язык"
+
+msgid "loyalty points"
+msgstr "бонусные баллы"
+
+msgid "A user with this email already exists."
+msgstr "Пользователь с таким адресом электронной почты уже существует."
+
+msgid "Passwords do not match."
+msgstr "Пароли не совпадают."
+
+msgid "Current password is incorrect."
+msgstr "Текущий пароль указан неверно."
+
+msgid "Too many sign-in attempts. Please wait a moment and try again."
+msgstr "Слишком много попыток входа. Подождите немного и попробуйте снова."
+
+msgid "This provider is not connected."
+msgstr "Этот способ входа не подключён."
+
+msgid "Connect another sign-in method before removing this one."
+msgstr "Прежде чем отключить этот способ входа, подключите другой."
+
+msgid "This sign-in code is invalid or expired."
+msgstr "Этот код входа недействителен или устарел."
+
+msgid ""
+"This sign-in was started in a different browser or tab. Please start sign-in "
+"again."
+msgstr "Этот вход начат в другом браузере или вкладке. Начните вход заново."
+
+msgid "This account is not available."
+msgstr "Этот аккаунт недоступен."
+
+msgid "Please sign in again before linking an account."
+msgstr "Войдите снова, прежде чем подключать аккаунт."
+
+msgid "This account-link code is invalid or expired."
+msgstr "Код подключения аккаунта недействителен или устарел."
+
+msgid "This account-link request belongs to another user."
+msgstr "Этот запрос на подключение аккаунта относится к другому пользователю."
+
+msgid "Unsupported sign-in provider."
+msgstr "Этот способ входа не поддерживается."
+
+msgid "Microsoft sign-in has an invalid tenant configuration."
+msgstr "Для входа через Microsoft неверно настроен клиент (tenant)."
+
+msgid "This sign-in request could not be verified. Please start sign-in again."
+msgstr "Не удалось проверить этот запрос на вход. Начните вход заново."
+
+msgid "The sign-in request could not be verified."
+msgstr "Не удалось проверить запрос на вход."
+
+msgid "This sign-in request has already been used."
+msgstr "Этот запрос на вход уже использован."
+
+msgid "The identity provider did not return an ID token."
+msgstr "Сервис входа не вернул ID-токен."
+
+msgid "The identity provider did not return a code."
+msgstr "Сервис входа не вернул код входа."
+
+msgid "The identity provider could not be reached."
+msgstr "Не удалось связаться с сервисом входа."
+
+msgid "The identity provider returned an invalid response."
+msgstr "Сервис входа вернул некорректный ответ."
+
+msgid "The identity provider rejected the sign-in request."
+msgstr "Сервис входа отклонил запрос на вход."
+
+msgid "The identity provider rejected the profile request."
+msgstr "Сервис входа отклонил запрос профиля."
+
+msgid "The identity token could not be verified."
+msgstr "Не удалось проверить токен от сервиса входа."
+
+msgid "The identity token issuer is not trusted."
+msgstr "Токен выдан сервисом, которому нет доверия."
+
+msgid "The identity token has an invalid subject."
+msgstr ""
+"В токене от сервиса входа указан некорректный идентификатор пользователя."
+
+msgid "The identity token claims could not be verified."
+msgstr "Не удалось проверить данные в токене от сервиса входа."
+
+msgid "GitHub returned an invalid profile."
+msgstr "GitHub вернул некорректный профиль."
+
+msgid "The provider profile has no stable identifier."
+msgstr "В профиле сервиса входа нет постоянного идентификатора."
+
+msgid "The provider profile contains invalid identity data."
+msgstr "Профиль сервиса входа содержит некорректные данные."
+
+msgid ""
+"Sign in with your existing account, then reconnect this provider in Profile."
+msgstr ""
+"Войдите в существующий аккаунт, затем снова подключите этот способ входа в "
+"профиле."
+
+msgid "This provider account is linked elsewhere."
+msgstr "Этот аккаунт сервиса входа уже подключён к другому аккаунту."
+
+msgid "A usable email address is required to create an account."
+msgstr "Чтобы создать аккаунт, нужен действующий адрес электронной почты."
+
+msgid "Sign in with email first, then connect this provider in Profile."
+msgstr ""
+"Сначала войдите по электронной почте, затем подключите этот способ входа в "
+"профиле."
+
+msgid ""
+"Sign in with your existing account, then connect this provider in Profile."
+msgstr ""
+"Войдите в существующий аккаунт, затем подключите этот способ входа в "
+"профиле."
+
+#: admin templates
+msgid "Language"
+msgstr "Язык"
+
+msgid "Change password"
+msgstr "Изменить пароль"
+
+msgid "Log out"
+msgstr "Выйти"
+
+msgid "Log in"
+msgstr "Войти"
+
+msgid "Please correct the errors below."
+msgstr "Исправьте ошибки ниже."
+
+msgid "Forgotten your password or username?"
+msgstr "Забыли пароль или имя пользователя?"
+
+msgid "Sidebar"
+msgstr "Боковая панель"
+
+#: third-party: Django REST framework messages its Russian catalog lacks or words poorly
+msgid "Request was throttled."
+msgstr "Слишком много запросов."
+
+#, python-brace-format
+msgid "Expected available in {wait} second."
+msgstr "Повторите попытку через {wait} сек."
+
+#, python-brace-format
+msgid "Expected available in {wait} seconds."
+msgstr "Повторите попытку через {wait} сек."
+
+msgid "Must be a valid boolean."
+msgstr "Значение должно быть логическим (true или false)."
+
+msgid "Not a valid string."
+msgstr "Значение должно быть строкой."
+
+msgid "Must be a valid UUID."
+msgstr "Значение должно быть корректным UUID."
+
+msgid "Invalid input."
+msgstr "Некорректные данные."
+
+msgid "This dictionary may not be empty."
+msgstr "Этот словарь не может быть пустым."
+
+#: third-party: Simple JWT token errors its Russian catalog lacks
+msgid "Token is invalid"
+msgstr "Токен недействителен"
+
+msgid "Token is expired"
+msgstr "Срок действия токена истёк"

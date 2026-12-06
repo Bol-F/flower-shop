@@ -13,7 +13,7 @@ msgid "Bloom & Petal administration"
 msgstr "Bloom & Petal boshqaruvi"
 
 msgid "Bloom & Petal admin"
-msgstr "Bloom & Petal admin"
+msgstr "Bloom & Petal admin paneli"
 
 msgid "Dashboard"
 msgstr "Boshqaruv paneli"
@@ -42,7 +42,7 @@ msgid "name"
 msgstr "nomi"
 
 msgid "slug"
-msgstr "slug"
+msgstr "slug (URL qismi)"
 
 msgid "description"
 msgstr "tavsif"
@@ -78,7 +78,7 @@ msgid "total price"
 msgstr "umumiy narx"
 
 msgid "shipping address"
-msgstr "yetkazib berish manzili"
+msgstr "rasmiylashtirishda ko‘rsatilgan manzil"
 
 msgid "phone"
 msgstr "telefon"
@@ -117,7 +117,7 @@ msgid "message body"
 msgstr "xabar matni"
 
 msgid "is read"
-msgstr "o'qilgan"
+msgstr "o‘qilgan"
 
 msgid "admin reply"
 msgstr "admin javobi"
@@ -167,10 +167,10 @@ msgid "Confirmed"
 msgstr "Tasdiqlangan"
 
 msgid "Processing"
-msgstr "Tayyorlanmoqda"
+msgstr "Ishlov berilmoqda"
 
 msgid "Shipped"
-msgstr "Jo'natilgan"
+msgstr "Jo‘natilgan"
 
 msgid "Delivered"
 msgstr "Yetkazilgan"
@@ -186,7 +186,7 @@ msgid "Image"
 msgstr "Rasm"
 
 msgid "Preview"
-msgstr "Ko'rib chiqish"
+msgstr "Oldindan ko‘rish"
 
 msgid "Timestamps"
 msgstr "Vaqt belgilari"
@@ -207,7 +207,7 @@ msgid "Total price"
 msgstr "Jami narx"
 
 msgid "Extra info"
-msgstr "Qo'shimcha ma'lumot"
+msgstr "Qo‘shimcha ma’lumot"
 
 msgid "Incoming message"
 msgstr "Kelgan xabar"
@@ -318,7 +318,7 @@ msgid "A beautiful day starts behind the scenes."
 msgstr "Go‘zal kun sizning e’tiboringizdan boshlanadi."
 
 msgid "This account does not have admin access. Please sign in with a staff account."
-msgstr "Bu hisobda boshqaruv paneliga kirish huquqi yo‘q. Xodim hisobi bilan kiring."
+msgstr "Bu akkauntda boshqaruv paneliga kirish huquqi yo‘q. Xodim akkaunti bilan kiring."
 
 msgid "Find a page"
 msgstr "Bo‘limni topish"
@@ -416,7 +416,7 @@ msgid "Find notifications by order number, recipient, or message."
 msgstr "Bildirishnomalarni buyurtma raqami, oluvchi yoki xabar matni bo‘yicha toping."
 
 msgid "Find an order by number, customer, recipient, phone, address, or florist."
-msgstr "Buyurtmani raqami, xaridori, oluvchisi, telefoni, manzili yoki floristi bo‘yicha toping."
+msgstr "Buyurtmani raqami, xaridori, qabul qiluvchisi, telefoni, manzili yoki floristi bo‘yicha toping."
 
 msgid "Order details"
 msgstr "Buyurtma tafsilotlari"
@@ -425,7 +425,7 @@ msgid "Payment & totals"
 msgstr "To‘lov va jami summa"
 
 msgid "Recipient"
-msgstr "Oluvchi"
+msgstr "Qabul qiluvchi"
 
 msgid "Delivery map"
 msgstr "Yetkazish xaritasi"
@@ -509,10 +509,6 @@ msgstr "Qaytarish sababini kiriting."
 msgid "Record a refund made in the Click merchant cabinet"
 msgstr "Click sotuvchi kabinetida qilingan pul qaytarishni qayd etish"
 
-#, python-format
-msgid "Click refund recorded: %(reason)s"
-msgstr "Click orqali pul qaytarish qayd etildi: %(reason)s"
-
 msgid "Click refund recorded"
 msgstr "Click orqali pul qaytarish qayd etildi"
 
@@ -568,9 +564,6 @@ msgid ""
 msgstr ""
 "%(count)d ta buyurtma o‘tkazib yuborildi (jumladan №%(sample)s): allaqachon "
 "yangilangan yoki mos emas."
-
-msgid "Cash payment marked paid"
-msgstr "Naqd to‘lov to‘langan deb belgilandi"
 
 msgid "Cash payment recorded"
 msgstr "Naqd to‘lov qayd etildi"
@@ -746,7 +739,7 @@ msgid "loyalty points debt"
 msgstr "bonus ballari bo‘yicha qarz"
 
 msgid "Signed out"
-msgstr "Hisobdan chiqildi"
+msgstr "Akkauntdan chiqildi"
 
 msgid "All sessions ended"
 msgstr "Barcha seanslar yakunlandi"
@@ -809,7 +802,7 @@ msgstr ""
 "ko‘ring."
 
 msgid "This account already has a password. Change it instead."
-msgstr "Bu hisobda allaqachon parol bor. Uni faqat o‘zgartirish mumkin."
+msgstr "Bu akkauntda allaqachon parol bor. Uni faqat o‘zgartirish mumkin."
 
 msgid "Choose one of the cities we deliver to."
 msgstr "Biz yetkazib beradigan shaharlardan birini tanlang."
@@ -827,7 +820,7 @@ msgstr "%(provider)s orqali kirish uchun qaytish manzili noto‘g‘ri sozlangan
 
 #, python-format
 msgid "%(provider)s is already connected to this account."
-msgstr "%(provider)s allaqachon ushbu hisobga ulangan."
+msgstr "%(provider)s allaqachon ushbu akkauntga ulangan."
 
 #: email verification
 msgid ""
@@ -856,7 +849,7 @@ msgid ""
 "Please confirm the email address of your Bloom & Petal account by opening "
 "this link:"
 msgstr ""
-"Bloom & Petal hisobingiz elektron pochta manzilini ushbu havolani ochib "
+"Bloom & Petal akkauntingiz elektron pochta manzilini ushbu havolani ochib "
 "tasdiqlang:"
 
 #, python-format
@@ -871,7 +864,7 @@ msgid ""
 "If you did not create a Bloom & Petal account with this address, do not open "
 "the link and ignore this email."
 msgstr ""
-"Agar siz ushbu manzil bilan Bloom & Petal hisobini yaratmagan bo‘lsangiz, "
+"Agar siz ushbu manzil bilan Bloom & Petal akkauntini yaratmagan bo‘lsangiz, "
 "havolani ochmang va bu xatni e’tiborsiz qoldiring."
 
 #, python-format
@@ -932,10 +925,10 @@ msgid "We received your payment."
 msgstr "To‘lovingizni qabul qildik."
 
 msgid "Your payment was not completed. Please contact support or choose another payment option."
-msgstr "To‘lov yakunlanmadi. Qo‘llab-quvvatlash xizmatiga murojaat qiling yoki boshqa to‘lov usulini tanlang."
+msgstr "To‘lov yakunlanmadi. Yordam xizmatiga murojaat qiling yoki boshqa to‘lov usulini tanlang."
 
 msgid "Your payment for this order has been refunded. Contact support if you have any questions."
-msgstr "Ushbu buyurtma uchun to‘lovingiz qaytarildi. Savollaringiz bo‘lsa, qo‘llab-quvvatlash xizmatiga murojaat qiling."
+msgstr "Ushbu buyurtma uchun to‘lovingiz qaytarildi. Savollaringiz bo‘lsa, yordam xizmatiga murojaat qiling."
 
 msgid "Your order has been updated."
 msgstr "Buyurtmangiz yangilandi."
@@ -973,3 +966,1023 @@ msgstr "Ko‘rsatilmagan"
 
 msgid "Not selected"
 msgstr "Tanlanmagan"
+
+#: marketplace: cities, florists, couriers, promo codes
+msgid "Marketplace"
+msgstr "Marketpleys"
+
+msgid "Uzbek so'm"
+msgstr "O‘zbek so‘mi"
+
+msgid "US Dollar"
+msgstr "AQSH dollari"
+
+msgid "country"
+msgstr "mamlakat"
+
+msgid "currency"
+msgstr "valyuta"
+
+msgid "is active"
+msgstr "faol"
+
+msgid "default delivery fee"
+msgstr "standart yetkazish narxi"
+
+msgid "Stored in the backend base price unit."
+msgstr "Tizimning asosiy narx birligida saqlanadi."
+
+msgid "free delivery threshold"
+msgstr "bepul yetkazish chegarasi"
+
+msgid "City"
+msgstr "Shahar"
+
+msgid "Cities"
+msgstr "Shaharlar"
+
+msgid "city"
+msgstr "shahar"
+
+msgid "commission percent"
+msgstr "komissiya foizi"
+
+msgid "Vendor"
+msgstr "Florist"
+
+msgid "Vendors"
+msgstr "Floristlar"
+
+msgid "Available"
+msgstr "Bo‘sh"
+
+msgid "Busy"
+msgstr "Band"
+
+msgid "Offline"
+msgstr "Smenada emas"
+
+msgid "current status"
+msgstr "joriy holat"
+
+msgid "Courier"
+msgstr "Kuryer"
+
+msgid "Couriers"
+msgstr "Kuryerlar"
+
+msgid "Fixed amount"
+msgstr "Qat’iy summa"
+
+msgid "Percent"
+msgstr "Foiz"
+
+msgid "code"
+msgstr "kod"
+
+msgid "discount type"
+msgstr "chegirma turi"
+
+msgid "discount value"
+msgstr "chegirma qiymati"
+
+msgid "minimum order amount"
+msgstr "buyurtmaning eng kam summasi"
+
+msgid "maximum discount amount"
+msgstr "chegirmaning eng katta summasi"
+
+msgid "valid from"
+msgstr "amal qilish boshlanishi"
+
+msgid "valid until"
+msgstr "amal qilish tugashi"
+
+msgid "usage limit"
+msgstr "foydalanish chegarasi"
+
+msgid "used count"
+msgstr "foydalanishlar soni"
+
+msgid "Promo code"
+msgstr "Promokod"
+
+msgid "Promo codes"
+msgstr "Promokodlar"
+
+msgid "A percentage discount cannot exceed 100%."
+msgstr "Foizli chegirma 100 foizdan oshmasligi kerak."
+
+msgid "End date must be after start date."
+msgstr "Tugash sanasi boshlanish sanasidan keyin bo‘lishi kerak."
+
+msgid "Earned"
+msgstr "Hisoblangan"
+
+msgid "Reversed"
+msgstr "Bekor qilingan"
+
+msgid "Wishlist item"
+msgstr "Sevimlilardagi mahsulot"
+
+msgid "Wishlist items"
+msgstr "Sevimlilardagi mahsulotlar"
+
+msgid "availability"
+msgstr "amal qilish holati"
+
+msgid "Usable now"
+msgstr "Hozir amal qiladi"
+
+msgid "Scheduled"
+msgstr "Rejalashtirilgan"
+
+msgid "Expired"
+msgstr "Muddati tugagan"
+
+msgid "Usage limit reached"
+msgstr "Foydalanish chegarasiga yetgan"
+
+msgid "Disabled"
+msgstr "O‘chirilgan"
+
+msgid "Usability"
+msgstr "Amal qilish holati"
+
+msgid "Selected city is not available."
+msgstr "Tanlangan shahar mavjud emas."
+
+msgid "Promo code was not found."
+msgstr "Promokod topilmadi."
+
+msgid "Promo code configuration is invalid."
+msgstr "Promokod noto‘g‘ri sozlangan."
+
+msgid "Promo code is not active."
+msgstr "Promokod faol emas."
+
+msgid "Promo code is not active yet."
+msgstr "Promokod hali amal qilmaydi."
+
+msgid "Promo code has expired."
+msgstr "Promokodning amal qilish muddati tugagan."
+
+msgid "Promo code usage limit reached."
+msgstr "Promokoddan foydalanish soni chegaraga yetgan."
+
+msgid "Order subtotal is below promo minimum."
+msgstr "Buyurtma summasi bu promokod uchun belgilangan eng kam summaga yetmaydi."
+
+msgid "You cannot repeat this order."
+msgstr "Bu buyurtmani takrorlab bo‘lmaydi."
+
+#: order fields and choices
+msgid "Cash"
+msgstr "Naqd pul"
+
+msgid "Card"
+msgstr "Karta"
+
+msgid "Online payment"
+msgstr "Onlayn to‘lov"
+
+msgid "09:00-12:00"
+msgstr "09:00–12:00"
+
+msgid "12:00-15:00"
+msgstr "12:00–15:00"
+
+msgid "15:00-18:00"
+msgstr "15:00–18:00"
+
+msgid "18:00-21:00"
+msgstr "18:00–21:00"
+
+msgid "vendor"
+msgstr "florist"
+
+msgid "assigned courier"
+msgstr "tayinlangan kuryer"
+
+msgid "payment method"
+msgstr "to‘lov usuli"
+
+msgid "payment status"
+msgstr "to‘lov holati"
+
+msgid "payment provider"
+msgstr "to‘lov tizimi"
+
+msgid "payment reference"
+msgstr "to‘lov raqami"
+
+msgid "paid at"
+msgstr "to‘langan vaqti"
+
+msgid "inventory released at"
+msgstr "zaxira bo‘shatilgan vaqti"
+
+msgid "promo code"
+msgstr "promokod"
+
+msgid "discount amount"
+msgstr "chegirma summasi"
+
+msgid "delivery address"
+msgstr "yetkazish manzili"
+
+msgid "delivery latitude"
+msgstr "yetkazish nuqtasining kengligi"
+
+msgid "delivery longitude"
+msgstr "yetkazish nuqtasining uzunligi"
+
+msgid "delivery date"
+msgstr "yetkazish sanasi"
+
+msgid "delivery time slot"
+msgstr "yetkazish vaqti oralig‘i"
+
+msgid "delivery zone"
+msgstr "yetkazish hududi"
+
+msgid "delivery requires confirmation"
+msgstr "yetkazish tasdiqlashni talab qiladi"
+
+msgid "courier assigned at"
+msgstr "kuryer tayinlangan vaqti"
+
+msgid "courier picked up at"
+msgstr "kuryerga topshirilgan vaqti"
+
+msgid "delivered at"
+msgstr "yetkazilgan vaqti"
+
+msgid "recipient name"
+msgstr "qabul qiluvchining ismi"
+
+msgid "recipient phone"
+msgstr "qabul qiluvchining telefoni"
+
+msgid "gift note"
+msgstr "sovg‘a uchun yozuv"
+
+msgid "call recipient before delivery"
+msgstr "yetkazishdan oldin qabul qiluvchiga qo‘ng‘iroq qilish"
+
+msgid "delivery fee"
+msgstr "yetkazish narxi"
+
+msgid "loyalty points earned"
+msgstr "hisoblangan bonus ballari"
+
+msgid "Status changed"
+msgstr "Holat o‘zgardi"
+
+msgid "Staff"
+msgstr "Xodim"
+
+msgid "Payment provider"
+msgstr "To‘lov tizimi"
+
+msgid "fee"
+msgstr "narx"
+
+msgid "requires manual confirmation"
+msgstr "qo‘lda tasdiqlashni talab qiladi"
+
+msgid "polygon"
+msgstr "xaritadagi poligon"
+
+msgid "Console"
+msgstr "Konsol"
+
+msgid "Email"
+msgstr "Elektron pochta"
+
+msgid "Sent"
+msgstr "Yuborilgan"
+
+msgid "Skipped"
+msgstr "O‘tkazib yuborilgan"
+
+msgid "related order"
+msgstr "tegishli buyurtma"
+
+msgid "event type"
+msgstr "hodisa turi"
+
+msgid "channel"
+msgstr "kanal"
+
+msgid "recipient"
+msgstr "oluvchi"
+
+msgid "message"
+msgstr "xabar"
+
+msgid "error message"
+msgstr "xatolik matni"
+
+msgid "sent at"
+msgstr "yuborilgan vaqti"
+
+msgid "Notification log"
+msgstr "Bildirishnoma yozuvi"
+
+msgid "Notification logs"
+msgstr "Bildirishnoma yozuvlari"
+
+msgid "Created"
+msgstr "Yaratilgan"
+
+msgid "Provider"
+msgstr "To‘lov tizimi"
+
+msgid "Admin"
+msgstr "Administrator"
+
+#: order admin
+msgid "Set both map coordinates, or clear both."
+msgstr ""
+"Xaritadagi ikkala koordinatani ham kiriting yoki ikkalasini ham tozalang."
+
+msgid "Needs attention"
+msgstr "E’tibor talab qiladi"
+
+msgid "Awaiting card payment"
+msgstr "Karta orqali to‘lov kutilmoqda"
+
+msgid "Cash to collect"
+msgstr "Naqd pul olinishi kerak"
+
+msgid "Courier not assigned"
+msgstr "Kuryer tayinlanmagan"
+
+msgid "Delivery overdue"
+msgstr "Yetkazish kechikkan"
+
+msgid "Refunded or unpaid in fulfilment: needs a staff decision"
+msgstr "Pul qaytarilgan yoki bajarilayotganda to‘lanmagan: xodim qarori kerak"
+
+msgid "On-duty courier"
+msgstr "Smenadagi kuryer"
+
+msgid "Recorded in the order history, for example \"Refunded by Payme\"."
+msgstr "Buyurtma tarixida saqlanadi, masalan: «Payme orqali pul qaytarildi»."
+
+msgid "Return the items to stock"
+msgstr "Mahsulotlarni zaxiraga qaytarish"
+
+msgid "Write the items off (already used or lost)"
+msgstr ""
+"Mahsulotlarni hisobdan chiqarish (allaqachon ishlatilgan yoki yo‘qolgan)"
+
+msgid "Open in OpenStreetMap"
+msgstr "OpenStreetMap’da ochish"
+
+msgid "Mark selected cash orders as paid"
+msgstr "Tanlangan naqd to‘lovli buyurtmalarni to‘langan deb belgilash"
+
+msgid "Assign an on-duty courier to selected orders"
+msgstr "Tanlangan buyurtmalarga smenadagi kuryerni tayinlash"
+
+msgid "Courier assigned"
+msgstr "Kuryer tayinlandi"
+
+msgid "Assign courier"
+msgstr "Kuryer tayinlash"
+
+msgid "Fulfillment status updated"
+msgstr "Bajarilish holati yangilandi"
+
+msgid "Cancel selected orders in fulfilment (refunded or failed delivery)"
+msgstr ""
+"Tanlangan bajarilayotgan buyurtmalarni bekor qilish (pul qaytarilgan yoki "
+"yetkazish amalga oshmagan)"
+
+msgid "Order cancelled"
+msgstr "Buyurtma bekor qilindi"
+
+msgid "Cancel orders in fulfilment"
+msgstr "Bajarilayotgan buyurtmalarni bekor qilish"
+
+msgid "Cancel orders"
+msgstr "Buyurtmalarni bekor qilish"
+
+#, python-format
+msgid "Cancel %(count)s selected order that is already in fulfilment."
+msgid_plural "Cancel %(count)s selected orders that are already in fulfilment."
+msgstr[0] ""
+"Allaqachon bajarilayotgan %(count)s ta tanlangan buyurtmani bekor qilish."
+
+msgid ""
+"Only orders that are preparing or with the courier and are not paid "
+"(refunded, or a failed delivery) can be cancelled here. Other selected "
+"orders are skipped."
+msgstr ""
+"Bu yerda faqat tayyorlanayotgan yoki kuryerga topshirilgan va to‘lanmagan "
+"(pul qaytarilgan yoki yetkazish amalga oshmagan) buyurtmalarni bekor qilish "
+"mumkin. Boshqa tanlangan buyurtmalar o‘tkazib yuboriladi."
+
+#, python-format
+msgid "Assign a courier to %(count)s selected order."
+msgid_plural "Assign a courier to %(count)s selected orders."
+msgstr[0] "Tanlangan %(count)s ta buyurtmaga kuryer tayinlash."
+
+msgid "Cancel"
+msgstr "Bekor qilish"
+
+#, python-format
+msgid "Showing %(counter)s order with a delivery point."
+msgid_plural "Showing %(counter)s orders with delivery points."
+msgstr[0] ""
+"Xaritada yetkazish nuqtasi bor %(counter)s ta buyurtma ko‘rsatilgan."
+
+msgid "Enter a slug using letters, numbers, hyphens, or underscores."
+msgstr "Harflar, raqamlar, defis yoki pastki chiziqdan iborat slug kiriting."
+
+msgid "Unassigned"
+msgstr "Shahar ko‘rsatilmagan"
+
+#: catalog, support and review admin
+msgid "Show selected flowers in the shop"
+msgstr "Tanlangan gullarni do‘konda ko‘rsatish"
+
+#, python-format
+msgid "%d flower was made visible."
+msgid_plural "%d flowers were made visible."
+msgstr[0] "%d ta gul do‘konda ko‘rinadigan qilindi."
+
+msgid "Hide selected flowers from the shop"
+msgstr "Tanlangan gullarni do‘kondan yashirish"
+
+#, python-format
+msgid "%d flower was hidden."
+msgid_plural "%d flowers were hidden."
+msgstr[0] "%d ta gul yashirildi."
+
+msgid "Direction"
+msgstr "Yo‘nalish"
+
+msgid "Support to customer"
+msgstr "Yordam xizmatidan xaridorga"
+
+msgid "Customer to support"
+msgstr "Xaridordan yordam xizmatiga"
+
+msgid "Mark selected incoming messages as read"
+msgstr "Tanlangan kelgan xabarlarni o‘qilgan deb belgilash"
+
+#, python-format
+msgid "%(count)d incoming message marked as read."
+msgid_plural "%(count)d incoming messages marked as read."
+msgstr[0] "%(count)d ta kelgan xabar o‘qilgan deb belgilandi."
+
+msgid "is from admin"
+msgstr "administratordan"
+
+msgid "Reviews"
+msgstr "Sharhlar"
+
+msgid "Review"
+msgstr "Sharh"
+
+msgid "rating"
+msgstr "baho"
+
+msgid "comment"
+msgstr "izoh"
+
+#: checkout, payments and fulfilment
+msgid "Delivery address is required."
+msgstr "Yetkazish manzilini kiriting."
+
+msgid "Phone is required."
+msgstr "Telefon raqamini kiriting."
+
+msgid "Checkout must contain serializable fields."
+msgstr "Buyurtma ma’lumotlarida qayta ishlab bo‘lmaydigan qiymatlar bor."
+
+msgid "This checkout ID was already used for a different order."
+msgstr ""
+"Bu rasmiylashtirish identifikatori boshqa buyurtma uchun allaqachon "
+"ishlatilgan."
+
+msgid "A status is required."
+msgstr "Holatni ko‘rsating."
+
+msgid "Enter a numeric id or \"none\"."
+msgstr "Raqamli ID yoki «none» qiymatini kiriting."
+
+msgid "Delivery fee settings must not be negative."
+msgstr "Yetkazish narxi sozlamalari manfiy bo‘lishi mumkin emas."
+
+msgid "Choose a supported fulfillment stage."
+msgstr "Mavjud bajarilish bosqichlaridan birini tanlang."
+
+msgid "A fulfilled or cancelled order cannot move backwards."
+msgstr ""
+"Bajarilgan yoki bekor qilingan buyurtmani oldingi bosqichga qaytarib "
+"bo‘lmaydi."
+
+msgid "Online/card payment must be verified before fulfillment."
+msgstr ""
+"Buyurtmani bajarishdan oldin onlayn yoki karta orqali to‘lov tasdiqlanishi "
+"kerak."
+
+msgid "Failed or refunded cash orders cannot be fulfilled."
+msgstr ""
+"Naqd to‘lovi amalga oshmagan yoki qaytarilgan buyurtmalarni bajarib "
+"bo‘lmaydi."
+
+msgid "Paid orders require a refund before cancellation."
+msgstr "To‘langan buyurtmani bekor qilishdan oldin pulni qaytarish kerak."
+
+msgid "Give a reason for cancelling an order that is already in fulfillment."
+msgstr "Bajarilayotgan buyurtmani bekor qilish sababini kiriting."
+
+msgid "Choose whether the items return to stock or are written off."
+msgstr ""
+"Mahsulotlar zaxiraga qaytarilishini yoki hisobdan chiqarilishini tanlang."
+
+msgid ""
+"Payment confirmation is in progress. Check its status before cancelling."
+msgstr ""
+"To‘lov hali tasdiqlanmoqda. Bekor qilishdan oldin uning holatini tekshiring."
+
+msgid "This order can no longer be cancelled."
+msgstr "Bu buyurtmani endi bekor qilib bo‘lmaydi."
+
+msgid "This order is no longer available for assignment."
+msgstr "Bu buyurtmaga endi kuryer tayinlab bo‘lmaydi."
+
+msgid "Selected courier is no longer available."
+msgstr "Tanlangan kuryer endi mavjud emas."
+
+msgid "Choose an active, on-duty courier."
+msgstr "Faol va smenadagi kuryerni tanlang."
+
+msgid "Courier and order must belong to the same city."
+msgstr "Kuryer va buyurtma bitta shaharga tegishli bo‘lishi kerak."
+
+msgid "Unsupported payment method."
+msgstr "Bu to‘lov usuli qo‘llab-quvvatlanmaydi."
+
+msgid "Payment conversion rate must be positive."
+msgstr "To‘lov uchun ayirboshlash kursi noldan katta bo‘lishi kerak."
+
+msgid "Payment amount must be positive."
+msgstr "To‘lov summasi noldan katta bo‘lishi kerak."
+
+msgid "Cash on delivery"
+msgstr "Yetkazilganda naqd pul"
+
+msgid "Pay the courier when your flowers arrive"
+msgstr "Gullar yetib kelganda kuryerga to‘lang"
+
+msgid "Pay by card"
+msgstr "Karta orqali to‘lash"
+
+msgid "Secure test checkout — no money is charged"
+msgstr "Xavfsiz test to‘lovi — pul yechilmaydi"
+
+#, python-format
+msgid "Secure checkout with %(provider)s"
+msgstr "%(provider)s orqali xavfsiz to‘lov"
+
+msgid "This order does not require payment."
+msgstr "Bu buyurtma uchun to‘lov talab qilinmaydi."
+
+msgid "Cash orders do not use online checkout."
+msgstr "Naqd to‘lovli buyurtmalar onlayn to‘lanmaydi."
+
+msgid "Cancelled orders cannot be paid."
+msgstr "Bekor qilingan buyurtmani to‘lab bo‘lmaydi."
+
+msgid "This order reservation has expired."
+msgstr "Bu buyurtma uchun band qilish muddati tugagan."
+
+msgid "This order is already paid."
+msgstr "Bu buyurtma allaqachon to‘langan."
+
+msgid "A refunded order cannot be paid again."
+msgstr "Puli qaytarilgan buyurtmani qayta to‘lab bo‘lmaydi."
+
+msgid "Unsupported payment provider."
+msgstr "Bu to‘lov tizimi qo‘llab-quvvatlanmaydi."
+
+msgid "This payment provider is not enabled."
+msgstr "Bu to‘lov tizimi yoqilmagan."
+
+msgid "Test payments are disabled in production."
+msgstr "Ishchi muhitda test to‘lovlari o‘chirilgan."
+
+msgid "An idempotency key is required."
+msgstr "Idempotentlik kaliti kerak."
+
+msgid "Another payment provider is already active."
+msgstr "Boshqa to‘lov tizimi allaqachon ishlatilmoqda."
+
+msgid "A cancelled or expired order cannot be paid."
+msgstr "Bekor qilingan yoki muddati o‘tgan buyurtmani to‘lab bo‘lmaydi."
+
+msgid "This order already has a paid payment."
+msgstr "Bu buyurtma uchun to‘lov allaqachon qabul qilingan."
+
+msgid "This order is already being fulfilled."
+msgstr "Bu buyurtma allaqachon bajarilmoqda."
+
+msgid "Test payments are not enabled."
+msgstr "Test to‘lovlari yoqilmagan."
+
+msgid "Provider-backed payments can only change via verified callbacks."
+msgstr ""
+"To‘lov tizimi orqali qilingan to‘lov holati faqat undan kelgan tasdiqlangan "
+"xabarlar orqali o‘zgaradi."
+
+msgid "A reason is required for a manual cash adjustment."
+msgstr "Naqd to‘lovni qo‘lda o‘zgartirish uchun sababni kiriting."
+
+msgid "Unsupported manual payment status."
+msgstr "Bu to‘lov holatini qo‘lda o‘rnatib bo‘lmaydi."
+
+msgid "Cancelled orders cannot receive a new cash payment."
+msgstr "Bekor qilingan buyurtma uchun yangi naqd to‘lovni qayd etib bo‘lmaydi."
+
+msgid "This merge ID was already used for different selections."
+msgstr ""
+"Bu birlashtirish identifikatori boshqa tanlovlar uchun allaqachon "
+"ishlatilgan."
+
+msgid "Set the initial stock with \"stock\" when creating a product."
+msgstr "Mahsulot yaratishda boshlang‘ich zaxirani «stock» maydonida kiriting."
+
+msgid "Send either stock with expected_stock or stock_adjustment."
+msgstr ""
+"stock va expected_stock maydonlarini birga yoki faqat stock_adjustment "
+"maydonini yuboring."
+
+msgid ""
+"Send the stock value you loaded as expected_stock, or use stock_adjustment, "
+"so orders placed meanwhile are not overwritten."
+msgstr ""
+"Yuklangan zaxira qiymatini expected_stock maydonida yuboring yoki "
+"stock_adjustment maydonidan foydalaning, shunda shu orada berilgan "
+"buyurtmalar ustidan yozilmaydi."
+
+msgid "Send the new stock together with expected_stock."
+msgstr "Yangi zaxirani expected_stock bilan birga yuboring."
+
+msgid "This name produces an existing URL slug. Choose a different name."
+msgstr "Bu nomdan mavjud URL slugi hosil bo‘ladi. Boshqa nom tanlang."
+
+#: support chat and flower advice
+msgid "Staff accounts reply from the admin dashboard, not the support chat."
+msgstr "Xodimlar yordam chatidan emas, boshqaruv panelidan javob beradi."
+
+msgid "Outgoing support messages cannot be changed. Send a new reply instead."
+msgstr ""
+"Yordam xizmatining yuborilgan xabarlarini o‘zgartirib bo‘lmaydi. Uning "
+"o‘rniga yangi javob yuboring."
+
+msgid ""
+"Flower advice is temporarily unavailable. Please try again or contact "
+"support."
+msgstr ""
+"Gullar bo‘yicha maslahat vaqtincha mavjud emas. Qayta urinib ko‘ring yoki "
+"yordam xizmatiga murojaat qiling."
+
+msgid "Web search is currently unavailable."
+msgstr "Internetda qidiruv hozir mavjud emas."
+
+#: accounts and sign-in
+msgid "English"
+msgstr "Ingliz tili"
+
+msgid "Russian"
+msgstr "Rus tili"
+
+msgid "Uzbek"
+msgstr "O‘zbek tili"
+
+msgid "username"
+msgstr "foydalanuvchi nomi"
+
+msgid "Required. 150 characters or fewer."
+msgstr "Majburiy maydon. Ko‘pi bilan 150 ta belgi."
+
+msgid "A user with that username already exists."
+msgstr "Bunday nomli foydalanuvchi allaqachon mavjud."
+
+msgid "language"
+msgstr "til"
+
+msgid "loyalty points"
+msgstr "bonus ballari"
+
+msgid "A user with this email already exists."
+msgstr "Bu elektron pochta manzili bilan foydalanuvchi allaqachon mavjud."
+
+msgid "Passwords do not match."
+msgstr "Parollar mos kelmadi."
+
+msgid "Current password is incorrect."
+msgstr "Joriy parol noto‘g‘ri."
+
+msgid "Too many sign-in attempts. Please wait a moment and try again."
+msgstr "Kirishga urinishlar juda ko‘p. Biroz kuting va qayta urinib ko‘ring."
+
+msgid "This provider is not connected."
+msgstr "Bu kirish usuli ulanmagan."
+
+msgid "Connect another sign-in method before removing this one."
+msgstr "Bu usulni uzishdan oldin boshqa kirish usulini ulang."
+
+msgid "This sign-in code is invalid or expired."
+msgstr "Bu kirish kodi yaroqsiz yoki muddati tugagan."
+
+msgid ""
+"This sign-in was started in a different browser or tab. Please start sign-in "
+"again."
+msgstr ""
+"Bu kirish boshqa brauzer yoki oynada boshlangan. Kirishni qaytadan boshlang."
+
+msgid "This account is not available."
+msgstr "Bu akkaunt mavjud emas."
+
+msgid "Please sign in again before linking an account."
+msgstr "Akkauntni ulashdan oldin qaytadan kiring."
+
+msgid "This account-link code is invalid or expired."
+msgstr "Akkauntni ulash kodi yaroqsiz yoki muddati tugagan."
+
+msgid "This account-link request belongs to another user."
+msgstr "Akkauntni ulash bo‘yicha bu so‘rov boshqa foydalanuvchiga tegishli."
+
+msgid "Unsupported sign-in provider."
+msgstr "Bu kirish usuli qo‘llab-quvvatlanmaydi."
+
+msgid "Microsoft sign-in has an invalid tenant configuration."
+msgstr "Microsoft orqali kirish uchun tenant noto‘g‘ri sozlangan."
+
+msgid "This sign-in request could not be verified. Please start sign-in again."
+msgstr "Bu kirish so‘rovini tasdiqlab bo‘lmadi. Kirishni qaytadan boshlang."
+
+msgid "The sign-in request could not be verified."
+msgstr "Kirish so‘rovini tasdiqlab bo‘lmadi."
+
+msgid "This sign-in request has already been used."
+msgstr "Bu kirish so‘rovi allaqachon ishlatilgan."
+
+msgid "The identity provider did not return an ID token."
+msgstr "Kirish xizmati ID tokenni qaytarmadi."
+
+msgid "The identity provider did not return a code."
+msgstr "Kirish xizmati kirish kodini qaytarmadi."
+
+msgid "The identity provider could not be reached."
+msgstr "Kirish xizmatiga ulanib bo‘lmadi."
+
+msgid "The identity provider returned an invalid response."
+msgstr "Kirish xizmati noto‘g‘ri javob qaytardi."
+
+msgid "The identity provider rejected the sign-in request."
+msgstr "Kirish xizmati kirish so‘rovini rad etdi."
+
+msgid "The identity provider rejected the profile request."
+msgstr "Kirish xizmati profil so‘rovini rad etdi."
+
+msgid "The identity token could not be verified."
+msgstr "Kirish xizmatidan kelgan tokenni tasdiqlab bo‘lmadi."
+
+msgid "The identity token issuer is not trusted."
+msgstr "Token ishonchsiz xizmat tomonidan berilgan."
+
+msgid "The identity token has an invalid subject."
+msgstr ""
+"Kirish xizmatidan kelgan tokendagi foydalanuvchi identifikatori noto‘g‘ri."
+
+msgid "The identity token claims could not be verified."
+msgstr "Kirish xizmatidan kelgan tokendagi ma’lumotlarni tasdiqlab bo‘lmadi."
+
+msgid "GitHub returned an invalid profile."
+msgstr "GitHub noto‘g‘ri profil qaytardi."
+
+msgid "The provider profile has no stable identifier."
+msgstr "Kirish xizmatidagi profilda doimiy identifikator yo‘q."
+
+msgid "The provider profile contains invalid identity data."
+msgstr "Kirish xizmatidagi profilda noto‘g‘ri ma’lumotlar bor."
+
+msgid ""
+"Sign in with your existing account, then reconnect this provider in Profile."
+msgstr ""
+"Mavjud akkauntingizga kiring, so‘ng bu kirish usulini Profil bo‘limida qayta "
+"ulang."
+
+msgid "This provider account is linked elsewhere."
+msgstr "Bu xizmatdagi akkaunt boshqa akkauntga ulangan."
+
+msgid "A usable email address is required to create an account."
+msgstr "Akkaunt yaratish uchun yaroqli elektron pochta manzili kerak."
+
+msgid "Sign in with email first, then connect this provider in Profile."
+msgstr ""
+"Avval elektron pochta orqali kiring, so‘ng bu kirish usulini Profil "
+"bo‘limida ulang."
+
+msgid ""
+"Sign in with your existing account, then connect this provider in Profile."
+msgstr ""
+"Mavjud akkauntingizga kiring, so‘ng bu kirish usulini Profil bo‘limida ulang."
+
+#: admin templates
+msgid "Language"
+msgstr "Til"
+
+msgid "Change password"
+msgstr "Parolni o‘zgartirish"
+
+msgid "Log out"
+msgstr "Chiqish"
+
+msgid "Log in"
+msgstr "Kirish"
+
+msgid "Please correct the errors below."
+msgstr "Quyidagi xatolarni tuzating."
+
+msgid "Forgotten your password or username?"
+msgstr "Parol yoki foydalanuvchi nomini unutdingizmi?"
+
+msgid "Sidebar"
+msgstr "Yon panel"
+
+#: third-party: Django REST framework messages (no Uzbek catalog upstream)
+msgid "This field is required."
+msgstr "Ushbu maydon to‘ldirilishi shart."
+
+msgid "This field may not be blank."
+msgstr "Bu maydon bo‘sh bo‘lishi mumkin emas."
+
+msgid "This field may not be null."
+msgstr "Bu maydon qiymatsiz bo‘lishi mumkin emas."
+
+#, python-brace-format
+msgid "Ensure this field has no more than {max_length} characters."
+msgstr "Bu maydonda ko‘pi bilan {max_length} ta belgi bo‘lishi kerak."
+
+#, python-brace-format
+msgid "Ensure this field has at least {min_length} characters."
+msgstr "Bu maydonda kamida {min_length} ta belgi bo‘lishi kerak."
+
+msgid "Enter a valid email address."
+msgstr "To‘g‘ri elektron pochta manzilini kiriting."
+
+msgid "A valid integer is required."
+msgstr "Butun son kiriting."
+
+msgid "A valid number is required."
+msgstr "Son kiriting."
+
+#, python-brace-format
+msgid "Ensure this value is less than or equal to {max_value}."
+msgstr "Qiymat ko‘pi bilan {max_value} bo‘lishi kerak."
+
+#, python-brace-format
+msgid "Ensure this value is greater than or equal to {min_value}."
+msgstr "Qiymat kamida {min_value} bo‘lishi kerak."
+
+#, python-brace-format
+msgid "Ensure that there are no more than {max_digits} digits in total."
+msgstr "Jami raqamlar soni {max_digits} tadan oshmasligi kerak."
+
+#, python-brace-format
+msgid "Ensure that there are no more than {max_decimal_places} decimal places."
+msgstr "Kasr qismida {max_decimal_places} tadan ortiq raqam bo‘lmasligi kerak."
+
+#, python-brace-format
+msgid ""
+"Ensure that there are no more than {max_whole_digits} digits before the "
+"decimal point."
+msgstr "Butun qismida {max_whole_digits} tadan ortiq raqam bo‘lmasligi kerak."
+
+#, python-brace-format
+msgid "Date has wrong format. Use one of these formats instead: {format}."
+msgstr ""
+"Sana formati noto‘g‘ri. Quyidagi formatlardan birini ishlating: {format}."
+
+#, python-brace-format
+msgid "\"{input}\" is not a valid choice."
+msgstr "«{input}» mavjud tanlovlardan biri emas."
+
+#, python-brace-format
+msgid "Invalid pk \"{pk_value}\" - object does not exist."
+msgstr "Noto‘g‘ri identifikator «{pk_value}»: bunday obyekt mavjud emas."
+
+#, python-brace-format
+msgid "Incorrect type. Expected pk value, received {data_type}."
+msgstr "Noto‘g‘ri tur: identifikator kutilgan edi, {data_type} keldi."
+
+msgid "This list may not be empty."
+msgstr "Bu ro‘yxat bo‘sh bo‘lishi mumkin emas."
+
+#, python-brace-format
+msgid "Expected a list of items but got type \"{input_type}\"."
+msgstr "Ro‘yxat kutilgan edi, lekin «{input_type}» turidagi qiymat keldi."
+
+#, python-brace-format
+msgid "Invalid data. Expected a dictionary, but got {datatype}."
+msgstr "Noto‘g‘ri ma’lumot: lug‘at kutilgan edi, lekin {datatype} keldi."
+
+msgid "This field must be unique."
+msgstr "Bu maydon qiymati takrorlanmasligi kerak."
+
+msgid ""
+"Upload a valid image. The file you uploaded was either not an image or a "
+"corrupted image."
+msgstr "To‘g‘ri rasm yuklang. Yuklangan fayl rasm emas yoki buzilgan."
+
+msgid "A server error occurred."
+msgstr "Serverda xatolik yuz berdi."
+
+msgid "Malformed request."
+msgstr "So‘rov noto‘g‘ri tuzilgan."
+
+msgid "Incorrect authentication credentials."
+msgstr "Kirish ma’lumotlari noto‘g‘ri."
+
+msgid "Authentication credentials were not provided."
+msgstr "Kirish ma’lumotlari taqdim etilmagan."
+
+msgid "You do not have permission to perform this action."
+msgstr "Bu amalni bajarishga ruxsatingiz yo‘q."
+
+msgid "Not found."
+msgstr "Topilmadi."
+
+msgid "Request was throttled."
+msgstr "So‘rovlar juda ko‘p."
+
+#, python-brace-format
+msgid "Expected available in {wait} second."
+msgstr "{wait} soniyadan keyin qayta urinib ko‘ring."
+
+#, python-brace-format
+msgid "Expected available in {wait} seconds."
+msgstr "{wait} soniyadan keyin qayta urinib ko‘ring."
+
+msgid "Must be a valid boolean."
+msgstr "Qiymat mantiqiy (true yoki false) bo‘lishi kerak."
+
+msgid "Not a valid string."
+msgstr "Qiymat matn bo‘lishi kerak."
+
+msgid "Must be a valid UUID."
+msgstr "Qiymat to‘g‘ri UUID bo‘lishi kerak."
+
+msgid "Invalid input."
+msgstr "Kiritilgan ma’lumotlar noto‘g‘ri."
+
+msgid "This dictionary may not be empty."
+msgstr "Bu lug‘at bo‘sh bo‘lishi mumkin emas."
+
+#: third-party: Simple JWT sign-in and token errors (no Uzbek catalog upstream)
+msgid "No active account found with the given credentials"
+msgstr "Kiritilgan ma’lumotlarga mos faol akkaunt topilmadi"
+
+msgid "Token is invalid or expired"
+msgstr "Token yaroqsiz yoki muddati tugagan"
+
+msgid "Given token not valid for any token type"
+msgstr "Berilgan token hech qaysi token turiga mos kelmaydi"
+
+msgid "Token is invalid"
+msgstr "Token yaroqsiz"
+
+msgid "Token is expired"
+msgstr "Tokenning muddati tugagan"
+
+#: third-party: Django password validators and user fields (missing from Django’s Uzbek catalog)
+#, python-format
+msgid "This password is too short. It must contain at least %d character."
+msgid_plural ""
+"This password is too short. It must contain at least %d characters."
+msgstr[0] "Parol juda qisqa. U kamida %d ta belgidan iborat bo‘lishi kerak."
+
+#, python-format
+msgid "The password is too similar to the %(verbose_name)s."
+msgstr "Parol «%(verbose_name)s» maydoniga juda o‘xshash."
+
+msgid "This password is too common."
+msgstr "Bu parol juda keng tarqalgan."
+
+msgid "This password is entirely numeric."
+msgstr "Bu parol faqat raqamlardan iborat."
+
+msgid "first name"
+msgstr "ism"
+
+msgid "last name"
+msgstr "familiya"

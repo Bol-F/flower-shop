@@ -122,25 +122,37 @@ class ProductDetailSerializer(AutoSlugModelSerializer):
             for field in ('expected_stock', 'stock_adjustment'):
                 if field in attrs:
                     raise serializers.ValidationError(
-                        {field: ['Set the initial stock with "stock" when creating a product.']}
+                        {
+                            field: [
+                                gettext(
+                                    'Set the initial stock with "stock" when creating a product.'
+                                )
+                            ]
+                        }
                     )
             return attrs
         if 'stock' in attrs and 'stock_adjustment' in attrs:
             raise serializers.ValidationError(
-                {'stock_adjustment': ['Send either stock with expected_stock or stock_adjustment.']}
+                {
+                    'stock_adjustment': [
+                        gettext('Send either stock with expected_stock or stock_adjustment.')
+                    ]
+                }
             )
         if 'stock' in attrs and 'expected_stock' not in attrs:
             raise serializers.ValidationError(
                 {
                     'expected_stock': [
-                        'Send the stock value you loaded as expected_stock, or use '
-                        'stock_adjustment, so orders placed meanwhile are not overwritten.'
+                        gettext(
+                            'Send the stock value you loaded as expected_stock, or use '
+                            'stock_adjustment, so orders placed meanwhile are not overwritten.'
+                        )
                     ]
                 }
             )
         if 'expected_stock' in attrs and 'stock' not in attrs:
             raise serializers.ValidationError(
-                {'stock': ['Send the new stock together with expected_stock.']}
+                {'stock': [gettext('Send the new stock together with expected_stock.')]}
             )
         return attrs
 

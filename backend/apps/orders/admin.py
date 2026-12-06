@@ -1,10 +1,12 @@
 from django import forms
+from django.conf import settings
 from django.contrib import admin, messages
 from django.contrib.admin import helpers
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.template.response import TemplateResponse
 from django.urls import path
+from django.utils import translation
 from django.utils.formats import date_format
 from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
@@ -32,6 +34,16 @@ from .models import (
     PaymentEvent,
 )
 from .payments import record_click_refund, update_payment_status
+
+
+def _history_status(order):
+    """An order's status label for the admin history, which stays in English.
+
+    LogEntry change messages are stored text, so they are written in the
+    default language whatever language the staff member works in.
+    """
+    with translation.override(settings.LANGUAGE_CODE):
+        return str(order.get_status_display())
 
 
 class AssignCourierForm(forms.Form):
@@ -590,6 +602,7 @@ class OrderAdmin(BusinessTimeZoneAdminMixin, admin.ModelAdmin):
         orders_data = [
             {
                 'id': order.id,
+                'label': _('Order #%(number)s') % {'number': order.id},
                 'customer': order.user.email,
                 'status': order.get_status_display(),
                 'address': order.delivery_address or order.shipping_address,
@@ -620,10 +633,11 @@ class OrderAdmin(BusinessTimeZoneAdminMixin, admin.ModelAdmin):
         )
         open_url = f'https://www.openstreetmap.org/?mlat={lat}&mlon={lng}#map=16/{lat}/{lng}'
         return format_html(
-            '<p><a href="{}" target="_blank" rel="noopener">Open in OpenStreetMap</a></p>'
+            '<p><a href="{}" target="_blank" rel="noopener">{}</a></p>'
             '<iframe src="{}" width="100%" height="240" '
             'style="border:1px solid #ddd;border-radius:8px"></iframe>',
             open_url,
+            _('Open in OpenStreetMap'),
             embed_url,
         )
 
@@ -668,13 +682,14 @@ class OrderAdmin(BusinessTimeZoneAdminMixin, admin.ModelAdmin):
                     Order.PaymentStatus.PAID,
                     payment_provider='cash',
                     actor=request.user,
-                    reason=_('Cash payment recorded in Django administration.'),
+                    # Stored in the payment history, which stays in English.
+                    reason='Cash payment recorded in Django administration.',
                 )
             except ValidationError:
                 skipped.append(order.id)
                 continue
             notifications.notify_committed_payment_status(order)
-            self.log_change(request, order, _('Cash payment marked paid'))
+            self.log_change(request, order, 'Cash payment marked paid')
             updated += 1
         self._action_feedback(request, updated, skipped, _('Cash payment recorded'))
 
@@ -700,7 +715,7 @@ class OrderAdmin(BusinessTimeZoneAdminMixin, admin.ModelAdmin):
                     skipped.append(order.id)
                     continue
                 if changed:
-                    self.log_change(request, order, _('Courier assigned'))
+                    self.log_change(request, order, 'Courier assigned')
                     updated += 1
                 else:
                     skipped.append(order.id)
@@ -748,10 +763,7 @@ class OrderAdmin(BusinessTimeZoneAdminMixin, admin.ModelAdmin):
                 continue
             if changed:
                 self.log_change(
-                    request,
-                    order,
-                    _('Fulfillment status changed to %(status)s')
-                    % {'status': order.get_status_display()},
+                    request, order, f'Fulfillment status changed to {_history_status(order)}'
                 )
                 updated += 1
             else:
@@ -795,12 +807,9 @@ class OrderAdmin(BusinessTimeZoneAdminMixin, admin.ModelAdmin):
                 except ValidationError:
                     skipped.append(order.id)
                     continue
-                outcome = _('items returned to stock') if restock else _('items written off')
+                outcome = 'items returned to stock' if restock else 'items written off'
                 self.log_change(
-                    request,
-                    order,
-                    _('Cancelled during fulfilment (%(outcome)s): %(reason)s')
-                    % {'outcome': outcome, 'reason': reason},
+                    request, order, f'Cancelled during fulfilment ({outcome}): {reason}'
                 )
                 updated += 1
             self._action_feedback(request, updated, skipped, _('Order cancelled'))
@@ -856,9 +865,7 @@ class OrderAdmin(BusinessTimeZoneAdminMixin, admin.ModelAdmin):
                 if not changed:
                     skipped.append(order.id)
                     continue
-                self.log_change(
-                    request, order, _('Click refund recorded: %(reason)s') % {'reason': reason}
-                )
+                self.log_change(request, order, f'Click refund recorded: {reason}')
                 updated += 1
             self._action_feedback(request, updated, skipped, _('Click refund recorded'))
             return None

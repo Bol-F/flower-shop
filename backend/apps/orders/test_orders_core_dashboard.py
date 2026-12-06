@@ -11,9 +11,10 @@ from django.db import connection
 from django.db.models import Max
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
-from django.utils import timezone
+from django.utils import timezone, translation
 from rest_framework.test import APIClient
 
+from apps.marketplace.models import City
 from apps.users.models import User
 
 from . import views
@@ -144,6 +145,37 @@ def test_analytics_are_shared_but_the_queue_follows_each_viewer(customer):
     assert without_logs['delivery_queue'][0]['notification_logs'] == []
     for key in DASHBOARD_KEYS[:-1]:
         assert with_logs[key] == without_logs[key]
+
+
+@pytest.mark.django_db
+def test_cached_city_summary_labels_orders_without_a_city_in_each_viewers_language(customer):
+    staff = staff_user('dash-languages')
+    city, _ = City.objects.get_or_create(name='Samarkand')
+    make_order(customer, city=city)
+    make_order(customer)
+    make_order(customer)
+    client = APIClient()
+    client.force_authenticate(staff)
+
+    summaries = {}
+    with (
+        translation.override('en'),  # restores the test's language after the requests
+        mock.patch.object(
+            views, '_compute_dashboard_analytics', wraps=views._compute_dashboard_analytics
+        ) as compute,
+    ):
+        for language in ('ru', 'uz', 'en'):
+            response = client.get(reverse('order-dashboard'), HTTP_ACCEPT_LANGUAGE=language)
+            assert response.status_code == 200
+            summaries[language] = response.data['city_order_summary']
+
+    # Computed once for the Russian viewer; Uzbek and English came from the cache.
+    assert compute.call_count == 1
+    assert summaries == {
+        'ru': [{'city': 'Без города', 'count': 2}, {'city': 'Samarkand', 'count': 1}],
+        'uz': [{'city': 'Shahar ko‘rsatilmagan', 'count': 2}, {'city': 'Samarkand', 'count': 1}],
+        'en': [{'city': 'Unassigned', 'count': 2}, {'city': 'Samarkand', 'count': 1}],
+    }
 
 
 @pytest.mark.django_db
