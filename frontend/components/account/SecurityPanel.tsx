@@ -49,7 +49,9 @@ function passwordFieldsFor(error: unknown): PasswordField[] {
 }
 
 function PasswordChangeForm() {
-  const { showToast } = useStore();
+  const { language, showToast } = useStore();
+  const t = copy[language].security;
+  const accountText = copy[language].account;
   const ids = useId();
   const errorId = `${ids}-error`;
   const [oldPassword, setOldPassword] = useState("");
@@ -63,10 +65,7 @@ function PasswordChangeForm() {
     setError(null);
 
     if (newPassword !== newPasswordConfirm) {
-      setError({
-        message: "The new passwords don't match. Type the same password in both fields.",
-        fields: ["new", "confirm"],
-      });
+      setError({ message: t.mismatch, fields: ["new", "confirm"] });
       return;
     }
 
@@ -81,13 +80,10 @@ function PasswordChangeForm() {
       setOldPassword("");
       setNewPassword("");
       setNewPasswordConfirm("");
-      showToast("Password changed. Other devices are now signed out.", { tone: "success" });
+      showToast(t.changed, { tone: "success" });
     } catch (err) {
       setError({
-        message: apiErrorMessage(
-          err,
-          "We couldn't change your password. Check your connection and try again.",
-        ),
+        message: apiErrorMessage(err, t.changeFailed),
         fields: passwordFieldsFor(err),
       });
     } finally {
@@ -104,10 +100,10 @@ function PasswordChangeForm() {
   };
 
   return (
-    <form onSubmit={onSubmit} className="mt-5 grid gap-4" aria-label="Change password">
+    <form onSubmit={onSubmit} className="mt-5 grid gap-4" aria-label={t.changeTitle}>
       <div>
         <label htmlFor={`${ids}-old`} className={labelClass}>
-          Current password
+          {t.currentPassword}
         </label>
         <input
           id={`${ids}-old`}
@@ -123,7 +119,7 @@ function PasswordChangeForm() {
 
       <div>
         <label htmlFor={`${ids}-new`} className={labelClass}>
-          New password
+          {accountText.newPassword}
         </label>
         <input
           id={`${ids}-new`}
@@ -141,13 +137,13 @@ function PasswordChangeForm() {
           )}
         />
         <p id={`${ids}-new-hint`} className="mt-1.5 text-sm text-stone">
-          At least 8 characters.
+          {accountText.passwordHint}
         </p>
       </div>
 
       <div>
         <label htmlFor={`${ids}-confirm`} className={labelClass}>
-          Confirm new password
+          {accountText.confirmNewPassword}
         </label>
         <input
           id={`${ids}-confirm`}
@@ -166,7 +162,7 @@ function PasswordChangeForm() {
 
       <div>
         <button type="submit" disabled={saving} className={primaryButtonClass}>
-          {saving ? "Changing password…" : "Change password"}
+          {saving ? t.changing : t.changeTitle}
         </button>
       </div>
     </form>
@@ -366,6 +362,7 @@ function SetPasswordForm({ user, onDone }: { user: AuthUser; onDone: () => void 
 function SignOutEverywhere({ hasPassword }: { hasPassword: boolean }) {
   const { language, setUser, showToast } = useStore();
   const t = copy[language].account;
+  const words = copy[language].security;
   const ids = useId();
   const [confirming, setConfirming] = useState(false);
   const [working, setWorking] = useState(false);
@@ -398,19 +395,14 @@ function SignOutEverywhere({ hasPassword }: { hasPassword: boolean }) {
       showToast(t.signedOutEverywhere, { tone: "success" });
     } catch (err) {
       setWorking(false);
-      setError(
-        apiErrorMessage(
-          err,
-          "We couldn't sign you out everywhere. Check your connection and try again.",
-        ),
-      );
+      setError(apiErrorMessage(err, words.signOutAllFailed));
     }
   }
 
   return (
     <div className="mt-6 border-t border-line pt-5">
       <h3 id={`${ids}-title`} className="text-base font-semibold text-ink">
-        Signed in somewhere else?
+        {words.elsewhereTitle}
       </h3>
       <p id={`${ids}-text`} className="mt-1 text-sm text-stone">
         {t.signOutEverywhereText}
@@ -430,7 +422,7 @@ function SignOutEverywhere({ hasPassword }: { hasPassword: boolean }) {
             onClick={() => void signOutEverywhere()}
             className={`${primaryButtonClass} ${busyButtonClass}`}
           >
-            {working ? "Signing out…" : "Yes, sign out everywhere"}
+            {working ? words.signingOut : words.confirmSignOutAll}
           </button>
           <button
             type="button"
@@ -442,7 +434,7 @@ function SignOutEverywhere({ hasPassword }: { hasPassword: boolean }) {
             }}
             className={`${secondaryButtonClass} ${busyButtonClass}`}
           >
-            Keep me signed in
+            {words.keepSignedIn}
           </button>
         </div>
       ) : (
@@ -452,7 +444,7 @@ function SignOutEverywhere({ hasPassword }: { hasPassword: boolean }) {
           onClick={() => setStep(true)}
           className={`${secondaryButtonClass} mt-3`}
         >
-          Sign out of all devices
+          {words.signOutAll}
         </button>
       )}
       <FormError message={error} className="mt-3" />
@@ -461,6 +453,8 @@ function SignOutEverywhere({ hasPassword }: { hasPassword: boolean }) {
 }
 
 export default function SecurityPanel({ user }: { user: AuthUser }) {
+  const { language } = useStore();
+  const t = copy[language].security;
   const ids = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const hasPassword = user.has_password !== false;
@@ -471,21 +465,19 @@ export default function SecurityPanel({ user }: { user: AuthUser }) {
   return (
     <section aria-labelledby={`${ids}-title`} className={panelClass}>
       <h2 id={`${ids}-title`} ref={headingRef} tabIndex={-1} className={headingClass}>
-        Password and sign-in
+        {t.title}
       </h2>
       {hasPassword ? (
         <>
-          <p className="mt-1 text-sm text-stone">
-            Changing your password signs you out on your other devices.
-          </p>
+          <p className="mt-1 text-sm text-stone">{t.changeIntro}</p>
           <PasswordChangeForm />
         </>
       ) : (
         <>
           <p className="mt-2 text-sm text-stone">
             {signInProviders.length
-              ? `You sign in with ${signInProviders.join(" or ")}. This account doesn't use a password.`
-              : "This account doesn't use a password."}
+              ? fill(t.signsInWith, { providers: signInProviders.join(` ${t.or} `) })
+              : t.noPassword}
           </p>
           {/* The form is replaced once a password exists: keep focus in this panel. */}
           <SetPasswordForm user={user} onDone={() => headingRef.current?.focus()} />

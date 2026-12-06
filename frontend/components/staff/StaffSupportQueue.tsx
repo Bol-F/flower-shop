@@ -4,14 +4,20 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
   ApiError,
-  apiErrorMessage,
   fetchAdminMessagesPage,
   fetchAdminUnreadCount,
   type AdminSupportMessage,
 } from "@/lib/api";
-import { formatDateTime } from "../account/orderDisplay";
 import { headingClass, panelClass, textButtonClass } from "../account/ui";
 import { buildConversations } from "./conversations";
+import {
+  formatStaffDateTime,
+  plural,
+  staffErrorMessage,
+  staffMessageText,
+  useStaffText,
+  type StaffMessage,
+} from "./staffCopy";
 
 export const STAFF_SUPPORT_POLL_MS = 10000;
 
@@ -26,11 +32,15 @@ const isForbidden = (reason: unknown) => reason instanceof ApiError && reason.st
  * every message, not just the ones loaded here.
  */
 export default function StaffSupportQueue() {
+  const { language, t } = useStaffText();
   const [messages, setMessages] = useState<AdminSupportMessage[]>([]);
   const [unreadCount, setUnreadCount] = useState<number | null>(null);
   const [loaded, setLoaded] = useState(false);
-  const [error, setError] = useState("");
-  const conversations = useMemo(() => buildConversations(messages), [messages]);
+  const [error, setError] = useState<StaffMessage | null>(null);
+  const conversations = useMemo(
+    () => buildConversations(messages, t.common.customer),
+    [messages, t.common.customer],
+  );
 
   useEffect(() => {
     let active = true;
@@ -49,15 +59,13 @@ export default function StaffSupportQueue() {
         window.clearInterval(timer);
         setMessages([]);
         setUnreadCount(null);
-        setError("Your staff account can't view support messages.");
+        setError({ key: "supportForbidden" });
       } else {
         if (page.status === "fulfilled") {
           setMessages(page.value.results);
-          setError("");
+          setError(null);
         } else {
-          setError(
-            apiErrorMessage(page.reason, "We couldn't load support messages. We'll keep trying."),
-          );
+          setError(staffErrorMessage(page.reason, { key: "supportRetry" }));
         }
         if (unread.status === "fulfilled") setUnreadCount(unread.value);
       }
@@ -75,34 +83,36 @@ export default function StaffSupportQueue() {
     };
   }, []);
 
+  const errorText = staffMessageText(error, language);
+
   return (
     <section aria-labelledby="staff-support-queue" className={panelClass}>
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <div className="flex flex-wrap items-baseline gap-x-3">
           <h2 id="staff-support-queue" className={headingClass}>
-            Customer messages
+            {t.support.title}
           </h2>
           {unreadCount !== null && (
             <p className="text-sm text-stone">
               {unreadCount === 0
-                ? "No unread messages"
-                : `${unreadCount} unread ${unreadCount === 1 ? "message" : "messages"}`}
+                ? t.support.noUnread
+                : plural(language, unreadCount, t.support.unread)}
             </p>
           )}
         </div>
         <Link href="/admin" className={textButtonClass}>
-          Open support inbox
+          {t.support.openInbox}
         </Link>
       </div>
 
-      {error && (
+      {errorText && (
         <p role="status" className="mt-3 text-sm text-stone">
-          {error}
+          {errorText}
         </p>
       )}
-      {!loaded && <p className="mt-3 text-sm text-stone">Loading messages…</p>}
-      {loaded && !error && conversations.length === 0 && (
-        <p className="mt-3 text-sm text-stone">No customer messages yet.</p>
+      {!loaded && <p className="mt-3 text-sm text-stone">{t.support.loading}</p>}
+      {loaded && !errorText && conversations.length === 0 && (
+        <p className="mt-3 text-sm text-stone">{t.support.empty}</p>
       )}
 
       {conversations.length > 0 && (
@@ -119,20 +129,22 @@ export default function StaffSupportQueue() {
                       {conversation.name}
                     </span>
                     {conversation.waiting && (
-                      <span className="text-xs text-stone">Waiting for a reply</span>
+                      <span className="text-xs text-stone">{t.support.waiting}</span>
                     )}
                   </span>
                   <span className="mt-0.5 block truncate text-sm text-stone">
-                    {conversation.lastMessage.is_from_admin ? "You: " : ""}
+                    {conversation.lastMessage.is_from_admin ? t.common.you : ""}
                     {conversation.lastMessage.body}
                   </span>
                 </span>
                 <span className="shrink-0 text-right text-xs text-stone">
-                  {formatDateTime(conversation.lastMessage.created_at)}
+                  {formatStaffDateTime(conversation.lastMessage.created_at, language)}
                   {/* Only the newest messages are loaded, so this marks unread ones
                       rather than counting a total that may be incomplete. */}
                   {conversation.unread > 0 && (
-                    <span className="mt-1 block font-semibold text-pine">Unread</span>
+                    <span className="mt-1 block font-semibold text-pine">
+                      {t.support.unreadTag}
+                    </span>
                   )}
                 </span>
               </Link>

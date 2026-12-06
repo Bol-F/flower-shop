@@ -13,8 +13,14 @@ export interface SupportConversation {
 
 const time = (message: AdminSupportMessage) => new Date(message.created_at).getTime();
 
-/** Groups support messages by customer, newest conversation first. */
-export function buildConversations(messages: AdminSupportMessage[]): SupportConversation[] {
+/**
+ * Groups support messages by customer, newest conversation first. A customer
+ * with neither a username nor an email is called `unnamed`.
+ */
+export function buildConversations(
+  messages: AdminSupportMessage[],
+  unnamed: string,
+): SupportConversation[] {
   const grouped = new Map<string, AdminSupportMessage[]>();
   for (const message of messages) {
     const key = message.user_email || `message-${message.id}`;
@@ -27,7 +33,7 @@ export function buildConversations(messages: AdminSupportMessage[]): SupportConv
       const lastMessage = ordered[ordered.length - 1];
       return {
         key,
-        name: lastMessage.user_username || lastMessage.user_email || "Customer",
+        name: lastMessage.user_username || lastMessage.user_email || unnamed,
         email: lastMessage.user_email,
         messages: ordered,
         lastMessage,

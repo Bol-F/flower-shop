@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 
 import requests
 from django.conf import settings
+from django.utils.translation import gettext, gettext_lazy
 from rest_framework.exceptions import APIException, ValidationError
 
 from apps.products.models import Product
@@ -13,7 +14,7 @@ from apps.products.models import Product
 
 class AssistantUnavailable(APIException):
     status_code = 503
-    default_detail = (
+    default_detail = gettext_lazy(
         'Flower advice is temporarily unavailable. Please try again or contact support.'
     )
     default_code = 'assistant_unavailable'
@@ -88,7 +89,7 @@ def flower_advice(*, message, language='EN', use_web_search=False):
     if not capabilities['enabled']:
         raise AssistantUnavailable()
     if use_web_search and not capabilities['web_search_enabled']:
-        raise ValidationError({'use_web_search': 'Web search is currently unavailable.'})
+        raise ValidationError({'use_web_search': gettext('Web search is currently unavailable.')})
 
     products = list(
         Product.objects.storefront()

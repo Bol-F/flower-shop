@@ -1,4 +1,6 @@
+from django.utils.translation import gettext
 from rest_framework import serializers
+
 from .models import UserMessage
 
 SUPPORT_BODY_MAX_LENGTH = 4000
@@ -53,7 +55,9 @@ class UserMessageAdminSerializer(serializers.ModelSerializer):
         if self.instance and self.instance.is_from_admin:
             if 'admin_reply' in attrs or 'is_read' in attrs:
                 raise serializers.ValidationError(
-                    'Outgoing support messages cannot be changed. Send a new reply instead.'
+                    gettext(
+                        'Outgoing support messages cannot be changed. Send a new reply instead.'
+                    )
                 )
         return attrs
 

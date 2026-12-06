@@ -344,7 +344,8 @@ class NotificationLog(models.Model):
     class Channel(models.TextChoices):
         CONSOLE = 'console', _('Console')
         EMAIL = 'email', _('Email')
-        TELEGRAM = 'telegram', _('Telegram')
+        # A product name, the same in every language (like SocialIdentity.Provider).
+        TELEGRAM = 'telegram', 'Telegram'
 
     class Status(models.TextChoices):
         PENDING = 'pending', _('Pending')

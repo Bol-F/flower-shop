@@ -4,7 +4,6 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEven
 import {
   ApiError,
   OfflineError,
-  apiErrorMessage,
   fetchAdminMessagesPage,
   login as apiLogin,
   markSupportMessageRead,
@@ -12,7 +11,17 @@ import {
   type AdminSupportMessage,
   type Paged,
 } from "@/lib/api";
+import { fill } from "@/lib/i18n";
 import { useStore } from "@/lib/store";
+import {
+  formatStaffDateTime,
+  plural,
+  staffCopy,
+  staffErrorMessage,
+  staffMessageText,
+  type StaffMessage,
+  type StaffMessageKey,
+} from "./staff/staffCopy";
 
 type Conversation = {
   key: string;
@@ -33,18 +42,9 @@ const MAX_UNREAD_PAGES = 10;
 const MAX_OLDER_PAGES = 5;
 const FIRST_PAGE: Paging = { page: 1, total: 0, done: false };
 
-function firstError(error: unknown, fallback: string) {
-  if (error instanceof OfflineError) return "Backend is not available.";
-  return apiErrorMessage(error, fallback);
-}
-
-function formatChatTime(value: string) {
-  return new Intl.DateTimeFormat(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-    month: "short",
-    day: "numeric",
-  }).format(new Date(value));
+function firstError(error: unknown, fallback: StaffMessageKey): StaffMessage {
+  if (error instanceof OfflineError) return { key: "offline" };
+  return staffErrorMessage(error, { key: fallback });
 }
 
 function initials(name: string, email: string) {
@@ -112,7 +112,8 @@ function mergeQueue(
   );
 }
 
-function buildConversations(messages: AdminSupportMessage[]): Conversation[] {
+/** A customer with neither a username nor an email is called `unnamed`. */
+function buildConversations(messages: AdminSupportMessage[], unnamed: string): Conversation[] {
   const grouped = new Map<string, AdminSupportMessage[]>();
 
   for (const message of messages) {
@@ -126,7 +127,7 @@ function buildConversations(messages: AdminSupportMessage[]): Conversation[] {
       const lastMessage = ordered[ordered.length - 1];
       return {
         key,
-        name: lastMessage.user_username || lastMessage.user_email || "Customer",
+        name: lastMessage.user_username || lastMessage.user_email || unnamed,
         email: lastMessage.user_email,
         messages: ordered,
         lastMessage,
@@ -164,25 +165,27 @@ async function fetchOlder(
 }
 
 function AdminLogin() {
-  const { setUser, setName } = useStore();
+  const { setUser, setName, language } = useStore();
+  const t = staffCopy[language].inbox;
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<StaffMessage | null>(null);
+  const errorText = staffMessageText(error, language);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError("");
+    setError(null);
     try {
       setSubmitting(true);
       const user = await apiLogin(email, password);
       setUser(user);
       setName(user.username);
       if (!user.is_staff) {
-        setError("This account is not an admin account.");
+        setError({ key: "notAdmin" });
       }
     } catch (err) {
-      setError(firstError(err, "Could not sign in."));
+      setError(firstError(err, "signInFailed"));
     } finally {
       setSubmitting(false);
     }
@@ -191,15 +194,15 @@ function AdminLogin() {
   return (
     <main className="min-h-[calc(100vh-66px)] bg-paper px-5 py-10">
       <section className="mx-auto max-w-md rounded-[2rem] bg-card p-8 shadow-lift">
-        <p className="text-sm font-extrabold uppercase tracking-[0.18em] text-blossomdeep">Admin</p>
-        <h1 className="mt-2 font-display text-4xl font-extrabold text-ink">Support inbox</h1>
-        <p className="mt-2 text-sm leading-relaxed text-stone">
-          Sign in with a staff account to answer customer support chats.
+        <p className="text-sm font-extrabold uppercase tracking-[0.18em] text-blossomdeep">
+          {t.eyebrow}
         </p>
+        <h1 className="mt-2 font-display text-4xl font-extrabold text-ink">{t.loginTitle}</h1>
+        <p className="mt-2 text-sm leading-relaxed text-stone">{t.loginIntro}</p>
 
         <form onSubmit={onSubmit} className="mt-7 space-y-4">
           <label className="block">
-            <span className="text-sm font-bold text-ink">Email</span>
+            <span className="text-sm font-bold text-ink">{t.email}</span>
             <input
               required
               type="email"
@@ -209,7 +212,7 @@ function AdminLogin() {
             />
           </label>
           <label className="block">
-            <span className="text-sm font-bold text-ink">Password</span>
+            <span className="text-sm font-bold text-ink">{t.password}</span>
             <input
               required
               type="password"
@@ -218,9 +221,9 @@ function AdminLogin() {
               className="mt-2 w-full rounded-2xl border border-line bg-card px-4 py-3 outline-none transition focus:border-blossomdeep"
             />
           </label>
-          {error && (
+          {errorText && (
             <p className="rounded-2xl bg-berrysoft px-4 py-3 text-sm font-bold text-berry">
-              {error}
+              {errorText}
             </p>
           )}
           <button
@@ -228,7 +231,7 @@ function AdminLogin() {
             disabled={submitting}
             className="w-full rounded-full bg-blossomdeep px-6 py-3.5 text-sm font-extrabold text-white shadow-glow transition hover:bg-raspberry disabled:cursor-wait disabled:opacity-70"
           >
-            {submitting ? "Signing in..." : "Open admin chat"}
+            {submitting ? t.signingIn : t.signIn}
           </button>
         </form>
       </section>
@@ -237,12 +240,13 @@ function AdminLogin() {
 }
 
 export default function AdminSupportInbox() {
-  const { user, hydrated } = useStore();
+  const { user, hydrated, language } = useStore();
+  const t = staffCopy[language].inbox;
 
   if (!hydrated) {
     return (
       <main className="grid min-h-[calc(100vh-66px)] place-items-center bg-paper">
-        <p className="text-sm font-bold text-stone">Loading...</p>
+        <p className="text-sm font-bold text-stone">{t.loading}</p>
       </main>
     );
   }
@@ -256,10 +260,8 @@ export default function AdminSupportInbox() {
           <div className="mx-auto grid size-14 place-items-center rounded-2xl bg-blush text-2xl font-extrabold text-blossomdeep">
             !
           </div>
-          <h1 className="mt-4 font-display text-3xl font-extrabold text-ink">Staff only</h1>
-          <p className="mt-2 text-sm leading-relaxed text-stone">
-            Your account is signed in, but it is not allowed to view customer support chats.
-          </p>
+          <h1 className="mt-4 font-display text-3xl font-extrabold text-ink">{t.staffOnlyTitle}</h1>
+          <p className="mt-2 text-sm leading-relaxed text-stone">{t.staffOnlyText}</p>
         </section>
       </main>
     );
@@ -270,6 +272,9 @@ export default function AdminSupportInbox() {
 }
 
 function SupportInbox() {
+  const { language } = useStore();
+  const text = staffCopy[language];
+  const t = text.inbox;
   const [messages, setMessages] = useState<AdminSupportMessage[]>([]);
   const [listPaging, setListPaging] = useState<Paging>(FIRST_PAGE);
   const [threadPaging, setThreadPaging] = useState<Record<string, Paging>>({});
@@ -280,13 +285,15 @@ function SupportInbox() {
   const [loading, setLoading] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<StaffMessage | null>(null);
   const replyInputRef = useRef<HTMLTextAreaElement>(null);
   const loadInFlightRef = useRef(false);
   // Messages this tab marked read, kept read until a fetch shows the server agrees.
   const locallyReadRef = useRef(new Set<number>());
 
-  const conversations = useMemo(() => buildConversations(messages), [messages]);
+  const unnamed = text.common.customer;
+  const conversations = useMemo(() => buildConversations(messages, unnamed), [messages, unnamed]);
+  const errorText = staffMessageText(error, language);
   const selectedConversation =
     conversations.find((conversation) => conversation.key === selectedKey) ?? null;
   const selectedEmail = selectedConversation?.email || null;
@@ -329,9 +336,9 @@ function SupportInbox() {
         const firstKey = conversationKey(newest);
         setSelectedKey((current) => current ?? firstKey);
       }
-      setError("");
+      setError(null);
     } catch (err) {
-      setError(firstError(err, "Could not load support messages."));
+      setError(firstError(err, "inboxLoadFailed"));
     } finally {
       loadInFlightRef.current = false;
       setLoading(false);
@@ -410,9 +417,9 @@ function SupportInbox() {
       const readIds = pendingReads(locallyReadRef.current, older.results);
       setMessages((current) => mergeById(current, older.results, readIds));
       setListPaging(older.paging);
-      setError("");
+      setError(null);
     } catch (err) {
-      setError(firstError(err, "Could not load older chats."));
+      setError(firstError(err, "olderChatsFailed"));
     } finally {
       setLoadingOlder(false);
     }
@@ -432,9 +439,9 @@ function SupportInbox() {
       const readIds = pendingReads(locallyReadRef.current, older.results);
       setMessages((current) => mergeById(current, older.results, readIds));
       setThreadPaging((current) => ({ ...current, [email]: older.paging }));
-      setError("");
+      setError(null);
     } catch (err) {
-      setError(firstError(err, "Could not load earlier messages."));
+      setError(firstError(err, "earlierMessagesFailed"));
     } finally {
       setLoadingOlder(false);
     }
@@ -468,9 +475,9 @@ function SupportInbox() {
         delete next[key];
         return next;
       });
-      setError("");
+      setError(null);
     } catch (err) {
-      setError(firstError(err, "Could not send reply."));
+      setError(firstError(err, "sendFailed"));
     } finally {
       setSending(false);
     }
@@ -491,11 +498,12 @@ function SupportInbox() {
             <div className="flex items-center justify-between gap-3">
               <div>
                 <p className="text-xs font-extrabold uppercase tracking-[0.18em] text-blossomdeep">
-                  Admin
+                  {t.eyebrow}
                 </p>
-                <h1 className="font-display text-2xl font-extrabold text-ink">Support chats</h1>
+                <h1 className="font-display text-2xl font-extrabold text-ink">{t.title}</h1>
                 <p className="mt-1 text-xs font-bold text-stone">
-                  {conversations.length} chats · {totalMessages} messages
+                  {plural(language, conversations.length, t.chats)} ·{" "}
+                  {plural(language, totalMessages, t.messages)}
                 </p>
               </div>
               <button
@@ -503,12 +511,12 @@ function SupportInbox() {
                 onClick={() => loadMessages(true)}
                 className="rounded-full bg-blush px-4 py-2 text-xs font-extrabold text-blossomdeep transition hover:bg-blushdeep"
               >
-                Refresh
+                {t.refresh}
               </button>
             </div>
-            {error && (
+            {errorText && (
               <p className="mt-3 rounded-2xl bg-berrysoft px-3 py-2 text-xs font-bold text-berry">
-                {error}
+                {errorText}
               </p>
             )}
           </div>
@@ -529,10 +537,8 @@ function SupportInbox() {
                 <div className="mx-auto grid size-12 place-items-center rounded-2xl bg-blush text-lg font-extrabold text-blossomdeep">
                   0
                 </div>
-                <p className="mt-3 font-display text-lg font-bold text-ink">No support messages</p>
-                <p className="mt-1 text-sm leading-relaxed text-stone">
-                  New customer support requests will appear here.
-                </p>
+                <p className="mt-3 font-display text-lg font-bold text-ink">{t.emptyTitle}</p>
+                <p className="mt-1 text-sm leading-relaxed text-stone">{t.emptyText}</p>
               </div>
             )}
             {conversations.map((conversation) => {
@@ -557,18 +563,18 @@ function SupportInbox() {
                         {conversation.name}
                       </span>
                       <span className="shrink-0 text-[11px] font-semibold text-stone">
-                        {formatChatTime(conversation.lastMessage.created_at)}
+                        {formatStaffDateTime(conversation.lastMessage.created_at, language)}
                       </span>
                     </span>
                     <span className="mt-0.5 block truncate text-xs text-stone">
                       {draft && !active ? (
                         <>
-                          <span className="font-bold text-berry">Draft: </span>
+                          <span className="font-bold text-berry">{t.draft}</span>
                           {draft}
                         </>
                       ) : (
                         <>
-                          {conversation.lastMessage.is_from_admin ? "You: " : ""}
+                          {conversation.lastMessage.is_from_admin ? text.common.you : ""}
                           {conversation.lastMessage.body}
                         </>
                       )}
@@ -581,7 +587,9 @@ function SupportInbox() {
                     {conversation.unread > 0 && (
                       <span className="grid size-5 place-items-center rounded-full bg-blossomdeep text-[11px] font-bold text-white">
                         {conversation.unread}
-                        <span className="sr-only"> unread</span>
+                        <span className="sr-only">
+                          {plural(language, conversation.unread, t.unreadCount)}
+                        </span>
                       </span>
                     )}
                   </span>
@@ -596,7 +604,7 @@ function SupportInbox() {
                   disabled={loadingOlder}
                   className="rounded-full bg-blush px-4 py-2 text-xs font-extrabold text-blossomdeep transition hover:bg-blushdeep disabled:cursor-wait disabled:opacity-60"
                 >
-                  {loadingOlder ? "Loading..." : "Load older chats"}
+                  {loadingOlder ? t.loadingMore : t.olderChats}
                 </button>
               </div>
             )}
@@ -628,7 +636,7 @@ function SupportInbox() {
                     disabled={loadingOlder}
                     className="mx-auto block rounded-full bg-card px-4 py-1.5 text-xs font-extrabold text-blossomdeep shadow-soft transition hover:bg-paper disabled:cursor-wait disabled:opacity-60"
                   >
-                    {loadingOlder ? "Loading..." : "Show earlier messages"}
+                    {loadingOlder ? t.loadingMore : t.earlierMessages}
                   </button>
                 )}
                 {selectedConversation.messages.map((message) => (
@@ -639,7 +647,7 @@ function SupportInbox() {
                           {message.body}
                         </p>
                         <p className="mt-2 text-right text-[11px] font-semibold text-white/70">
-                          {formatChatTime(message.created_at)}
+                          {formatStaffDateTime(message.created_at, language)}
                         </p>
                       </div>
                     ) : (
@@ -649,7 +657,7 @@ function SupportInbox() {
                             {message.body}
                           </p>
                           <p className="mt-2 text-[11px] font-semibold text-stone">
-                            {formatChatTime(message.created_at)}
+                            {formatStaffDateTime(message.created_at, language)}
                           </p>
                         </div>
                         {message.admin_reply && (
@@ -658,7 +666,9 @@ function SupportInbox() {
                               {message.admin_reply}
                             </p>
                             <p className="mt-2 text-right text-[11px] font-semibold text-white/70">
-                              {message.replied_at ? formatChatTime(message.replied_at) : ""}
+                              {message.replied_at
+                                ? formatStaffDateTime(message.replied_at, language)
+                                : ""}
                             </p>
                           </div>
                         )}
@@ -673,7 +683,7 @@ function SupportInbox() {
                   id="support-reply-recipient"
                   className="mb-2 truncate text-xs font-bold text-stone"
                 >
-                  Replying to <span className="text-ink">{selectedConversation.name}</span>
+                  {t.replyingTo} <span className="text-ink">{selectedConversation.name}</span>
                   {selectedConversation.email &&
                   selectedConversation.email !== selectedConversation.name
                     ? ` · ${selectedConversation.email}`
@@ -686,9 +696,9 @@ function SupportInbox() {
                     onChange={(event) => setReply(event.target.value)}
                     onKeyDown={onReplyKeyDown}
                     rows={1}
-                    aria-label={`Reply to ${selectedConversation.name}`}
+                    aria-label={fill(t.replyLabel, { name: selectedConversation.name })}
                     aria-describedby="support-reply-recipient"
-                    placeholder={`Message ${selectedConversation.name}`}
+                    placeholder={fill(t.replyPlaceholder, { name: selectedConversation.name })}
                     className="max-h-32 min-h-12 flex-1 resize-none overflow-y-auto rounded-[1.35rem] border border-line bg-blush px-4 py-3 text-sm leading-6 outline-none transition placeholder:text-stone focus:border-blossomdeep focus:bg-card"
                   />
                   <button
@@ -696,7 +706,7 @@ function SupportInbox() {
                     disabled={!reply.trim() || sending}
                     className="h-12 shrink-0 rounded-full bg-blossomdeep px-7 text-sm font-extrabold text-white shadow-glow transition hover:bg-raspberry disabled:cursor-not-allowed disabled:opacity-55"
                   >
-                    {sending ? "Sending..." : "Send"}
+                    {sending ? t.sending : t.send}
                   </button>
                 </div>
               </form>
@@ -707,9 +717,7 @@ function SupportInbox() {
                 <div className="mx-auto grid size-14 place-items-center rounded-2xl bg-card text-2xl font-extrabold text-blossomdeep shadow-soft">
                   B
                 </div>
-                <p className="mt-3 text-sm font-bold text-stone">
-                  Choose a chat to start replying.
-                </p>
+                <p className="mt-3 text-sm font-bold text-stone">{t.choose}</p>
               </div>
             </div>
           )}

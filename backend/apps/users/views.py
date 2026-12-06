@@ -88,7 +88,9 @@ class OAuthBrowserRedirectMixin(OAuthNoStoreMixin):
             return redirect(
                 _frontend_callback(
                     error='rate_limited',
-                    message='Too many sign-in attempts. Please wait a moment and try again.',
+                    message=gettext(
+                        'Too many sign-in attempts. Please wait a moment and try again.'
+                    ),
                 )
             )
         return super().handle_exception(exc)
@@ -487,7 +489,7 @@ class OAuthUnlinkView(OAuthNoStoreMixin, generics.GenericAPIView):
         )
         if identity is None:
             return Response(
-                {'code': 'not_linked', 'detail': 'This provider is not connected.'},
+                {'code': 'not_linked', 'detail': gettext('This provider is not connected.')},
                 status=status.HTTP_404_NOT_FOUND,
             )
         if (
@@ -497,7 +499,7 @@ class OAuthUnlinkView(OAuthNoStoreMixin, generics.GenericAPIView):
             return Response(
                 {
                     'code': 'last_login_method',
-                    'detail': 'Connect another sign-in method before removing this one.',
+                    'detail': gettext('Connect another sign-in method before removing this one.'),
                 },
                 status=status.HTTP_409_CONFLICT,
             )
@@ -679,7 +681,10 @@ class OAuthExchangeView(OAuthNoStoreMixin, generics.GenericAPIView):
             or exchange.expires_at <= timezone.now()
         ):
             return Response(
-                {'code': 'invalid_exchange', 'detail': 'This sign-in code is invalid or expired.'},
+                {
+                    'code': 'invalid_exchange',
+                    'detail': gettext('This sign-in code is invalid or expired.'),
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
         # Consume first: a wrong verifier must not leave the code redeemable.
@@ -689,7 +694,7 @@ class OAuthExchangeView(OAuthNoStoreMixin, generics.GenericAPIView):
             return Response(
                 {
                     'code': 'invalid_verifier',
-                    'detail': (
+                    'detail': gettext(
                         'This sign-in was started in a different browser or tab. '
                         'Please start sign-in again.'
                     ),
@@ -698,7 +703,7 @@ class OAuthExchangeView(OAuthNoStoreMixin, generics.GenericAPIView):
             )
         if not exchange.user.is_active:
             return Response(
-                {'code': 'account_inactive', 'detail': 'This account is not available.'},
+                {'code': 'account_inactive', 'detail': gettext('This account is not available.')},
                 status=status.HTTP_403_FORBIDDEN,
             )
         user = exchange.user
@@ -749,7 +754,7 @@ class OAuthLinkExchangeView(OAuthNoStoreMixin, generics.GenericAPIView):
             return Response(
                 {
                     'code': 'session_expired',
-                    'detail': 'Please sign in again before linking an account.',
+                    'detail': gettext('Please sign in again before linking an account.'),
                 },
                 status=status.HTTP_401_UNAUTHORIZED,
             )
@@ -771,7 +776,7 @@ class OAuthLinkExchangeView(OAuthNoStoreMixin, generics.GenericAPIView):
             return Response(
                 {
                     'code': 'invalid_link_exchange',
-                    'detail': 'This account-link code is invalid or expired.',
+                    'detail': gettext('This account-link code is invalid or expired.'),
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
@@ -779,7 +784,7 @@ class OAuthLinkExchangeView(OAuthNoStoreMixin, generics.GenericAPIView):
             return Response(
                 {
                     'code': 'link_user_mismatch',
-                    'detail': 'This account-link request belongs to another user.',
+                    'detail': gettext('This account-link request belongs to another user.'),
                 },
                 status=status.HTTP_403_FORBIDDEN,
             )
@@ -787,7 +792,7 @@ class OAuthLinkExchangeView(OAuthNoStoreMixin, generics.GenericAPIView):
         exchange.save(update_fields=('used_at',))
         if not request.user.is_active:
             return Response(
-                {'code': 'account_inactive', 'detail': 'This account is not available.'},
+                {'code': 'account_inactive', 'detail': gettext('This account is not available.')},
                 status=status.HTTP_403_FORBIDDEN,
             )
         identity = ProviderIdentity(

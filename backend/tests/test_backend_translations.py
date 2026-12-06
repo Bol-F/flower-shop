@@ -1,9 +1,11 @@
 """Russian and Uzbek translations of backend messages.
 
 Covers the compiled catalogs in backend/locale (tracked .mo files must match
-their .po sources), the messages added for sign-in sessions, email
-verification, Click refunds, cart limits, checkout and stock, and the call
-sites that now pass those messages through gettext with named placeholders.
+their .po sources), every message the backend source marks for translation,
+the messages added for sign-in sessions, email verification, Click refunds,
+cart limits, checkout, promo codes and stock, the call sites that now pass
+those messages through gettext with named placeholders, and the translated
+admin pages.
 """
 
 import ast
@@ -21,11 +23,13 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.test import override_settings
 from django.urls import reverse
 from django.utils import translation
+from django.utils.translation.template import templatize
 from rest_framework.exceptions import ValidationError
-from rest_framework.test import APIRequestFactory, force_authenticate
+from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
 
 from apps.cart.limits import item_quantity_limit_message
 from apps.cart.services import _ensure_stock
+from apps.marketplace.models import PromoCode
 from apps.orders.models import NotificationLog, Order
 from apps.orders.payments import record_click_refund
 from apps.orders.services import _ensure_open_cash_order_capacity
@@ -156,6 +160,126 @@ def test_translations_keep_the_named_placeholders(language):
                 assert placeholder_names(form) <= source, entry['msgid']
         else:
             assert placeholder_names(entry['msgstr']) == source, entry['msgid']
+
+
+# Positional string arguments of the gettext functions, in order.
+_GETTEXT_ARGUMENTS = {
+    '_': ('msgid',),
+    'gettext': ('msgid',),
+    'gettext_lazy': ('msgid',),
+    'gettext_noop': ('msgid',),
+    'ngettext': ('msgid', 'plural'),
+    'ngettext_lazy': ('msgid', 'plural'),
+    'pgettext': ('context', 'msgid'),
+    'pgettext_lazy': ('context', 'msgid'),
+    'npgettext': ('context', 'msgid', 'plural'),
+    'npgettext_lazy': ('context', 'msgid', 'plural'),
+}
+_LITERAL = r"""u?(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")"""
+# Django's templatize() turns {% translate %} and {% blocktranslate %} into these calls.
+_TEMPLATE_CALL = re.compile(
+    rf'(?<![\w.])(gettext|pgettext|ngettext|npgettext|_)\(\s*({_LITERAL}(?:\s*,\s*{_LITERAL})*)'
+)
+
+
+def _is_source_module(path):
+    relative = path.relative_to(Path(settings.BASE_DIR))
+    return not (
+        'migrations' in relative.parts or path.name.startswith('test') or path.name == 'conftest.py'
+    )
+
+
+def _python_messages(path):
+    tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        function = node.func
+        name = function.id if isinstance(function, ast.Name) else getattr(function, 'attr', None)
+        names = _GETTEXT_ARGUMENTS.get(name)
+        if names is None or len(node.args) < len(names):
+            continue
+        values = node.args[: len(names)]
+        if all(
+            isinstance(value, ast.Constant) and isinstance(value.value, str) for value in values
+        ):
+            yield dict(zip(names, (value.value for value in values), strict=True)), node.lineno
+
+
+def _template_messages(path):
+    source = templatize(path.read_text(encoding='utf-8'), origin=str(path))
+    for match in _TEMPLATE_CALL.finditer(source):
+        function = match.group(1)
+        values = [ast.literal_eval(literal) for literal in re.findall(_LITERAL, match.group(2))]
+        names = _GETTEXT_ARGUMENTS['gettext' if function == '_' else function]
+        yield (
+            dict(zip(names, values[: len(names)], strict=True)),
+            source.count('\n', 0, match.start()) + 1,
+        )
+
+
+def marked_messages():
+    """Every message the backend marks for translation: {(context, msgid): (plural, where)}."""
+    backend = Path(settings.BASE_DIR)
+    messages = {}
+    found = []
+    for folder in ('apps', 'config'):
+        for path in sorted((backend / folder).rglob('*.py')):
+            if _is_source_module(path):
+                found.extend((path, *item) for item in _python_messages(path))
+    for templates in (backend / 'templates', *sorted(backend.glob('apps/*/templates'))):
+        for path in sorted(templates.rglob('*')):
+            if path.is_file():
+                found.extend((path, *item) for item in _template_messages(path))
+    for path, message, line in found:
+        where = f'{path.relative_to(backend).as_posix()}:{line}'
+        key = (message.get('context'), message['msgid'])
+        messages.setdefault(key, (message.get('plural'), where))
+    return messages
+
+
+def test_the_source_scan_finds_python_and_template_messages():
+    messages = marked_messages()
+    # Guards the scan itself: a broken pattern must not pass by finding nothing.
+    assert len(messages) > 400
+    assert (None, 'Promo code was not found.') in messages
+    assert (None, 'Order #%(number)s') in messages
+    assert (None, 'Forgotten your password or username?') in messages
+    assert messages[(None, 'Showing %(counter)s order with a delivery point.')][0] == (
+        'Showing %(counter)s orders with delivery points.'
+    )
+    assert messages[(None, 'Cancel %(count)s selected order that is already in fulfilment.')][
+        1
+    ].startswith('apps/orders/templates/')
+
+
+@pytest.mark.parametrize('language', LANGUAGES)
+def test_every_marked_message_is_translated(language):
+    catalog = {
+        (entry.get('msgctxt'), entry['msgid']): entry
+        for entry in read_po(LOCALE_DIR / language / 'LC_MESSAGES' / 'django.po')
+    }
+    problems = []
+    for key, (plural, where) in sorted(marked_messages().items(), key=lambda item: item[1][1]):
+        entry = catalog.get(key)
+        if entry is None:
+            problems.append(f'{where}: missing {key[1]!r}')
+        elif not is_translated(entry):
+            problems.append(f'{where}: empty translation for {key[1]!r}')
+        elif plural is not None and entry.get('msgid_plural') != plural:
+            problems.append(f'{where}: plural form differs for {key[1]!r}')
+    assert not problems, '\n'.join(problems)
+
+
+def test_uzbek_translations_use_the_uzbek_apostrophes():
+    # oʻ/gʻ take U+2018 (‘) and the tutuq belgisi U+2019 (’), never an ASCII quote.
+    problems = []
+    for entry in read_po(LOCALE_DIR / 'uz' / 'LC_MESSAGES' / 'django.po'):
+        if not entry['msgid']:
+            continue
+        forms = entry.get('msgstr_plural', {}).values() or [entry.get('msgstr', '')]
+        problems.extend(form for form in forms if "'" in form or '`' in form)
+    assert not problems
 
 
 @pytest.mark.parametrize(
@@ -602,3 +726,263 @@ def test_the_admin_language_cookie_never_overrides_the_storefront_language(
     assert response.status_code == 400
     assert response.json()['detail'] == INVALID_LINK[language]
     assert response['Content-Language'].startswith(language)
+
+
+# --- Newly translated API errors and admin pages ------------------------------------
+
+
+def _language_headers(language):
+    """English is what a client gets when it asks for no language at all."""
+    return {} if language == 'en' else {'HTTP_ACCEPT_LANGUAGE': language}
+
+
+PROMO_ERRORS = {
+    'not_found': {
+        'en': 'Promo code was not found.',
+        'ru': 'Промокод не найден.',
+        'uz': 'Promokod topilmadi.',
+    },
+    'below_minimum': {
+        'en': 'Order subtotal is below promo minimum.',
+        'ru': 'Сумма заказа меньше минимальной для этого промокода.',
+        'uz': 'Buyurtma summasi bu promokod uchun belgilangan eng kam summaga yetmaydi.',
+    },
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('language', ['en', 'ru', 'uz'])
+def test_promo_code_errors_follow_the_requested_language(client, language):
+    PromoCode.objects.create(
+        code='SPRING',
+        discount_type=PromoCode.DiscountType.FIXED_AMOUNT,
+        discount_value=Decimal('5.00'),
+        min_order_amount=Decimal('50.00'),
+    )
+    url = reverse('promo-validate')
+    for code, subtotal, error in (
+        ('NO-SUCH-CODE', '60.00', 'not_found'),
+        ('spring', '20.00', 'below_minimum'),
+    ):
+        response = client.post(
+            url,
+            {'code': code, 'subtotal': subtotal},
+            content_type='application/json',
+            **_language_headers(language),
+        )
+        assert response.status_code == 400
+        assert response.json() == {'promo_code': [PROMO_ERRORS[error][language]]}
+        assert response['Content-Language'].startswith(language)
+
+
+CHECKOUT_ERRORS = {
+    'delivery_address': {
+        'en': 'Delivery address is required.',
+        'ru': 'Укажите адрес доставки.',
+        'uz': 'Yetkazish manzilini kiriting.',
+    },
+    'phone': {
+        'en': 'Phone is required.',
+        'ru': 'Укажите номер телефона.',
+        'uz': 'Telefon raqamini kiriting.',
+    },
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('language', ['en', 'ru', 'uz'])
+def test_checkout_field_errors_follow_the_requested_language(language):
+    customer = User.objects.create_user(f'checkout-{language}', f'checkout-{language}@example.test')
+    client = APIClient()
+    client.force_authenticate(customer)
+    for field, payload in (
+        ('delivery_address', {'phone': '+998901234567'}),
+        ('phone', {'delivery_address': 'Amir Temur 1, Tashkent'}),
+    ):
+        response = client.post(
+            reverse('order-create'), payload, format='json', **_language_headers(language)
+        )
+        assert response.status_code == 400
+        # The field name is the contract the storefront relies on; only the text changes.
+        assert response.json() == {field: [CHECKOUT_ERRORS[field][language]]}
+
+
+SIGN_IN_ERRORS = {
+    'password_mismatch': {
+        'en': 'Passwords do not match.',
+        'ru': 'Пароли не совпадают.',
+        'uz': 'Parollar mos kelmadi.',
+    },
+    'invalid_exchange': {
+        'en': 'This sign-in code is invalid or expired.',
+        'ru': 'Этот код входа недействителен или устарел.',
+        'uz': 'Bu kirish kodi yaroqsiz yoki muddati tugagan.',
+    },
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('language', ['en', 'ru', 'uz'])
+def test_account_and_oauth_errors_follow_the_requested_language(client, language):
+    headers = _language_headers(language)
+    register = client.post(
+        reverse('register'),
+        {
+            'username': f'new-{language}',
+            'email': f'new-{language}@example.test',
+            'password': 'Violet-meadow-4821',
+            'password_confirm': 'Violet-meadow-4822',
+        },
+        content_type='application/json',
+        **headers,
+    )
+    assert register.status_code == 400
+    assert register.json() == {'password': [SIGN_IN_ERRORS['password_mismatch'][language]]}
+
+    exchange = client.post(
+        reverse('oauth-exchange'),
+        {'code': 'not-a-real-sign-in-code'},
+        content_type='application/json',
+        **headers,
+    )
+    assert exchange.status_code == 400
+    assert exchange.json() == {
+        'code': 'invalid_exchange',
+        'detail': SIGN_IN_ERRORS['invalid_exchange'][language],
+    }
+
+
+ORDER_ADMIN_TEXT = {
+    'en': [
+        'Needs attention',
+        'Cash to collect',
+        'Mark selected cash orders as paid',
+        'Assign an on-duty courier to selected orders',
+    ],
+    'ru': [
+        'Требуют внимания',
+        'Нужно получить наличные',
+        'Отметить выбранные заказы с оплатой наличными как оплаченные',
+        'Назначить курьера на смене для выбранных заказов',
+    ],
+    'uz': [
+        'E’tibor talab qiladi',
+        'Naqd pul olinishi kerak',
+        'Tanlangan naqd to‘lovli buyurtmalarni to‘langan deb belgilash',
+        'Tanlangan buyurtmalarga smenadagi kuryerni tayinlash',
+    ],
+}
+DELIVERY_MAP_TEXT = {
+    'en': ('Showing 2 orders with delivery points.', 'Order #{id}'),
+    'ru': ('На карте 2 заказа с точками доставки.', 'Заказ №{id}'),
+    'uz': ('Xaritada yetkazish nuqtasi bor 2 ta buyurtma ko‘rsatilgan.', 'Buyurtma №{id}'),
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('language', ['en', 'ru', 'uz'])
+def test_order_admin_pages_are_translated(client, language):
+    manager = User.objects.create_superuser(
+        f'orders-admin-{language}', f'orders-admin-{language}@example.test', 'unused-pass-1'
+    )
+    orders = [
+        Order.objects.create(
+            user=manager,
+            total_price=Decimal('10.00'),
+            shipping_address='Tashkent',
+            phone='+998901234567',
+            delivery_lat=Decimal('41.311081'),
+            delivery_lng=Decimal('69.240562'),
+        )
+        for _ in range(2)
+    ]
+    client.force_login(manager)
+    with translation.override(settings.LANGUAGE_CODE if language == 'en' else language):
+        changelist = reverse('admin:orders_order_changelist')
+        delivery_map = reverse('admin:orders_order_delivery_map')
+    # English stays on the unprefixed admin; the other languages have their own prefix.
+    assert changelist.startswith('/admin/' if language == 'en' else f'/{language}/admin/')
+
+    response = client.get(changelist)
+    assert response.status_code == 200
+    body = response.content.decode('utf-8')
+    for text in ORDER_ADMIN_TEXT[language]:
+        assert text in body
+    if language != 'en':
+        for text in ORDER_ADMIN_TEXT['en']:
+            assert text not in body
+
+    response = client.get(delivery_map)
+    assert response.status_code == 200
+    summary, label = DELIVERY_MAP_TEXT[language]
+    assert summary in response.content.decode('utf-8')
+    assert sorted(item['label'] for item in response.context['orders_data']) == sorted(
+        label.format(id=order.id) for order in orders
+    )
+
+
+THIRD_PARTY_ERRORS = {
+    # Simple JWT: a rejected sign-in.
+    'no_active_account': {
+        'en': 'No active account found with the given credentials',
+        'ru': 'Не найдено активной учетной записи с указанными данными',
+        'uz': 'Kiritilgan ma’lumotlarga mos faol akkaunt topilmadi',
+    },
+    # Django's password validators.
+    'too_common': {
+        'en': 'This password is too common.',
+        'ru': 'Введённый пароль слишком широко распространён.',
+        'uz': 'Bu parol juda keng tarqalgan.',
+    },
+    'entirely_numeric': {
+        'en': 'This password is entirely numeric.',
+        'ru': 'Введённый пароль состоит только из цифр.',
+        'uz': 'Bu parol faqat raqamlardan iborat.',
+    },
+    # Django REST framework.
+    'required': {
+        'en': 'This field is required.',
+        'ru': 'Обязательное поле.',
+        'uz': 'Ushbu maydon to‘ldirilishi shart.',
+    },
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('language', ['en', 'ru', 'uz'])
+def test_library_errors_reach_customers_in_their_language(client, language):
+    """Simple JWT, DRF and Django's validators have no Uzbek catalog of their own."""
+    headers = _language_headers(language)
+    User.objects.create_user('known-buyer', 'known-buyer@example.test', 'Violet-meadow-4821')
+    login = client.post(
+        reverse('login'),
+        {'email': 'known-buyer@example.test', 'password': 'Violet-meadow-4822'},
+        content_type='application/json',
+        **headers,
+    )
+    assert login.status_code == 401
+    assert login.json()['detail'] == THIRD_PARTY_ERRORS['no_active_account'][language]
+
+    register = client.post(
+        reverse('register'),
+        {
+            'username': f'weak-{language}',
+            'email': f'weak-{language}@example.test',
+            'password': '123456789',
+            'password_confirm': '123456789',
+        },
+        content_type='application/json',
+        **headers,
+    )
+    assert register.status_code == 400
+    # The serializer runs the validators in validate(), so DRF files them as non-field errors.
+    assert register.json() == {
+        'non_field_errors': [
+            THIRD_PARTY_ERRORS['too_common'][language],
+            THIRD_PARTY_ERRORS['entirely_numeric'][language],
+        ]
+    }
+
+    promo = client.post(reverse('promo-validate'), {}, content_type='application/json', **headers)
+    assert promo.status_code == 400
+    assert promo.json()['code'] == [THIRD_PARTY_ERRORS['required'][language]]

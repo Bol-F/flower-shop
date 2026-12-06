@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { paymentStateCopy } from "./PaymentReturnClient";
 import type { ApiPaymentAttempt } from "@/lib/api";
+import { copy } from "@/lib/i18n";
 
 function payment(status: ApiPaymentAttempt["status"]): ApiPaymentAttempt {
   return {
@@ -30,5 +31,17 @@ describe("paymentStateCopy", () => {
     expect(paymentStateCopy(payment("paid")).tone).toBe("success");
     expect(paymentStateCopy(payment("failed")).tone).toBe("error");
     expect(paymentStateCopy(payment("cancelled")).tone).toBe("error");
+  });
+});
+
+describe("paymentStateCopy wording", () => {
+  it("titles each state in the given language", () => {
+    expect(paymentStateCopy(payment("paid"), copy.RU.paymentReturn).title).toBe(
+      "Оплата подтверждена",
+    );
+    expect(paymentStateCopy(payment("refunded"), copy.UZ.paymentReturn).title).toBe(
+      "To‘lov qaytarildi",
+    );
+    expect(paymentStateCopy(null).title).toBe("Confirming your payment");
   });
 });

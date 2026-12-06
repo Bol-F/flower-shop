@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ApiError } from "@/lib/api";
 import { loadCatalogProduct } from "@/lib/catalog";
+import { copy, fill, plural } from "@/lib/i18n";
 import { useStore } from "@/lib/store";
 import type { Product } from "@/lib/types";
 import ProductCard from "../ProductCard";
@@ -20,7 +21,8 @@ type Lookup = Product | "missing" | "failed";
  * offered for removal instead of being shown as a product.
  */
 export default function FavoritesSection() {
-  const { favorites, favoriteProducts, toggleFavorite } = useStore();
+  const { favorites, favoriteProducts, toggleFavorite, language } = useStore();
+  const t = copy[language].favorites;
   // A favorite saved by an older version of the site may have no snapshot.
   const snapshots: Partial<Record<string, Product>> = favoriteProducts;
   const [lookups, setLookups] = useState<Partial<Record<string, Lookup>>>({});
@@ -78,9 +80,11 @@ export default function FavoritesSection() {
     <section id="favorites" aria-labelledby="favorites-title" className="scroll-mt-24">
       <div className="flex items-baseline gap-3">
         <h2 id="favorites-title" className="font-display text-2xl leading-tight text-ink">
-          Favorites
+          {t.title}
         </h2>
-        {products.length > 0 && <p className="text-sm text-stone">{products.length} saved</p>}
+        {products.length > 0 && (
+          <p className="text-sm text-stone">{fill(t.savedCount, { count: products.length })}</p>
+        )}
       </div>
 
       {products.length > 0 && (
@@ -93,23 +97,19 @@ export default function FavoritesSection() {
 
       {loading && nothingToShow && (
         <p role="status" className="mt-5 text-sm text-stone">
-          Loading your favorites…
+          {t.loading}
         </p>
       )}
 
       {missing.length > 0 && (
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-card px-4 py-3">
-          <p className="text-sm text-ink">
-            {missing.length === 1
-              ? "1 saved bouquet is no longer sold."
-              : `${missing.length} saved bouquets are no longer sold.`}
-          </p>
+          <p className="text-sm text-ink">{plural(language, missing.length, t.missing)}</p>
           <button
             type="button"
             onClick={() => missing.forEach((id) => toggleFavorite(id))}
             className={secondaryButtonClass}
           >
-            Remove from favorites
+            {t.remove}
           </button>
         </div>
       )}
@@ -119,13 +119,9 @@ export default function FavoritesSection() {
           role="alert"
           className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-card px-4 py-3"
         >
-          <p className="text-sm text-ink">
-            {failed.length === 1
-              ? "We couldn't load 1 saved bouquet."
-              : `We couldn't load ${failed.length} saved bouquets.`}
-          </p>
+          <p className="text-sm text-ink">{plural(language, failed.length, t.failed)}</p>
           <button type="button" onClick={retry} className={secondaryButtonClass}>
-            Try again
+            {t.tryAgain}
           </button>
         </div>
       )}
@@ -133,10 +129,10 @@ export default function FavoritesSection() {
       {!loading && nothingToShow && (
         <div className="mt-5 rounded-md border border-line bg-card px-5 py-12 text-center">
           <HeartIcon className="mx-auto size-8 text-bronze" />
-          <p className="mt-3 font-display text-xl text-ink">No favorites yet</p>
-          <p className="mt-1 text-sm text-stone">Tap the heart on any bouquet to keep it here.</p>
+          <p className="mt-3 font-display text-xl text-ink">{t.emptyTitle}</p>
+          <p className="mt-1 text-sm text-stone">{t.emptyText}</p>
           <Link href="/#catalog" className={`${primaryButtonClass} mt-5`}>
-            Browse bouquets
+            {t.browse}
           </Link>
         </div>
       )}

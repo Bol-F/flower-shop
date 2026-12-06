@@ -2,11 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { beginOAuthSignIn, fetchOAuthProviders, type OAuthProvider } from "@/lib/api";
+import { copy, fill } from "@/lib/i18n";
+import { useStore } from "@/lib/store";
 
 const providers: Array<{ id: OAuthProvider; label: string }> = [
-  { id: "google", label: "Continue with Google" },
-  { id: "github", label: "Continue with GitHub" },
-  { id: "microsoft", label: "Continue with Microsoft" },
+  { id: "google", label: "Google" },
+  { id: "github", label: "GitHub" },
+  { id: "microsoft", label: "Microsoft" },
 ];
 
 type ProviderDiscovery =
@@ -63,13 +65,16 @@ export default function SocialLoginButtons({
 }: {
   onNavigate?: (provider: OAuthProvider) => void | Promise<void>;
 }) {
+  const { language } = useStore();
+  const t = copy[language].social;
   const [discovery, setDiscovery] = useState<ProviderDiscovery>({
     status: "loading",
     enabled: new Set(),
   });
   const [discoveryAttempt, setDiscoveryAttempt] = useState(0);
   const [leavingFor, setLeavingFor] = useState<OAuthProvider | null>(null);
-  const [startError, setStartError] = useState("");
+  // The reason sign-in could not start, or true for the generic message in the current language.
+  const [startError, setStartError] = useState<string | true>("");
 
   useEffect(() => {
     let active = true;
@@ -106,11 +111,7 @@ export default function SocialLoginButtons({
       await onNavigate(provider);
     } catch (error) {
       setLeavingFor(null);
-      setStartError(
-        error instanceof Error && error.message
-          ? error.message
-          : "Could not start sign-in. Please try again.",
-      );
+      setStartError(error instanceof Error && error.message ? error.message : true);
     }
   }
 
@@ -120,7 +121,7 @@ export default function SocialLoginButtons({
   if (discovery.status === "ready" && available.length === 0) return null;
 
   return (
-    <div className="mt-6 grid gap-2" aria-label="Social sign in">
+    <div className="mt-6 grid gap-2" aria-label={t.label}>
       {available.map((provider) => (
         <button
           key={provider.id}
@@ -130,7 +131,11 @@ export default function SocialLoginButtons({
           className="flex min-h-11 items-center justify-center gap-3 rounded-sm border border-line bg-card px-4 py-2.5 text-sm font-semibold text-ink transition-colors hover:border-pine hover:text-pine disabled:cursor-not-allowed disabled:opacity-50"
         >
           <ProviderIcon provider={provider.id} />
-          <span>{leavingFor === provider.id ? "Opening provider…" : provider.label}</span>
+          <span>
+            {leavingFor === provider.id
+              ? t.opening
+              : fill(t.continueWith, { provider: provider.label })}
+          </span>
         </button>
       ))}
       {startError && (
@@ -138,7 +143,7 @@ export default function SocialLoginButtons({
           role="alert"
           className="rounded-sm border border-berry/30 bg-berrysoft px-3 py-2.5 text-sm text-berrydeep"
         >
-          {startError}
+          {startError === true ? t.startFailed : startError}
         </p>
       )}
       {discovery.status === "error" && (
@@ -146,7 +151,7 @@ export default function SocialLoginButtons({
           role="alert"
           className="flex items-center justify-between gap-3 rounded-sm border border-line bg-paper px-3 py-2 text-sm text-stone"
         >
-          <span>Couldn&apos;t check social sign-in right now.</span>
+          <span>{t.discoveryFailed}</span>
           <button
             type="button"
             onClick={() => {
@@ -155,13 +160,13 @@ export default function SocialLoginButtons({
             }}
             className="inline-flex min-h-11 shrink-0 items-center rounded-sm border border-line bg-card px-3 font-semibold text-ink transition-colors hover:border-pine hover:text-pine"
           >
-            Retry
+            {t.retry}
           </button>
         </div>
       )}
       <div className="flex items-center gap-3 py-1" aria-hidden="true">
         <span className="h-px flex-1 bg-line" />
-        <span className="text-sm text-stone">or use email</span>
+        <span className="text-sm text-stone">{t.orEmail}</span>
         <span className="h-px flex-1 bg-line" />
       </div>
     </div>

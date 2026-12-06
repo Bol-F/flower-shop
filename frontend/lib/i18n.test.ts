@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { copy } from "./i18n";
+import { copy, DATE_LOCALES, languages, plural } from "./i18n";
 
 /** Every string in the copy tree by its path, e.g. "cart.syncFailed". */
 function leaves(value: unknown, path = ""): Map<string, unknown> {
@@ -52,5 +52,44 @@ describe("translations", () => {
       expect(cart[key].trim(), `${lang}.cart.${key}`).not.toBe("");
     }
     expect(copy[lang].nav.chooseCity.trim()).not.toBe("");
+  });
+
+  it("counts with the plural forms of each language", () => {
+    expect([1, 2, 5, 21].map((count) => plural("RU", count, copy.RU.orders.count))).toEqual([
+      "1 заказ",
+      "2 заказа",
+      "5 заказов",
+      "21 заказ",
+    ]);
+    expect([1, 2].map((count) => plural("EN", count, copy.EN.orders.count))).toEqual([
+      "1 order",
+      "2 orders",
+    ]);
+    expect(plural("UZ", 3, copy.UZ.orders.count)).toBe("3 ta buyurtma");
+    expect(plural("RU", 3, copy.RU.profile.points)).toBe("3 бонусных балла");
+  });
+
+  it("formats dates in the interface language", () => {
+    const date = new Date("2026-12-06T00:00:00");
+    const format = (lang: keyof typeof DATE_LOCALES) =>
+      new Intl.DateTimeFormat(DATE_LOCALES[lang], { month: "short", day: "numeric" }).format(date);
+    expect(format("EN")).toBe("6 Dec");
+    expect(format("RU")).toBe("6 дек.");
+    expect(format("UZ")).toBe("6-dek");
+  });
+
+  // Uzbek spelling: oʻ/gʻ take U+2018 (‘), the tutuq belgisi U+2019 (’), never an ASCII apostrophe.
+  it.each(Object.keys(copy.UZ) as Array<keyof typeof copy.UZ>)(
+    "writes Uzbek %s copy without ASCII apostrophes",
+    (section) => {
+      for (const [path, text] of leaves(copy.UZ[section])) {
+        expect(String(text), `UZ.${section}.${path}`).not.toMatch(/['`ʻʼ´]/);
+        expect(String(text), `UZ.${section}.${path}`).not.toMatch(/[oOgG]’/);
+      }
+    },
+  );
+
+  it("labels Uzbek in the language picker with oʻ", () => {
+    expect(languages.find(({ id }) => id === "UZ")?.label).toBe("O‘Z");
   });
 });

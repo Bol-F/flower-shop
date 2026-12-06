@@ -4,6 +4,7 @@ import "leaflet/dist/leaflet.css";
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type {
+  Control,
   LatLngExpression,
   LeafletMouseEvent,
   Map as LeafletMap,
@@ -52,6 +53,7 @@ export default function DeliveryMapPicker({
   const mapRef = useRef<LeafletMap | null>(null);
   const markerRef = useRef<LeafletMarker | null>(null);
   const leafletRef = useRef<LeafletModule | null>(null);
+  const zoomControlRef = useRef<Control.Zoom | null>(null);
   const initialValueRef = useRef(value);
   const queryRef = useRef(value.address);
   const valueRef = useRef(value);
@@ -80,6 +82,23 @@ export default function DeliveryMapPicker({
     queryRef.current = query;
   }, [query]);
 
+  // Leaflet writes the zoom titles once, when the map is built. A language
+  // change afterwards renames the buttons in place instead of rebuilding the map.
+  useEffect(() => {
+    const container = zoomControlRef.current?.getContainer();
+    if (!container) return;
+    const titles = [
+      [".leaflet-control-zoom-in", labels.zoomIn],
+      [".leaflet-control-zoom-out", labels.zoomOut],
+    ] as const;
+    for (const [selector, title] of titles) {
+      const button = container.querySelector<HTMLElement>(selector);
+      if (!button) continue;
+      button.title = title;
+      button.setAttribute("aria-label", title);
+    }
+  }, [labels.zoomIn, labels.zoomOut]);
+
   useEffect(() => {
     let cancelled = false;
 
@@ -96,7 +115,16 @@ export default function DeliveryMapPicker({
         : TASHKENT_CENTER;
       const map = L.map(mapElementRef.current, {
         scrollWheelZoom: false,
+        // Added below with titles in the interface language instead of Leaflet's English.
+        zoomControl: false,
       }).setView(initialCenter, hasDeliveryPoint(initialValue) ? 15 : 12);
+
+      zoomControlRef.current = L.control
+        .zoom({
+          zoomInTitle: labelsRef.current.zoomIn,
+          zoomOutTitle: labelsRef.current.zoomOut,
+        })
+        .addTo(map);
 
       L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
         maxZoom: 19,
@@ -148,6 +176,7 @@ export default function DeliveryMapPicker({
       mapRef.current?.remove();
       mapRef.current = null;
       markerRef.current = null;
+      zoomControlRef.current = null;
       leafletRef.current = null;
     };
   }, [cancelSearch]);

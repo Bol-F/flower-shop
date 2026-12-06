@@ -21,10 +21,11 @@ import {
   type Paged,
   type SupportMessage,
 } from "@/lib/api";
-import { copy } from "@/lib/i18n";
+import { copy, DATE_LOCALES } from "@/lib/i18n";
 import { subscribeAccountPoll } from "@/lib/polling";
 import { useStore } from "@/lib/store";
 import { OPEN_SUPPORT_CHAT_EVENT, SUPPORT_TELEGRAM_URL } from "@/lib/support";
+import type { Language } from "@/lib/types";
 
 const text = {
   EN: {
@@ -39,7 +40,7 @@ const text = {
     earlier: "Show earlier messages",
     staff: "Staff accounts answer customers from the admin chat.",
     admin: "Open admin chat",
-    offline: "Backend is not available.",
+    offline: "Support chat isn't available right now. Check your connection and try again.",
     failed: "Could not send the message.",
     sent: "Message sent. Support will reply here.",
     help: "Help",
@@ -57,7 +58,7 @@ const text = {
     earlier: "Показать предыдущие сообщения",
     staff: "Сотрудники отвечают клиентам в админ-чате.",
     admin: "Открыть админ-чат",
-    offline: "Бэкенд недоступен.",
+    offline: "Чат поддержки сейчас недоступен. Проверьте интернет и попробуйте ещё раз.",
     failed: "Не удалось отправить сообщение.",
     sent: "Сообщение отправлено. Поддержка ответит здесь.",
     help: "Помощь",
@@ -75,7 +76,7 @@ const text = {
     earlier: "Oldingi xabarlarni ko‘rsatish",
     staff: "Xodimlar mijozlarga admin chatdan javob beradi.",
     admin: "Admin chatni ochish",
-    offline: "Backend ishlamayapti.",
+    offline: "Yordam chati hozir ishlamayapti. Internet aloqasini tekshirib, qayta urinib ko‘ring.",
     failed: "Xabar yuborilmadi.",
     sent: "Xabar yuborildi. Yordam javobi shu yerda chiqadi.",
     help: "Yordam",
@@ -88,9 +89,9 @@ const MAX_PAGES_PER_FETCH = 5;
 
 type Paging = { page: number; total: number; done: boolean };
 
-function timeLabel(value: string | null) {
+function timeLabel(value: string | null, language: Language) {
   if (!value) return "";
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat(DATE_LOCALES[language], {
     hour: "2-digit",
     minute: "2-digit",
     month: "short",
@@ -470,7 +471,7 @@ function SupportChatWidget() {
                           {message.body}
                         </p>
                         <p className="mt-1 text-[11px] font-semibold text-stone">
-                          {timeLabel(message.created_at)}
+                          {timeLabel(message.created_at, language)}
                         </p>
                       </div>
                     ) : (
@@ -480,7 +481,7 @@ function SupportChatWidget() {
                             {message.body}
                           </p>
                           <p className="mt-1 text-right text-[11px] font-semibold text-white/70">
-                            {timeLabel(message.created_at)}
+                            {timeLabel(message.created_at, language)}
                           </p>
                         </div>
                         {message.admin_reply && (
@@ -489,7 +490,7 @@ function SupportChatWidget() {
                               {message.admin_reply}
                             </p>
                             <p className="mt-1 text-[11px] font-semibold text-stone">
-                              {timeLabel(message.replied_at)}
+                              {timeLabel(message.replied_at, language)}
                             </p>
                           </div>
                         )}

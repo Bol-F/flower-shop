@@ -117,7 +117,7 @@ PAYMENT_TRANSITIONS = {
 
 def validate_payment_method(payment_method: str) -> None:
     if payment_method not in PAYMENT_METHOD_DEFAULTS:
-        raise ValidationError({'payment_method': 'Unsupported payment method.'})
+        raise ValidationError({'payment_method': gettext('Unsupported payment method.')})
 
 
 def initial_payment_status(payment_method: str) -> str:
@@ -133,7 +133,9 @@ def initial_payment_provider(payment_method: str) -> str:
     provider = get_payment_provider(selected)
     if selected == TEST_PAYMENT_PROVIDER:
         if not settings.PAYMENT_TEST_MODE_ENABLED:
-            raise ValidationError({'payment_provider': 'Test payments are disabled in production.'})
+            raise ValidationError(
+                {'payment_provider': gettext('Test payments are disabled in production.')}
+            )
     else:
         provider.ensure_configured()
     return selected
@@ -151,10 +153,12 @@ def is_test_payment_method(payment_method: str) -> bool:
 def calculate_payment_amount(order: Order) -> Decimal:
     rate = Decimal(str(settings.PAYMENT_UZS_PER_PRICE_UNIT))
     if rate <= 0:
-        raise ValidationError({'payment_amount': 'Payment conversion rate must be positive.'})
+        raise ValidationError(
+            {'payment_amount': gettext('Payment conversion rate must be positive.')}
+        )
     amount = price_units_to_uzs(order.total_price, rate)
     if amount <= 0:
-        raise ValidationError({'payment_amount': 'Payment amount must be positive.'})
+        raise ValidationError({'payment_amount': gettext('Payment amount must be positive.')})
     return amount
 
 
@@ -164,8 +168,8 @@ def available_payment_methods() -> list[dict]:
             'id': 'cash',
             'payment_method': Order.PaymentMethod.CASH,
             'provider': CASH_PAYMENT_PROVIDER,
-            'label': 'Cash on delivery',
-            'detail': 'Pay the courier when your flowers arrive',
+            'label': gettext('Cash on delivery'),
+            'detail': gettext('Pay the courier when your flowers arrive'),
             'enabled': True,
             'test_mode': False,
         }
@@ -177,8 +181,8 @@ def available_payment_methods() -> list[dict]:
                 'id': 'test',
                 'payment_method': Order.PaymentMethod.CARD,
                 'provider': TEST_PAYMENT_PROVIDER,
-                'label': 'Pay by card',
-                'detail': 'Secure test checkout — no money is charged',
+                'label': gettext('Pay by card'),
+                'detail': gettext('Secure test checkout — no money is charged'),
                 'enabled': True,
                 'test_mode': True,
             }
@@ -190,8 +194,9 @@ def available_payment_methods() -> list[dict]:
                 'id': selected,
                 'payment_method': Order.PaymentMethod.CARD,
                 'provider': selected,
-                'label': 'Pay by card',
-                'detail': (f'Secure checkout with {"Payme" if selected == "payme" else "Click"}'),
+                'label': gettext('Pay by card'),
+                'detail': gettext('Secure checkout with %(provider)s')
+                % {'provider': 'Payme' if selected == 'payme' else 'Click'},
                 'enabled': provider.is_configured(),
                 'test_mode': False,
             }
@@ -208,29 +213,31 @@ def initialize_payment(
 ) -> tuple[PaymentAttempt, bool]:
     order = Order.objects.select_for_update().get(pk=order.pk)
     if order.payment_status == Order.PaymentStatus.NOT_REQUIRED:
-        raise ValidationError({'order': 'This order does not require payment.'})
+        raise ValidationError({'order': gettext('This order does not require payment.')})
     if order.payment_method == Order.PaymentMethod.CASH:
-        raise ValidationError({'payment_method': 'Cash orders do not use online checkout.'})
+        raise ValidationError(
+            {'payment_method': gettext('Cash orders do not use online checkout.')}
+        )
     if order.status == Order.Status.CANCELLED:
-        raise ValidationError({'order': 'Cancelled orders cannot be paid.'})
+        raise ValidationError({'order': gettext('Cancelled orders cannot be paid.')})
     if order.inventory_released_at is not None:
-        raise ValidationError({'order': 'This order reservation has expired.'})
+        raise ValidationError({'order': gettext('This order reservation has expired.')})
     if order.payment_status == Order.PaymentStatus.PAID:
-        raise ValidationError({'payment_status': 'This order is already paid.'})
+        raise ValidationError({'payment_status': gettext('This order is already paid.')})
     if order.payment_status == Order.PaymentStatus.REFUNDED:
-        raise ValidationError({'payment_status': 'A refunded order cannot be paid again.'})
+        raise ValidationError({'payment_status': gettext('A refunded order cannot be paid again.')})
 
     provider_name = (provider_name or settings.PAYMENT_PROVIDER).strip().lower()
     if provider_name not in SUPPORTED_REAL_PROVIDERS | {TEST_PAYMENT_PROVIDER}:
-        raise ValidationError({'provider': 'Unsupported payment provider.'})
+        raise ValidationError({'provider': gettext('Unsupported payment provider.')})
     if provider_name != settings.PAYMENT_PROVIDER:
-        raise ValidationError({'provider': 'This payment provider is not enabled.'})
+        raise ValidationError({'provider': gettext('This payment provider is not enabled.')})
     if provider_name == TEST_PAYMENT_PROVIDER and not settings.PAYMENT_TEST_MODE_ENABLED:
-        raise ValidationError({'provider': 'Test payments are disabled in production.'})
+        raise ValidationError({'provider': gettext('Test payments are disabled in production.')})
 
     idempotency_key = (idempotency_key or f'order-{order.id}-{provider_name}').strip()[:128]
     if not idempotency_key:
-        raise ValidationError({'idempotency_key': 'An idempotency key is required.'})
+        raise ValidationError({'idempotency_key': gettext('An idempotency key is required.')})
     existing = PaymentAttempt.objects.filter(
         order=order,
         provider=provider_name,
@@ -248,7 +255,9 @@ def initialize_payment(
     ).first()
     if active:
         if active.provider != provider_name:
-            raise ValidationError({'provider': 'Another payment provider is already active.'})
+            raise ValidationError(
+                {'provider': gettext('Another payment provider is already active.')}
+            )
         return active, False
 
     payment = PaymentAttempt.objects.create(
@@ -358,7 +367,7 @@ def transition_payment(
 ) -> PaymentAttempt:
     order = Order.objects.select_for_update().get(pk=payment.order_id)
     if order.payment_status == Order.PaymentStatus.NOT_REQUIRED:
-        raise ValidationError({'order': 'This order does not require payment.'})
+        raise ValidationError({'order': gettext('This order does not require payment.')})
     payment = PaymentAttempt.objects.select_for_update().get(pk=payment.pk)
     current = payment.status
     if next_status != current and next_status not in PAYMENT_TRANSITIONS.get(current, set()):
@@ -380,7 +389,9 @@ def transition_payment(
 
     if next_status == PaymentAttempt.Status.PAID:
         if order.status == Order.Status.CANCELLED or order.inventory_released_at is not None:
-            raise ValidationError({'order': 'A cancelled or expired order cannot be paid.'})
+            raise ValidationError(
+                {'order': gettext('A cancelled or expired order cannot be paid.')}
+            )
         if (
             PaymentAttempt.objects.filter(
                 order=order,
@@ -389,7 +400,9 @@ def transition_payment(
             .exclude(pk=payment.pk)
             .exists()
         ):
-            raise ValidationError({'payment_status': 'This order already has a paid payment.'})
+            raise ValidationError(
+                {'payment_status': gettext('This order already has a paid payment.')}
+            )
 
     payment.status = next_status
     payment.failure_code = failure_code[:80]
@@ -582,9 +595,11 @@ def cancel_unpaid_order(
     """Cancel an unfulfilled order and release its reservation exactly once."""
     order = Order.objects.select_for_update().get(pk=order.pk)
     if order.payment_status == Order.PaymentStatus.PAID:
-        raise ValidationError({'order': 'Paid orders require a refund before cancellation.'})
+        raise ValidationError(
+            {'order': gettext('Paid orders require a refund before cancellation.')}
+        )
     if order.status not in {Order.Status.PENDING, Order.Status.CONFIRMED, Order.Status.CANCELLED}:
-        raise ValidationError({'order': 'This order is already being fulfilled.'})
+        raise ValidationError({'order': gettext('This order is already being fulfilled.')})
     if order.inventory_released_at is not None:
         return order
 
@@ -600,7 +615,9 @@ def cancel_unpaid_order(
         ):
             raise ValidationError(
                 {
-                    'order': 'Payment confirmation is in progress. Check its status before cancelling.'
+                    'order': gettext(
+                        'Payment confirmation is in progress. Check its status before cancelling.'
+                    )
                 }
             )
         transition_payment(
@@ -619,7 +636,7 @@ def cancel_unpaid_order(
 @transaction.atomic
 def pay_test_order(order: Order) -> Order:
     if settings.PAYMENT_PROVIDER != TEST_PAYMENT_PROVIDER or not settings.PAYMENT_TEST_MODE_ENABLED:
-        raise ValidationError({'payment_provider': 'Test payments are not enabled.'})
+        raise ValidationError({'payment_provider': gettext('Test payments are not enabled.')})
     payment, _ = initialize_payment(
         order,
         provider_name=TEST_PAYMENT_PROVIDER,
@@ -651,10 +668,16 @@ def update_payment_status(
     order = Order.objects.select_for_update().get(pk=order.pk)
     if order.payment_method != Order.PaymentMethod.CASH:
         raise ValidationError(
-            {'payment_status': 'Provider-backed payments can only change via verified callbacks.'}
+            {
+                'payment_status': gettext(
+                    'Provider-backed payments can only change via verified callbacks.'
+                )
+            }
         )
     if not reason.strip():
-        raise ValidationError({'reason': 'A reason is required for a manual cash adjustment.'})
+        raise ValidationError(
+            {'reason': gettext('A reason is required for a manual cash adjustment.')}
+        )
     status_map = {
         Order.PaymentStatus.PENDING: PaymentAttempt.Status.PENDING,
         Order.PaymentStatus.PAID: PaymentAttempt.Status.PAID,
@@ -662,7 +685,7 @@ def update_payment_status(
         Order.PaymentStatus.REFUNDED: PaymentAttempt.Status.REFUNDED,
     }
     if next_status not in status_map:
-        raise ValidationError({'payment_status': 'Unsupported manual payment status.'})
+        raise ValidationError({'payment_status': gettext('Unsupported manual payment status.')})
     allowed_transitions = {
         Order.PaymentStatus.UNPAID: {
             Order.PaymentStatus.PENDING,
@@ -691,7 +714,7 @@ def update_payment_status(
         or order.payment_status != Order.PaymentStatus.PAID
     ):
         raise ValidationError(
-            {'payment_status': 'Cancelled orders cannot receive a new cash payment.'}
+            {'payment_status': gettext('Cancelled orders cannot receive a new cash payment.')}
         )
     payment, _ = PaymentAttempt.objects.get_or_create(
         order=order,

@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ApiError,
-  apiErrorMessage,
   fetchAdminDashboard,
   fetchCities,
   fetchCouriers,
@@ -14,6 +13,7 @@ import {
   type ApiOrder,
   type Paged,
 } from "@/lib/api";
+import type { Language } from "@/lib/types";
 import {
   STAFF_ORDER_PAGE_SIZES,
   defaultStaffOrderFilters,
@@ -28,6 +28,12 @@ import {
   type StaffOrderFilters,
   type StaffOrderPageSize,
 } from "./orderFilters";
+import {
+  staffErrorMessage,
+  staffMessageText,
+  type StaffMessage,
+  type StaffMessageKey,
+} from "./staffCopy";
 
 export const STAFF_ORDERS_POLL_MS = 15000;
 
@@ -38,11 +44,15 @@ export const STAFF_ORDERS_POLL_MS = 15000;
  */
 export const STAFF_ORDERS_STALLED_MS = 2 * STAFF_ORDERS_POLL_MS;
 
-const ORDERS_RETRY_MESSAGE = "We couldn't load orders. We'll keep trying.";
+const ORDERS_RETRY_MESSAGE: StaffMessage = { key: "ordersRetry" };
 
-function panelError(error: unknown, forbidden: string, fallback: string) {
-  if (error instanceof ApiError && error.status === 403) return forbidden;
-  return apiErrorMessage(error, fallback);
+function panelError(
+  error: unknown,
+  forbidden: StaffMessageKey,
+  fallback: StaffMessageKey,
+): StaffMessage {
+  if (error instanceof ApiError && error.status === 403) return { key: forbidden };
+  return staffErrorMessage(error, { key: fallback });
 }
 
 /** Which orders the panel asks the server for. */
@@ -74,17 +84,17 @@ interface OrdersPage {
 
 interface PanelsState {
   dashboard: ApiAdminDashboard | null;
-  dashboardError: string;
+  dashboardError: StaffMessage | null;
   /** null until loaded, or when this account may not list couriers. */
   couriers: ApiCourier[] | null;
-  couriersError: string;
+  couriersError: StaffMessage | null;
 }
 
 const initialPanels: PanelsState = {
   dashboard: null,
-  dashboardError: "",
+  dashboardError: null,
   couriers: null,
-  couriersError: "",
+  couriersError: null,
 };
 
 /**
@@ -132,11 +142,16 @@ function pollWhileVisible(tick: () => void) {
  * unanswered for STAFF_ORDERS_STALLED_MS. An answer that overlapped an order
  * change may predate it: it is not applied over the same page, and the page is
  * fetched again once the change has finished.
+ *
+ * Messages are kept by key and returned as text in `language`, so one already
+ * on screen follows a language switch.
  */
-export function useStaffOrders(enabled: boolean) {
+export function useStaffOrders(enabled: boolean, language: Language) {
   const [view, setView] = useState<StaffOrderView>(initialView);
   const [ordersPage, setOrdersPage] = useState<OrdersPage | null>(null);
-  const [ordersError, setOrdersError] = useState<{ key: string; message: string } | null>(null);
+  const [ordersError, setOrdersError] = useState<{ key: string; message: StaffMessage } | null>(
+    null,
+  );
   const [panels, setPanels] = useState<PanelsState>(initialPanels);
   const [listedOptions, setListedOptions] = useState<{
     zones: FilterOption[];
@@ -190,7 +205,7 @@ export function useStaffOrders(enabled: boolean) {
         }
         setOrdersError({
           key,
-          message: panelError(error, "Your staff account can't view orders.", ORDERS_RETRY_MESSAGE),
+          message: panelError(error, "ordersForbidden", "ordersRetry"),
         });
         return;
       }
@@ -248,26 +263,22 @@ export function useStaffOrders(enabled: boolean) {
         const next = { ...current };
         if (dashboard.status === "fulfilled") {
           if (!overlapped || !current.dashboard) next.dashboard = dashboard.value;
-          next.dashboardError = "";
+          next.dashboardError = null;
         } else {
           next.dashboardError = panelError(
             dashboard.reason,
-            "Your staff account doesn't include the sales dashboard.",
-            "We couldn't load dashboard figures. We'll keep trying.",
+            "dashboardForbidden",
+            "dashboardRetry",
           );
         }
         if (couriers.status === "fulfilled") {
           next.couriers = couriers.value;
-          next.couriersError = "";
+          next.couriersError = null;
         } else {
           const forbidden = couriers.reason instanceof ApiError && couriers.reason.status === 403;
           // Keep a list loaded earlier through a temporary outage, but not past a 403.
           if (forbidden) next.couriers = null;
-          next.couriersError = panelError(
-            couriers.reason,
-            "Your staff account can't view couriers, so couriers can't be assigned here.",
-            "We couldn't load couriers. We'll keep trying.",
-          );
+          next.couriersError = panelError(couriers.reason, "couriersForbidden", "couriersRetry");
         }
         return next;
       });
@@ -382,13 +393,15 @@ export function useStaffOrders(enabled: boolean) {
   const shown = ordersPage?.key === key ? ordersPage : null;
   return {
     ...panels,
+    dashboardError: staffMessageText(panels.dashboardError, language),
+    couriersError: staffMessageText(panels.couriersError, language),
     view,
     /** The page on screen, once it has loaded. */
     orders: shown?.results ?? [],
     ordersLoaded: shown !== null,
     /** The server's count for these filters, kept while another page of them loads. */
     ordersCount: ordersPage?.filtersKey === filtersKey ? ordersPage.count : null,
-    ordersError: ordersError?.key === key ? ordersError.message : "",
+    ordersError: ordersError?.key === key ? staffMessageText(ordersError.message, language) : "",
     filterOptions,
     setFilters,
     setPage,

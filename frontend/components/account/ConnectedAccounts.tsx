@@ -12,6 +12,7 @@ import {
   type AuthUser,
   type OAuthProvider,
 } from "@/lib/api";
+import { copy, fill } from "@/lib/i18n";
 import { useStore } from "@/lib/store";
 import { leaveFor } from "./navigation";
 import { providerLabels } from "./SecurityPanel";
@@ -44,7 +45,9 @@ interface ActionError {
 
 export default function ConnectedAccounts({ user }: { user: AuthUser }) {
   const router = useRouter();
-  const { signOut, showToast } = useStore();
+  const { language, signOut, showToast } = useStore();
+  const t = copy[language].connected;
+  const accountText = copy[language].account;
   const ids = useId();
   const errorId = `${ids}-error`;
   const passwordRef = useRef<HTMLInputElement>(null);
@@ -130,27 +133,19 @@ export default function ConnectedAccounts({ user }: { user: AuthUser }) {
     const label = providerLabels[provider];
     if (err instanceof ApiError && err.code === "reauthentication_required") {
       return hasPassword
-        ? {
-            message: "That password isn't right. Enter your current password and try again.",
-            passwordInvalid: true,
-          }
-        : {
-            message: "For your security, sign in again before changing how you sign in.",
-            signInAgain: true,
-          };
+        ? { message: t.wrongPassword, passwordInvalid: true }
+        : { message: t.reauth, signInAgain: true };
     }
     if (err instanceof ApiError && err.code === "last_login_method") {
-      return {
-        message: `${label} is the only way you sign in. Connect another account before disconnecting it.`,
-      };
+      return { message: fill(t.lastMethod, { provider: label }) };
     }
     if (err instanceof ApiError && err.status === 404 && action === "disconnect") {
-      return { message: `${label} is no longer connected to your account.` };
+      return { message: fill(t.gone, { provider: label }) };
     }
     return {
       message: apiErrorMessage(
         err,
-        `We couldn't ${action} ${label}. Check your connection and try again.`,
+        fill(action === "connect" ? t.connectFailed : t.disconnectFailed, { provider: label }),
       ),
     };
   }
@@ -169,7 +164,9 @@ export default function ConnectedAccounts({ user }: { user: AuthUser }) {
       await unlinkOAuthProvider(provider, secret);
       close();
       setWorking(false);
-      showToast(`${providerLabels[provider]} disconnected`, { tone: "success" });
+      showToast(fill(t.disconnected, { provider: providerLabels[provider] }), {
+        tone: "success",
+      });
     } catch (err) {
       setWorking(false);
       const next = errorFor(err, provider, action);
@@ -194,17 +191,12 @@ export default function ConnectedAccounts({ user }: { user: AuthUser }) {
   return (
     <section aria-labelledby={`${ids}-title`} className={panelClass}>
       <h2 id={`${ids}-title`} className={headingClass}>
-        Connected accounts
+        {t.title}
       </h2>
-      <p className="mt-1 text-sm text-stone">
-        Sign in with another account instead of typing your password.
-      </p>
+      <p className="mt-1 text-sm text-stone">{t.intro}</p>
 
       {discoveryFailed && (
-        <FormError
-          message="We couldn't check which sign-in options are available."
-          className="mt-4"
-        >
+        <FormError message={t.discoveryFailed} className="mt-4">
           <button
             type="button"
             className={alertActionClass}
@@ -213,7 +205,7 @@ export default function ConnectedAccounts({ user }: { user: AuthUser }) {
               setDiscoveryAttempt((attempt) => attempt + 1);
             }}
           >
-            Try again
+            {accountText.tryAgain}
           </button>
         </FormError>
       )}
@@ -231,7 +223,7 @@ export default function ConnectedAccounts({ user }: { user: AuthUser }) {
                   <div className="min-w-0">
                     <p className="font-semibold text-ink">{label}</p>
                     <p className="truncate text-sm text-stone" title={identity?.email || undefined}>
-                      {identity ? identity.email || "Connected" : "Not connected"}
+                      {identity ? identity.email || t.connected : t.notConnected}
                     </p>
                   </div>
                   {!isPending && (
@@ -246,10 +238,10 @@ export default function ConnectedAccounts({ user }: { user: AuthUser }) {
                       className={secondaryButtonClass}
                     >
                       {busy && !identity ? (
-                        `Opening ${label}…`
+                        fill(accountText.openingProvider, { provider: label })
                       ) : (
                         <>
-                          {identity ? "Disconnect" : "Connect"}{" "}
+                          {identity ? t.disconnect : t.connect}{" "}
                           <span className="sr-only">{label}</span>
                         </>
                       )}
@@ -262,7 +254,7 @@ export default function ConnectedAccounts({ user }: { user: AuthUser }) {
                     {hasPassword ? (
                       <div>
                         <label htmlFor={`${ids}-password`} className={labelClass}>
-                          Current password
+                          {copy[language].security.currentPassword}
                         </label>
                         <input
                           ref={passwordRef}
@@ -280,14 +272,15 @@ export default function ConnectedAccounts({ user }: { user: AuthUser }) {
                           )}
                         />
                         <p id={`${ids}-password-hint`} className="mt-1.5 text-sm text-stone">
-                          {pending.action === "connect"
-                            ? `Confirm it's you before connecting ${label}.`
-                            : `Confirm it's you before disconnecting ${label}.`}
+                          {fill(
+                            pending.action === "connect" ? t.confirmConnect : t.confirmDisconnect,
+                            { provider: label },
+                          )}
                         </p>
                       </div>
                     ) : (
                       <p className="text-sm text-ink">
-                        Disconnect {label}? You won&apos;t be able to sign in with it any more.
+                        {fill(t.disconnectQuestion, { provider: label })}
                       </p>
                     )}
                     <div className="flex flex-wrap gap-2">
@@ -298,12 +291,12 @@ export default function ConnectedAccounts({ user }: { user: AuthUser }) {
                         className={`${primaryButtonClass} ${busyButtonClass}`}
                       >
                         {pending.action === "connect"
-                          ? working
-                            ? `Opening ${label}…`
-                            : `Continue to ${label}`
+                          ? fill(working ? accountText.openingProvider : t.continueTo, {
+                              provider: label,
+                            })
                           : working
-                            ? "Disconnecting…"
-                            : `Disconnect ${label}`}
+                            ? t.disconnecting
+                            : fill(t.disconnectProvider, { provider: label })}
                       </button>
                       <button
                         type="button"
@@ -313,7 +306,7 @@ export default function ConnectedAccounts({ user }: { user: AuthUser }) {
                         }}
                         className={`${secondaryButtonClass} ${busyButtonClass}`}
                       >
-                        Cancel
+                        {t.cancel}
                       </button>
                     </div>
                   </form>
@@ -334,7 +327,7 @@ export default function ConnectedAccounts({ user }: { user: AuthUser }) {
               router.push("/profile?mode=login");
             }}
           >
-            Sign in again
+            {accountText.signInAgain}
           </button>
         )}
       </FormError>

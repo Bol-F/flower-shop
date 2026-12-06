@@ -1172,9 +1172,10 @@ export function useStore(): StoreValue {
 }
 
 export function usePriceFormatter(): (amount: number, currency: Currency) => string {
-  const { paymentRate } = useStore();
+  const { paymentRate, language } = useStore();
   return useCallback(
-    (amount: number, currency: Currency) => formatCurrencyPrice(amount, currency, paymentRate),
-    [paymentRate],
+    (amount: number, currency: Currency) =>
+      formatCurrencyPrice(amount, currency, paymentRate, language),
+    [paymentRate, language],
   );
 }

@@ -14,6 +14,24 @@ vi.mock("leaflet", () => {
   return {
     map: vi.fn(() => map),
     tileLayer: vi.fn(() => ({ addTo: vi.fn() })),
+    control: {
+      // Builds the two buttons the way Leaflet 1.9 does: a title and a matching aria-label.
+      zoom: vi.fn((options: { zoomInTitle: string; zoomOutTitle: string }) => {
+        const container = document.createElement("div");
+        for (const [className, title] of [
+          ["leaflet-control-zoom-in", options.zoomInTitle],
+          ["leaflet-control-zoom-out", options.zoomOutTitle],
+        ]) {
+          const button = document.createElement("a");
+          button.className = className;
+          button.title = title;
+          button.setAttribute("aria-label", title);
+          container.append(button);
+        }
+        const control = { addTo: vi.fn(() => control), getContainer: () => container };
+        return control;
+      }),
+    },
     divIcon: vi.fn(() => ({})),
     marker: vi.fn(() => ({ addTo: vi.fn().mockReturnThis(), setLatLng: vi.fn() })),
   };
@@ -186,4 +204,56 @@ it("lets a pin dropped on the map win over a search still in flight", async () =
 
   expect(currentValue()).toEqual({ address: "Amir Temur 1", lat: 41.2, lng: 69.1 });
   expect(input.value).toBe("Amir Temur 1");
+});
+
+it.each([
+  ["EN", "Zoom in", "Zoom out"],
+  ["RU", "Приблизить", "Отдалить"],
+  ["UZ", "Yaqinlashtirish", "Uzoqlashtirish"],
+] as const)(
+  "titles the zoom buttons in %s instead of Leaflet's English",
+  async (language, zoomIn, zoomOut) => {
+    const { copy } = await import("@/lib/i18n");
+    const leaflet = await import("leaflet");
+    vi.mocked(leaflet.control.zoom).mockClear();
+    render(
+      <DeliveryMapPicker
+        value={{ address: "", lat: null, lng: null }}
+        onChange={vi.fn()}
+        labels={copy[language].checkout.map}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(leaflet.control.zoom).toHaveBeenCalledWith({
+        zoomInTitle: zoomIn,
+        zoomOutTitle: zoomOut,
+      }),
+    );
+    expect(vi.mocked(leaflet.map).mock.calls.at(-1)![1]).toMatchObject({ zoomControl: false });
+  },
+);
+
+it("renames the zoom buttons when the shopper switches language on the open map", async () => {
+  const { copy } = await import("@/lib/i18n");
+  const leaflet = await import("leaflet");
+  vi.mocked(leaflet.control.zoom).mockClear();
+  const value = { address: "", lat: null, lng: null };
+  const onChange = vi.fn();
+  const { rerender } = render(
+    <DeliveryMapPicker value={value} onChange={onChange} labels={copy.EN.checkout.map} />,
+  );
+  await waitFor(() => expect(leaflet.control.zoom).toHaveBeenCalled());
+  const container = vi.mocked(leaflet.control.zoom).mock.results.at(-1)!.value.getContainer();
+  const zoomIn = container.querySelector(".leaflet-control-zoom-in")!;
+  const zoomOut = container.querySelector(".leaflet-control-zoom-out")!;
+  expect(zoomIn.getAttribute("aria-label")).toBe("Zoom in");
+
+  rerender(<DeliveryMapPicker value={value} onChange={onChange} labels={copy.RU.checkout.map} />);
+  expect(zoomIn.getAttribute("title")).toBe("Приблизить");
+  expect(zoomIn.getAttribute("aria-label")).toBe("Приблизить");
+  expect(zoomOut.getAttribute("title")).toBe("Отдалить");
+  expect(zoomOut.getAttribute("aria-label")).toBe("Отдалить");
+  // The map itself was not rebuilt for the new language.
+  expect(leaflet.control.zoom).toHaveBeenCalledTimes(1);
 });

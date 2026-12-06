@@ -103,7 +103,7 @@ def merge_guest_selections(*, user, merge_id, items, wishlist):
     if receipt:
         if receipt.payload_hash != fingerprint:
             raise ValidationError(
-                {'merge_id': 'This merge ID was already used for different selections.'}
+                {'merge_id': gettext('This merge ID was already used for different selections.')}
             )
         return receipt.adjustments
 

@@ -218,11 +218,17 @@ customers.
   and in CI, so this needs the Vercel project or account checked.
 
 ### Content and language
-- The account order history and the staff screens are in English only, and
-  their dates follow the browser's locale.
-- 162 older Django admin labels have no Russian or Uzbek translation.
-- Uzbek copy in `frontend/lib/i18n.ts` writes the `o'` and `g'` letters with
-  an ASCII apostrophe; the backend catalog uses `‘`. Pick one style.
+- Labels that the server words (order status, payment method, time slot, the
+  status timeline) keep the old language after a language switch until the
+  page reloads (account order history) or the next poll (staff workspace, up
+  to 15 seconds). The staff copy already has code-keyed tables for these.
+- The OAuth callback's exchange can run before the saved language reaches the
+  API client, so a server-worded sign-in error may follow the browser's
+  language instead of the interface language.
+- Remaining Russian admin wording from the review (slug hint, base price
+  unit, show/hide wording for products, payment reference, "№" in email
+  subjects) and Django's own untranslated Uzbek admin strings, such as the
+  "By …" list filter title.
 
 ### Closed in the second December 5 round
 - Security: registration email is verified by a signed link, and a
@@ -263,6 +269,26 @@ customers.
   `/verify-email` tab is confirmed (only the fragment changes, so the page does
   not reload); the help button widens for longer labels such as "Закрыть";
   the header and support chat labels are translated.
+
+### Closed in the December 6 translation round
+- The staff workspace (orders, couriers, dashboard, support inbox) and the
+  account order history are in Russian and Uzbek. Staff copy loads only with
+  the workspace.
+- Dates use the interface language (`DATE_LOCALES`), not the browser's
+  locale.
+- Every project message in the Django catalogs, including the older admin
+  labels, has Russian and Uzbek text. The dashboard's "no city" label is
+  translated per request, so the shared cache holds no language.
+- Uzbek uses `‘` for oʻ/gʻ and `’` for the tutuq belgisi on both sides, and
+  tests reject ASCII apostrophes; a user account is "akkaunt".
+- Russian prices end in «сум»; the support chat explains an unreachable
+  service in words a shopper can act on; the map's zoom buttons follow a
+  language switch.
+- Verified on the final tree: `pytest` on SQLite 1217 passed, 28 skipped;
+  on PostgreSQL 18.4 1243 passed, 2 skipped; Vitest 726 passed in 47 files;
+  ruff, Django checks, migrations, tsc, ESLint, Prettier, the production build
+  and `npm audit` clean. The browser runs and a manual check of the Russian
+  and Uzbek screens were not repeated for this round.
 
 ## Skills and guidelines applied, December 5
 

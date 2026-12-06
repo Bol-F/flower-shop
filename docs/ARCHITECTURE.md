@@ -247,5 +247,23 @@ Which language is used:
   email) uses the account's saved language, also from a Celery worker.
 - **Staff notifications** (Telegram) and the notification log stay in English,
   whatever language the request that triggered them used.
-Storefront copy lives in `frontend/lib/i18n.ts` for English, Russian and
-Uzbek.
+
+Frontend copy:
+- **Storefront and account** copy lives in `frontend/lib/i18n.ts` for English,
+  Russian and Uzbek; `plural()` picks the Russian and Uzbek plural forms.
+- **The staff workspace** (orders, couriers, dashboard, support inbox) reads
+  `frontend/components/staff/staffCopy.ts`. It loads only with the workspace,
+  which `ProfileSettings` imports through `next/dynamic`, so shoppers never
+  download it.
+- **Dates** use `DATE_LOCALES` from `lib/i18n.ts` (`en-GB`, `ru-RU`,
+  `uz-Latn-UZ`), never the browser's default locale.
+- **Prices in so‘m** are written «сум» in Russian and "so‘m" in Uzbek and
+  English (`formatPrice` in `lib/currency.ts`, through `usePriceFormatter`).
+- **Uzbek spelling**: oʻ and gʻ take U+2018 (‘) and the tutuq belgisi U+2019
+  (’), never an ASCII apostrophe; a user account is "akkaunt". Tests on both
+  sides (`lib/i18n.test.ts`, `staffCopy.test.ts` and
+  `tests/test_backend_translations.py`) fail on an ASCII apostrophe in Uzbek
+  text.
+- What stays English on purpose: staff Telegram notifications, logs, stored
+  history text (order and payment events, admin log entries) and the Payme and
+  Click protocol responses.

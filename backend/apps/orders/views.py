@@ -22,6 +22,7 @@ from django.db.models import (
 )
 from django.db.models.functions import Coalesce, TruncDate
 from django.shortcuts import get_object_or_404
+from django.utils.translation import gettext
 from rest_framework import generics, permissions, serializers, status
 from rest_framework.parsers import FormParser
 from rest_framework.response import Response
@@ -82,7 +83,8 @@ from .serializers import (
 logger = logging.getLogger(__name__)
 
 DASHBOARD_ANALYTICS_CACHE_SECONDS = 60
-_DASHBOARD_ANALYTICS_CACHE_PREFIX = 'orders:dashboard-analytics:v1'
+# v2: city_order_summary rows keep a missing city as None (labelled per request).
+_DASHBOARD_ANALYTICS_CACHE_PREFIX = 'orders:dashboard-analytics:v2'
 
 
 def order_queryset(user=None):
@@ -154,7 +156,7 @@ class CreateOrderView(APIView):
                 )
             except (TypeError, ValueError) as exc:
                 raise serializers.ValidationError(
-                    'Checkout must contain serializable fields.'
+                    gettext('Checkout must contain serializable fields.')
                 ) from exc
             fingerprint = hashlib.sha256(encoded.encode()).hexdigest()
             # The cart is the checkout mutex for this customer, including replays.
@@ -165,7 +167,7 @@ class CreateOrderView(APIView):
                     return Response(
                         {
                             'checkout_id': [
-                                'This checkout ID was already used for a different order.'
+                                gettext('This checkout ID was already used for a different order.')
                             ]
                         },
                         status=status.HTTP_409_CONFLICT,
@@ -244,7 +246,9 @@ class UpdateOrderStatusView(generics.UpdateAPIView):
         serializer = self.get_serializer(order, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         if 'status' not in serializer.validated_data:
-            return Response({'status': 'A status is required.'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {'status': gettext('A status is required.')}, status=status.HTTP_400_BAD_REQUEST
+            )
         change_order_status(
             order,
             serializer.validated_data['status'],
@@ -496,7 +500,7 @@ class AdminDashboardView(APIView):
             'revenue_by_day': analytics['revenue_by_day'],
             'orders_by_status': analytics['orders_by_status'],
             'payment_status_summary': analytics['payment_status_summary'],
-            'city_order_summary': analytics['city_order_summary'],
+            'city_order_summary': _city_order_summary(analytics['city_order_summary']),
             'top_customers': analytics['top_customers'],
             'delivery_queue': serialize_order(request, delivery_queue, many=True),
         }
@@ -636,9 +640,10 @@ def _compute_dashboard_analytics(today) -> dict:
             for value, count in payment_counts.items()
             if count
         ],
+        # No label for orders without a city: the cached figures are shared by
+        # viewers in every language, so _city_order_summary adds it per request.
         'city_order_summary': [
-            {'city': item['city__name'] or 'Unassigned', 'count': item['count']}
-            for item in city_order_summary
+            {'city': item['city__name'], 'count': item['count']} for item in city_order_summary
         ],
         'top_customers': [
             {
@@ -650,6 +655,11 @@ def _compute_dashboard_analytics(today) -> dict:
             for item in top_customers
         ],
     }
+
+
+def _city_order_summary(rows):
+    """The cached city counts, with orders without a city labelled in the request language."""
+    return [{'city': row['city'] or gettext('Unassigned'), 'count': row['count']} for row in rows]
 
 
 def _cache_get(key):

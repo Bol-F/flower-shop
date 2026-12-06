@@ -2,6 +2,7 @@
 
 import django_filters
 from django import forms
+from django.utils.translation import gettext
 
 from .fulfillment import needing_staff_decision
 from .models import Order
@@ -24,7 +25,7 @@ class IdOrNoneField(forms.CharField):
         # int() rejects, and an id past the column range must not reach the query.
         if value.isascii() and value.isdigit() and 0 < int(value) <= MAX_PRIMARY_KEY:
             return int(value)
-        raise forms.ValidationError('Enter a numeric id or "none".')
+        raise forms.ValidationError(gettext('Enter a numeric id or "none".'))
 
 
 class IdOrNoneFilter(django_filters.Filter):

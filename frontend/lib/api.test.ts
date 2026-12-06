@@ -858,4 +858,44 @@ describe("request language", () => {
     );
     expect(languages).toEqual(["ru", "uz", undefined]);
   });
+
+  it.each([
+    [
+      "RU",
+      "Браузер заблокировал хранилище, необходимое для безопасного входа. Разрешите сохранение данных сайта и попробуйте снова.",
+      "Этот вход начат в другом браузере или вкладке. Начните вход заново.",
+    ],
+    [
+      "UZ",
+      "Brauzeringiz sayt ma’lumotlarini saqlashni bloklagan, ularsiz xavfsiz kirish ishlamaydi. Ruxsat bering va qayta urinib ko‘ring.",
+      "Bu kirish boshqa brauzer yoki oynada boshlangan. Kirishni qaytadan boshlang.",
+    ],
+  ] as const)(
+    "words its own sign-in errors in %s, keeping their codes",
+    async (language, storageBlocked, differentBrowser) => {
+      const fetchMock = stubFetch(() => jsonResponse(200, storedAuth));
+      setRequestLanguage(language);
+
+      await expect(completeOAuth("attacker-code", "a".repeat(43))).rejects.toMatchObject({
+        status: 400,
+        code: "oauth_verifier_missing",
+        message: differentBrowser,
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+        throw new DOMException("blocked", "SecurityError");
+      });
+      await expect(beginOAuthSignIn("google")).rejects.toThrow(storageBlocked);
+    },
+  );
+
+  it("goes back to English when the language is cleared", async () => {
+    stubFetch(() => jsonResponse(200, storedAuth));
+    setRequestLanguage("UZ");
+    setRequestLanguage(null);
+    await expect(completeOAuth("attacker-code", "a".repeat(43))).rejects.toMatchObject({
+      message: OAUTH_DIFFERENT_BROWSER_MESSAGE,
+    });
+  });
 });

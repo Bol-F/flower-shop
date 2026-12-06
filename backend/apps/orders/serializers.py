@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from django.utils.translation import gettext
 from rest_framework import serializers
 
 from apps.common.permissions import staff_has_model_permissions
@@ -302,12 +303,14 @@ class CreateOrderSerializer(serializers.Serializer):
         delivery_date = attrs.get('delivery_date') or default_date
 
         if not delivery_address:
-            raise serializers.ValidationError({'delivery_address': 'Delivery address is required.'})
+            raise serializers.ValidationError(
+                {'delivery_address': gettext('Delivery address is required.')}
+            )
         if not phone:
-            raise serializers.ValidationError({'phone': 'Phone is required.'})
+            raise serializers.ValidationError({'phone': gettext('Phone is required.')})
         if delivery_date < today:
             raise serializers.ValidationError(
-                {'delivery_date': 'Delivery date cannot be in the past.'}
+                {'delivery_date': gettext('Delivery date cannot be in the past.')}
             )
         available_slots = available_delivery_slots(delivery_date, now=now)
         delivery_time_slot = attrs.get('delivery_time_slot')
@@ -320,7 +323,7 @@ class CreateOrderSerializer(serializers.Serializer):
         if delivery_time_slot not in available_slots:
             raise serializers.ValidationError(
                 {
-                    'delivery_time_slot': (
+                    'delivery_time_slot': gettext(
                         'This delivery window has ended. Choose another time or date '
                         '(Tashkent time).'
                     )

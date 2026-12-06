@@ -5,15 +5,17 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
   ApiError,
-  OAUTH_DIFFERENT_BROWSER_MESSAGE,
   OfflineError,
+  apiErrorMessage,
   completeOAuth,
   completeOAuthLink,
   hasPendingOAuthSignIn,
   type AuthUser,
   type OAuthProvider,
 } from "@/lib/api";
+import { copy, fill } from "@/lib/i18n";
 import { useStore } from "@/lib/store";
+import type { Language } from "@/lib/types";
 
 const fallbackNextPath = "/profile";
 const unsafePathCharacters = /[\u0000-\u001f\u007f\\]/u;
@@ -28,40 +30,12 @@ function isOAuthProvider(value: string): value is OAuthProvider {
   return value === "google" || value === "github" || value === "microsoft";
 }
 
-const fallbackErrorMessage = "The connection was not completed.";
+type CallbackCopy = (typeof copy)[Language]["oauthCallback"];
 
 // Copy is owned by the frontend: anything else in the URL is attacker-controllable.
-const callbackErrorMessages: Record<string, string> = {
-  account_exists: "Sign in with your existing account, then connect this provider in Profile.",
-  account_inactive: "This account is not available.",
-  already_used: "This sign-in request has already been used. Start sign-in again.",
-  cancelled: "Sign-in was cancelled.",
-  email_required: "A usable email address is required to create an account.",
-  expired: "This request has expired. Please try again.",
-  identity_in_use: "This provider account is already connected to another account.",
-  invalid_profile: "The provider returned an incomplete profile. Try another sign-in method.",
-  invalid_request: "The sign-in request was incomplete. Start sign-in again.",
-  invalid_state: "The sign-in request could not be verified. Start sign-in again.",
-  invalid_token: "The provider's identity could not be verified. Please try again.",
-  legacy_identity_requires_link:
-    "Sign in with your existing account, then reconnect this provider in Profile.",
-  missing_code: "The provider did not return a sign-in code. Please try again.",
-  oauth_failed: "Sign-in could not be completed. Please try again.",
-  provider_already_linked: "This provider is already connected to your account.",
-  provider_configuration: "This sign-in provider is not available right now.",
-  provider_error: "The sign-in provider could not be reached. Please try again.",
-  provider_rejected: "The sign-in provider rejected the request. Please try again.",
-  provider_unavailable: "This sign-in provider is not available right now.",
-  rate_limited: "Too many sign-in attempts. Wait a minute, then start sign-in again.",
-  session_expired: "Please sign in again before connecting an account.",
-  unsupported_provider: "This sign-in provider is not supported.",
-  verified_email_required: "Sign in with email first, then connect this provider in Profile.",
-};
-
-function callbackErrorMessage(code: string) {
-  return Object.prototype.hasOwnProperty.call(callbackErrorMessages, code)
-    ? callbackErrorMessages[code]
-    : fallbackErrorMessage;
+function callbackErrorMessage(code: string, text: CallbackCopy) {
+  const messages: Record<string, string> = text.errors;
+  return Object.prototype.hasOwnProperty.call(messages, code) ? messages[code] : text.fallback;
 }
 
 function safeNextPath(value: string) {
@@ -91,10 +65,40 @@ function safeNextPath(value: string) {
   }
 }
 
+/** Why the connection stopped; worded when shown, so it follows the interface language. */
+type FailureReason =
+  | { kind: "callback"; code: string }
+  | { kind: "noCode" }
+  | { kind: "differentBrowser" }
+  | { kind: "exchange"; error: unknown };
+
 interface CallbackFailure {
-  message: string;
+  reason: FailureReason;
   isLink: boolean;
   canRetry: boolean;
+}
+
+function failureMessage(reason: FailureReason, language: Language) {
+  const text = copy[language].oauthCallback;
+  switch (reason.kind) {
+    case "callback":
+      return callbackErrorMessage(reason.code, text);
+    case "noCode":
+      return text.noCode;
+    case "differentBrowser":
+      return copy[language].api.differentBrowser;
+    case "exchange": {
+      const { error } = reason;
+      if (error instanceof OfflineError) return text.offline;
+      if (error instanceof ApiError) {
+        // The server words its own errors in the interface language (Accept-Language).
+        return error.code === "oauth_verifier_missing"
+          ? copy[language].api.differentBrowser
+          : apiErrorMessage(error, text.fallback);
+      }
+      return apiErrorMessage(error, text.invalidOrExpired);
+    }
+  }
 }
 
 interface CallbackCredential {
@@ -114,7 +118,13 @@ function retryableFailure(reason: unknown) {
 
 export default function OAuthCallbackClient({ error, flow }: { error: string; flow: string }) {
   const router = useRouter();
-  const { setUser, setName, showToast } = useStore();
+  const { language, setUser, setName, showToast } = useStore();
+  const t = copy[language].oauthCallback;
+  // The exchange settles after an await; its toast is worded in the language shown then.
+  const text = useRef(t);
+  useEffect(() => {
+    text.current = t;
+  }, [t]);
   const initialized = useRef(false);
   const credential = useRef<CallbackCredential | null>(null);
   const invalidResponse = useRef<CallbackFailure | null>(null);
@@ -123,7 +133,7 @@ export default function OAuthCallbackClient({ error, flow }: { error: string; fl
   const [failure, setFailure] = useState<CallbackFailure | null>(
     error
       ? {
-          message: callbackErrorMessage(error),
+          reason: { kind: "callback", code: error },
           isLink: flow === "link",
           canRetry: false,
         }
@@ -144,14 +154,14 @@ export default function OAuthCallbackClient({ error, flow }: { error: string; fl
       if (error) return;
       if ((!loginCode && !accountLinkCode) || (loginCode && accountLinkCode)) {
         invalidResponse.current = {
-          message: "The connection response did not include one usable code.",
+          reason: { kind: "noCode" },
           isLink: Boolean(accountLinkCode) || flow === "link",
           canRetry: false,
         };
       } else if (loginCode && !hasPendingOAuthSignIn(clientChallenge)) {
         // Only a sign-in this tab started may replace its session (login CSRF).
         invalidResponse.current = {
-          message: OAUTH_DIFFERENT_BROWSER_MESSAGE,
+          reason: { kind: "differentBrowser" },
           isLink: false,
           canRetry: false,
         };
@@ -188,21 +198,21 @@ export default function OAuthCallbackClient({ error, flow }: { error: string; fl
         if (!active) return;
         setUser(user);
         setName(user.username);
+        const words = text.current;
         if (pending.isLink) {
           const label = isOAuthProvider(pending.provider)
             ? providerLabels[pending.provider]
-            : "Account";
-          showToast(`${label} is now connected.`, { tone: "success" });
+            : words.accountFallback;
+          showToast(fill(words.connected, { provider: label }), { tone: "success" });
         } else {
-          showToast(`Welcome, ${user.username}`, { tone: "success" });
+          showToast(fill(words.welcome, { name: user.username }), { tone: "success" });
         }
         router.replace(destination);
       })
       .catch((reason: unknown) => {
         if (!active) return;
         setFailure({
-          message:
-            reason instanceof Error ? reason.message : "This connection is invalid or expired.",
+          reason: { kind: "exchange", error: reason },
           isLink: pending.isLink,
           canRetry: retryableFailure(reason),
         });
@@ -219,10 +229,10 @@ export default function OAuthCallbackClient({ error, flow }: { error: string; fl
           ×
         </div>
         <h1 className="mt-4 font-display text-3xl font-extrabold text-ink">
-          {failure.isLink ? "Connection paused" : "Sign-in paused"}
+          {failure.isLink ? t.linkPaused : t.signInPaused}
         </h1>
         <p role="alert" className="mt-3 text-sm font-semibold leading-6 text-stone">
-          {failure.message}
+          {failureMessage(failure.reason, language)}
         </p>
         {failure.canRetry && (
           <button
@@ -233,14 +243,14 @@ export default function OAuthCallbackClient({ error, flow }: { error: string; fl
             }}
             className="mt-6 inline-flex rounded-full bg-blossomdeep px-6 py-3 text-sm font-extrabold text-white shadow-glow"
           >
-            Try again
+            {t.tryAgain}
           </button>
         )}
         <Link
           href={failure.isLink ? "/profile" : "/profile?mode=login"}
           className="mt-6 inline-flex rounded-full border border-line bg-card px-6 py-3 text-sm font-extrabold text-ink"
         >
-          {failure.isLink ? "Return to profile" : "Return to sign in"}
+          {failure.isLink ? t.returnToProfile : t.returnToSignIn}
         </Link>
       </section>
     );
@@ -252,12 +262,8 @@ export default function OAuthCallbackClient({ error, flow }: { error: string; fl
       aria-live="polite"
     >
       <div className="mx-auto size-12 animate-spin rounded-full border-4 border-blush border-t-blossomdeep" />
-      <h1 className="mt-5 font-display text-3xl font-extrabold text-ink">
-        Finishing secure connection
-      </h1>
-      <p className="mt-2 text-sm font-semibold text-stone">
-        Securely exchanging your one-time code…
-      </p>
+      <h1 className="mt-5 font-display text-3xl font-extrabold text-ink">{t.finishing}</h1>
+      <p className="mt-2 text-sm font-semibold text-stone">{t.exchanging}</p>
     </section>
   );
 }

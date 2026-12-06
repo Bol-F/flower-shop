@@ -8,5 +8,5 @@
 
 {% translate "If you did not create a Bloom & Petal account with this address, do not open the link and ignore this email." %}
 
-{% translate "Bloom & Petal" %}
+Bloom & Petal
 {% endautoescape %}

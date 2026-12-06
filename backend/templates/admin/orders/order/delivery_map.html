@@ -26,7 +26,7 @@
 {% block content %}
   <div id="content-main">
     <p class="delivery-map-summary">
-      {% blocktranslate count counter=orders_data|length %}
+      {% blocktranslate trimmed count counter=orders_data|length %}
         Showing {{ counter }} order with a delivery point.
       {% plural %}
         Showing {{ counter }} orders with delivery points.
@@ -57,7 +57,7 @@
       const marker = L.marker([order.lat, order.lng]).addTo(map);
       const popup = document.createElement("div");
       const label = document.createElement("strong");
-      label.textContent = `Order #${order.id}`;
+      label.textContent = order.label;
       popup.append(label);
       for (const value of [order.customer, order.address, order.status]) {
         popup.append(document.createElement("br"), document.createTextNode(value));

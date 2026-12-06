@@ -28,6 +28,7 @@ which writes the same CANCELLED history row as :func:`cancel_order`.
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
+from django.utils.translation import gettext
 from rest_framework.exceptions import ValidationError
 
 from apps.marketplace.models import Courier
@@ -109,24 +110,28 @@ def change_order_status(
     """
     order = Order.objects.select_for_update(of=('self',)).select_related('user').get(pk=order.pk)
     if next_status not in FULFILLMENT_TARGETS:
-        raise ValidationError({'status': 'Choose a supported fulfillment stage.'})
+        raise ValidationError({'status': gettext('Choose a supported fulfillment stage.')})
     if order.status == next_status:
         return order, False
     if not can_transition(order.status, next_status):
-        raise ValidationError({'status': 'A fulfilled or cancelled order cannot move backwards.'})
+        raise ValidationError(
+            {'status': gettext('A fulfilled or cancelled order cannot move backwards.')}
+        )
     if next_status in _PAYMENT_REQUIRED_TARGETS:
         if order.payment_method != Order.PaymentMethod.CASH and order.payment_status not in (
             Order.PaymentStatus.PAID,
             Order.PaymentStatus.NOT_REQUIRED,
         ):
             raise ValidationError(
-                {'status': 'Online/card payment must be verified before fulfillment.'}
+                {'status': gettext('Online/card payment must be verified before fulfillment.')}
             )
         if order.payment_method == Order.PaymentMethod.CASH and order.payment_status in (
             Order.PaymentStatus.FAILED,
             Order.PaymentStatus.REFUNDED,
         ):
-            raise ValidationError({'status': 'Failed or refunded cash orders cannot be fulfilled.'})
+            raise ValidationError(
+                {'status': gettext('Failed or refunded cash orders cannot be fulfilled.')}
+            )
 
     previous_status = order.status
     order.status = next_status
@@ -208,15 +213,21 @@ def _cancel_in_fulfillment(
     primary-key order.
     """
     if order.payment_status == Order.PaymentStatus.PAID:
-        raise ValidationError({'order': 'Paid orders require a refund before cancellation.'})
+        raise ValidationError(
+            {'order': gettext('Paid orders require a refund before cancellation.')}
+        )
     reason = (reason or '').strip()
     if not reason:
         raise ValidationError(
-            {'reason': 'Give a reason for cancelling an order that is already in fulfillment.'}
+            {
+                'reason': gettext(
+                    'Give a reason for cancelling an order that is already in fulfillment.'
+                )
+            }
         )
     if restock is None:
         raise ValidationError(
-            {'restock': 'Choose whether the items return to stock or are written off.'}
+            {'restock': gettext('Choose whether the items return to stock or are written off.')}
         )
 
     active_payment = (
@@ -231,7 +242,9 @@ def _cancel_in_fulfillment(
         ):
             raise ValidationError(
                 {
-                    'order': 'Payment confirmation is in progress. Check its status before cancelling.'
+                    'order': gettext(
+                        'Payment confirmation is in progress. Check its status before cancelling.'
+                    )
                 }
             )
         transition_payment(
@@ -257,7 +270,7 @@ def _cancel_in_fulfillment(
 
     cancelled = Order.objects.get(pk=order.pk)
     if cancelled.status != S.CANCELLED:
-        raise ValidationError({'order': 'This order can no longer be cancelled.'})
+        raise ValidationError({'order': gettext('This order can no longer be cancelled.')})
     return cancelled, restocked
 
 
@@ -271,15 +284,21 @@ def assign_order_courier(order: Order, courier: Courier | None) -> tuple[Order, 
         Order.Status.DELIVERED,
         Order.Status.CANCELLED,
     ):
-        raise ValidationError({'courier_id': 'This order is no longer available for assignment.'})
+        raise ValidationError(
+            {'courier_id': gettext('This order is no longer available for assignment.')}
+        )
     if courier is not None:
         courier = Courier.objects.filter(pk=courier.pk).first()
         if courier is None:
-            raise ValidationError({'courier_id': 'Selected courier is no longer available.'})
+            raise ValidationError(
+                {'courier_id': gettext('Selected courier is no longer available.')}
+            )
         if not courier.is_active or courier.current_status == Courier.Status.OFFLINE:
-            raise ValidationError({'courier_id': 'Choose an active, on-duty courier.'})
+            raise ValidationError({'courier_id': gettext('Choose an active, on-duty courier.')})
         if order.city_id and courier.city_id and order.city_id != courier.city_id:
-            raise ValidationError({'courier_id': 'Courier and order must belong to the same city.'})
+            raise ValidationError(
+                {'courier_id': gettext('Courier and order must belong to the same city.')}
+            )
     courier_id = courier.pk if courier else None
     if order.assigned_courier_id == courier_id:
         return order, False
