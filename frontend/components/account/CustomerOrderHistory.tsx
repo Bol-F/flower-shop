@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   apiErrorMessage,
   cancelOrder,
@@ -11,6 +11,7 @@ import {
   repeatOrder,
   type ApiOrder,
 } from "@/lib/api";
+import { copy, fill, plural } from "@/lib/i18n";
 import { usePriceFormatter, useStore } from "@/lib/store";
 import type { Currency } from "@/lib/types";
 import { leaveFor } from "./navigation";
@@ -48,7 +49,13 @@ const detailLabelClass = "text-xs font-medium text-stone";
 
 export default function CustomerOrderHistory({ currency }: { currency: Currency }) {
   const formatPrice = usePriceFormatter();
-  const { showToast, reloadCart } = useStore();
+  const { language, showToast, reloadCart } = useStore();
+  const t = copy[language].orders;
+  // Handlers finish after awaits; they word their messages in the language shown then.
+  const text = useRef(t);
+  useEffect(() => {
+    text.current = t;
+  }, [t]);
   const ids = useId();
   const [orders, setOrders] = useState<ApiOrder[]>([]);
   const [loading, setLoading] = useState(true);
@@ -68,12 +75,7 @@ export default function CustomerOrderHistory({ currency }: { currency: Currency 
       },
       (err: unknown) => {
         if (!active) return;
-        setError(
-          apiErrorMessage(
-            err,
-            "We couldn't load your orders. Check your connection and try again.",
-          ),
-        );
+        setError(apiErrorMessage(err, text.current.loadFailed));
         setLoading(false);
       },
     );
@@ -88,14 +90,15 @@ export default function CustomerOrderHistory({ currency }: { currency: Currency 
       setRepeatingId(orderId);
       const result = await repeatOrder(orderId);
       await reloadCart();
+      const words = text.current;
       const skipped = result.skipped.length
-        ? ` ${result.skipped.length} item(s) are no longer available.`
+        ? ` ${fill(words.skipped, { count: result.skipped.length })}`
         : "";
-      showToast(`Added ${result.cart.total_items} item(s) to your cart.${skipped}`, {
+      showToast(`${fill(words.added, { count: result.cart.total_items })}${skipped}`, {
         tone: skipped ? "warning" : "success",
       });
     } catch (err) {
-      setError(apiErrorMessage(err, "We couldn't add this order to your cart. Try again."));
+      setError(apiErrorMessage(err, text.current.repeatFailed));
     } finally {
       setRepeatingId(null);
     }
@@ -107,9 +110,9 @@ export default function CustomerOrderHistory({ currency }: { currency: Currency 
       setTestPayingId(orderId);
       const updated = await payTestOrder(orderId);
       setOrders((current) => current.map((order) => (order.id === updated.id ? updated : order)));
-      showToast(`Order #${updated.id} paid`, { tone: "success" });
+      showToast(fill(text.current.paid, { id: updated.id }), { tone: "success" });
     } catch (err) {
-      setError(apiErrorMessage(err, "We couldn't complete this test payment. Try again."));
+      setError(apiErrorMessage(err, text.current.testPayFailed));
     } finally {
       setTestPayingId(null);
     }
@@ -130,11 +133,11 @@ export default function CustomerOrderHistory({ currency }: { currency: Currency 
         items.map((item) => (item.id === order.id ? { ...item, latest_payment: payment } : item)),
       );
       if (!payment.checkout_url) {
-        throw new Error("The payment page isn't available right now. Try again in a moment.");
+        throw new Error(text.current.paymentPageUnavailable);
       }
       leaveFor(payment.checkout_url);
     } catch (err) {
-      setError(apiErrorMessage(err, "We couldn't open the payment page. Try again."));
+      setError(apiErrorMessage(err, text.current.openPaymentFailed));
     } finally {
       setPaymentActionId(null);
     }
@@ -146,9 +149,9 @@ export default function CustomerOrderHistory({ currency }: { currency: Currency 
       setPaymentActionId(orderId);
       const updated = await cancelOrder(orderId);
       setOrders((items) => items.map((item) => (item.id === updated.id ? updated : item)));
-      showToast(`Order #${updated.id} cancelled`, { tone: "success" });
+      showToast(fill(text.current.cancelled, { id: updated.id }), { tone: "success" });
     } catch (err) {
-      setError(apiErrorMessage(err, "We couldn't cancel this order. Try again."));
+      setError(apiErrorMessage(err, text.current.cancelFailed));
     } finally {
       setPaymentActionId(null);
     }
@@ -158,27 +161,25 @@ export default function CustomerOrderHistory({ currency }: { currency: Currency 
     <section aria-labelledby={`${ids}-title`} className={panelClass}>
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <h2 id={`${ids}-title`} className={headingClass}>
-          Your orders
+          {t.title}
         </h2>
         {orders.length > 0 && (
-          <p className="text-sm text-stone">
-            {orders.length} {orders.length === 1 ? "order" : "orders"}
-          </p>
+          <p className="text-sm text-stone">{plural(language, orders.length, t.count)}</p>
         )}
       </div>
 
       <FormError message={error} className="mt-4" />
 
       {loading ? (
-        <LoadingRows label="Loading your orders" />
+        <LoadingRows label={t.loading} />
       ) : orders.length === 0 ? (
         error ? null : (
           <EmptyPanel
-            title="No orders yet"
-            text="When you place an order, you can follow its delivery and payment here."
+            title={t.emptyTitle}
+            text={t.emptyText}
             action={
               <Link href="/#catalog" className={primaryButtonClass}>
-                Browse bouquets
+                {t.browse}
               </Link>
             }
           />
@@ -204,10 +205,10 @@ export default function CustomerOrderHistory({ currency }: { currency: Currency 
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <h3 id={`${ids}-order-${order.id}`} className="font-display text-xl text-ink">
-                        Order #{order.id}
+                        {fill(t.order, { id: order.id })}
                       </h3>
                       <p className="mt-0.5 text-sm text-stone">
-                        Placed {formatDateTime(order.created_at)}
+                        {fill(t.placed, { date: formatDateTime(order.created_at, language) })}
                       </p>
                     </div>
                     <div className="text-right">
@@ -225,7 +226,7 @@ export default function CustomerOrderHistory({ currency }: { currency: Currency 
                     </div>
                   </div>
 
-                  <OrderStatusTimeline steps={order.status_timeline} />
+                  <OrderStatusTimeline steps={order.status_timeline} language={language} />
 
                   <ul className="mt-4 grid gap-1.5 text-sm">
                     {order.items.map((item) => (
@@ -242,8 +243,10 @@ export default function CustomerOrderHistory({ currency }: { currency: Currency 
 
                   <dl className="mt-4 grid gap-4 rounded-sm bg-paper p-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
                     <div>
-                      <dt className={detailLabelClass}>Delivery</dt>
-                      <dd className="mt-1 text-ink">{formatDeliveryDate(order.delivery_date)}</dd>
+                      <dt className={detailLabelClass}>{t.delivery}</dt>
+                      <dd className="mt-1 text-ink">
+                        {formatDeliveryDate(order.delivery_date, language)}
+                      </dd>
                       <dd className="text-stone">
                         {order.delivery_time_slot_display || order.delivery_time_slot}
                       </dd>
@@ -251,40 +254,46 @@ export default function CustomerOrderHistory({ currency }: { currency: Currency 
                         {[order.city_name, order.delivery_zone?.name].filter(Boolean).join(", ")}
                       </dd>
                       {order.delivery_requires_confirmation && (
-                        <dd className="mt-1 text-stone">
-                          We&apos;ll confirm delivery to this area with you.
-                        </dd>
+                        <dd className="mt-1 text-stone">{t.confirmArea}</dd>
                       )}
                     </div>
                     <div>
-                      <dt className={detailLabelClass}>Recipient</dt>
-                      <dd className="mt-1 text-ink">{order.recipient_name || "You"}</dd>
+                      <dt className={detailLabelClass}>{t.recipient}</dt>
+                      <dd className="mt-1 text-ink">{order.recipient_name || t.recipientYou}</dd>
                       <dd className="text-stone">{order.recipient_phone || order.phone}</dd>
                       {order.call_recipient_before_delivery && (
-                        <dd className="text-stone">We&apos;ll call before delivering.</dd>
+                        <dd className="text-stone">{t.callBefore}</dd>
                       )}
                     </div>
                     <div>
-                      <dt className={detailLabelClass}>Payment</dt>
+                      <dt className={detailLabelClass}>{t.payment}</dt>
                       <dd className="mt-1">
                         <span className={neutralTagClass}>{order.payment_method_display}</span>
                       </dd>
                       {order.paid_at && (
-                        <dd className="mt-1 text-stone">Paid {formatDateTime(order.paid_at)}</dd>
+                        <dd className="mt-1 text-stone">
+                          {fill(t.paidAt, { date: formatDateTime(order.paid_at, language) })}
+                        </dd>
                       )}
                     </div>
                     <div>
-                      <dt className={detailLabelClass}>Summary</dt>
-                      <dd className="mt-1 text-stone">Items {formatPrice(subtotal, currency)}</dd>
+                      <dt className={detailLabelClass}>{t.summary}</dt>
+                      <dd className="mt-1 text-stone">
+                        {fill(t.items, { amount: formatPrice(subtotal, currency) })}
+                      </dd>
                       <dd className="text-stone">
-                        Delivery {deliveryFee === 0 ? "free" : formatPrice(deliveryFee, currency)}
+                        {deliveryFee === 0
+                          ? t.deliveryFree
+                          : fill(t.deliveryFee, { amount: formatPrice(deliveryFee, currency) })}
                       </dd>
                       {discount > 0 && (
-                        <dd className="text-stone">Discount −{formatPrice(discount, currency)}</dd>
+                        <dd className="text-stone">
+                          {fill(t.discount, { amount: formatPrice(discount, currency) })}
+                        </dd>
                       )}
                       {order.loyalty_points_earned > 0 && (
                         <dd className="text-stone">
-                          {order.loyalty_points_earned} loyalty points earned
+                          {fill(t.pointsEarned, { count: order.loyalty_points_earned })}
                         </dd>
                       )}
                     </div>
@@ -301,25 +310,21 @@ export default function CustomerOrderHistory({ currency }: { currency: Currency 
                           rel="noreferrer"
                           className="font-semibold text-pine underline-offset-4 hover:underline"
                         >
-                          View on map <span className="sr-only">(opens in a new tab)</span>
+                          {t.viewOnMap} <span className="sr-only">{t.newTab}</span>
                         </a>
                       </>
                     )}
                   </p>
                   {order.gift_note && (
                     <p className="mt-2 break-words text-sm text-ink">
-                      Card message: {order.gift_note}
+                      {fill(t.cardMessage, { note: order.gift_note })}
                     </p>
                   )}
                   {order.notes && (
                     <p className="mt-1 break-words text-sm text-stone">{order.notes}</p>
                   )}
 
-                  {canPayTest && (
-                    <p className="mt-4 text-sm text-stone">
-                      This order uses test payments. No money will be charged.
-                    </p>
-                  )}
+                  {canPayTest && <p className="mt-4 text-sm text-stone">{t.testPayments}</p>}
 
                   <div className="mt-4 flex flex-wrap gap-2">
                     {canPayTest && (
@@ -329,7 +334,7 @@ export default function CustomerOrderHistory({ currency }: { currency: Currency 
                         onClick={() => void onPayTestOrder(order.id)}
                         className={primaryButtonClass}
                       >
-                        {testPayingId === order.id ? "Paying…" : "Pay test order"}
+                        {testPayingId === order.id ? t.paying : t.payTest}
                       </button>
                     )}
                     {provider && (
@@ -339,7 +344,7 @@ export default function CustomerOrderHistory({ currency }: { currency: Currency 
                         onClick={() => void onContinuePayment(order)}
                         className={primaryButtonClass}
                       >
-                        {paymentActionId === order.id ? "Opening payment…" : "Continue payment"}
+                        {paymentActionId === order.id ? t.openingPayment : t.continuePayment}
                       </button>
                     )}
                     <button
@@ -348,7 +353,7 @@ export default function CustomerOrderHistory({ currency }: { currency: Currency 
                       onClick={() => void onRepeatOrder(order.id)}
                       className={secondaryButtonClass}
                     >
-                      {repeatingId === order.id ? "Adding to cart…" : "Order again"}
+                      {repeatingId === order.id ? t.adding : t.orderAgain}
                     </button>
                     {canCancel && (
                       <button
@@ -357,7 +362,8 @@ export default function CustomerOrderHistory({ currency }: { currency: Currency 
                         onClick={() => void onCancelOrder(order.id)}
                         className={secondaryButtonClass}
                       >
-                        Cancel order <span className="sr-only">#{order.id}</span>
+                        {t.cancel}{" "}
+                        <span className="sr-only">{fill(t.cancelNumber, { id: order.id })}</span>
                       </button>
                     )}
                   </div>

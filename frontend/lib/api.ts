@@ -7,6 +7,8 @@
  * UI code can show field-level messages from DRF serializers.
  */
 
+import { copy } from "./i18n";
+
 function resolveApiBase() {
   const configured = process.env.NEXT_PUBLIC_API_URL;
   if (
@@ -37,10 +39,18 @@ const AUTH_CHANGED_EVENT = "bloompetal:auth-changed";
 // The storefront language, sent as Accept-Language so server-side messages
 // (validation errors, stock and limit notices) match the UI, not the browser.
 let requestLanguage: string | null = null;
+// Messages this module words itself (not the server) follow the same language.
+let messageLanguage: "EN" | "RU" | "UZ" = "EN";
 
 /** Called by the store whenever the visitor's interface language is known or changes. */
 export function setRequestLanguage(language: "EN" | "RU" | "UZ" | null) {
   requestLanguage = language ? language.toLowerCase() : null;
+  messageLanguage = language ?? "EN";
+}
+
+/** Shopper-facing messages raised here rather than by the server, in the interface language. */
+function clientText() {
+  return copy[messageLanguage].api;
 }
 
 export interface AuthUser {
@@ -537,7 +547,7 @@ export function apiErrorMessage(error: unknown, fallback: string): string {
 function accountChangedError() {
   return new ApiError(409, {
     code: "auth_changed",
-    detail: "Your account changed while this request was in progress. Please try again.",
+    detail: clientText().accountChanged,
   });
 }
 
@@ -556,7 +566,7 @@ function saveCurrentUser(user: AuthUser, snapshot: AuthSnapshot): AuthUser {
   const current = loadAuth();
   if (!current) throw accountChangedError();
   if (!user || user.id !== snapshot.userId) {
-    throw new ApiError(502, { detail: "The account response did not match the signed-in user." });
+    throw new ApiError(502, { detail: clientText().accountMismatch });
   }
   // A concurrent refresh may have rotated either token while the profile was loading.
   noteUserWrite();
@@ -567,7 +577,7 @@ function saveCurrentUser(user: AuthUser, snapshot: AuthSnapshot): AuthUser {
 function completeAuthentication(data: unknown, snapshot: AuthSnapshot): AuthUser {
   assertCurrentAccount(snapshot);
   if (!isStoredAuth(data)) {
-    throw new ApiError(502, { detail: "The sign-in response was invalid. Please try again." });
+    throw new ApiError(502, { detail: clientText().signInInvalid });
   }
   const replaced = loadAuth();
   noteUserWrite();
@@ -1009,7 +1019,7 @@ async function refreshAuth(stored: StoredAuth): Promise<StoredAuth | null> {
       endSession(current, result.reason);
       throw new ApiError(401, {
         ...result.details,
-        detail: errorBodyMessage(result.details) ?? "Your session has ended. Please sign in again.",
+        detail: errorBodyMessage(result.details) ?? clientText().sessionEnded,
       });
     }
     const updated = {
@@ -1085,8 +1095,8 @@ const OAUTH_VERIFIERS_KEY = "bloompetal:oauth-verifiers:v1";
 const OAUTH_VERIFIER_MAX_AGE_MS = 15 * 60 * 1000;
 const OAUTH_BINDING_VALUE = /^[A-Za-z0-9_-]{43}$/;
 
-export const OAUTH_DIFFERENT_BROWSER_MESSAGE =
-  "This sign-in was started in a different browser or tab. Start sign-in again.";
+/** The English wording; completeOAuth words it in the interface language. */
+export const OAUTH_DIFFERENT_BROWSER_MESSAGE = copy.EN.api.differentBrowser;
 
 interface PendingOAuthVerifier {
   verifier: string;
@@ -1182,16 +1192,14 @@ export async function beginOAuthSignIn(
     verifier = base64Url(crypto.getRandomValues(new Uint8Array(32)));
     challenge = await oauthChallengeFor(verifier);
   } catch {
-    throw new Error("This browser cannot start a secure sign-in. Try another browser.");
+    throw new Error(clientText().browserUnsupported);
   }
   try {
     const entries = readOAuthVerifiers();
     entries[challenge] = { verifier, createdAt: Date.now() };
     writeOAuthVerifiers(entries);
   } catch {
-    throw new Error(
-      "Your browser blocked the storage secure sign-in needs. Allow site data and try again.",
-    );
+    throw new Error(clientText().storageBlocked);
   }
   return oauthStartUrl(provider, next, challenge);
 }
@@ -1214,7 +1222,7 @@ export async function completeOAuth(code: string, clientChallenge: string): Prom
   if (!verifier) {
     throw new ApiError(400, {
       code: "oauth_verifier_missing",
-      detail: OAUTH_DIFFERENT_BROWSER_MESSAGE,
+      detail: clientText().differentBrowser,
     });
   }
   let data: unknown;

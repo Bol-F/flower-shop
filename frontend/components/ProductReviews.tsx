@@ -13,11 +13,10 @@ import {
   type ProductReview,
   type ProductSocial,
 } from "@/lib/api";
-import { copy } from "@/lib/i18n";
+import { copy, DATE_LOCALES } from "@/lib/i18n";
 import { useStore } from "@/lib/store";
 import type { Language } from "@/lib/types";
 
-const DATE_LOCALES: Record<Language, string> = { EN: "en-GB", RU: "ru-RU", UZ: "uz-Latn-UZ" };
 const STAR_PATH =
   "M10 1.8 l2.4 5 5.4 0.7 -4 3.8 1 5.4 -4.8 -2.6 -4.8 2.6 1 -5.4 -4 -3.8 5.4 -0.7 Z";
 

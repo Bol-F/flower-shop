@@ -83,27 +83,25 @@ export function sameStaffOrderFilters(a: StaffOrderFilters, b: StaffOrderFilters
   );
 }
 
-export const staffOrderStatuses: Array<{ id: ApiOrderStatus; label: string }> = [
-  { id: "pending", label: "Pending" },
-  { id: "confirmed", label: "Confirmed" },
-  { id: "preparing", label: "Preparing" },
-  { id: "courier_picked_up", label: "Courier picked up" },
-  { id: "delivered", label: "Delivered" },
+/* The menus' values, in menu order; their labels are in staffCopy, in each language. */
+
+export const staffOrderStatuses: ApiOrderStatus[] = [
+  "pending",
+  "confirmed",
+  "preparing",
+  "courier_picked_up",
+  "delivered",
 ];
 
-export const paymentMethodOptions: Array<{ id: ApiPaymentMethod; label: string }> = [
-  { id: "cash", label: "Cash" },
-  { id: "card", label: "Card" },
-  { id: "online", label: "Online" },
-];
+export const paymentMethodOptions: ApiPaymentMethod[] = ["cash", "card", "online"];
 
-export const paymentStatusOptions: Array<{ id: ApiPaymentStatus; label: string }> = [
-  { id: "unpaid", label: "Unpaid" },
-  { id: "pending", label: "Pending" },
-  { id: "paid", label: "Paid" },
-  { id: "failed", label: "Failed" },
-  { id: "refunded", label: "Refunded" },
-  { id: "not_required", label: "No payment needed" },
+export const paymentStatusOptions: ApiPaymentStatus[] = [
+  "unpaid",
+  "pending",
+  "paid",
+  "failed",
+  "refunded",
+  "not_required",
 ];
 
 export function hasActiveFilters(filters: StaffOrderFilters) {
@@ -175,7 +173,10 @@ export function needsStaffDecision(order: ApiOrder) {
   );
 }
 
-/** A filter menu entry: the query value and its label. */
+/**
+ * A filter menu entry: the query value and its label. An empty label (a
+ * courier without a name, say) is shown by its id, in the interface language.
+ */
 export type FilterOption = [value: string, label: string];
 
 export interface StaffOrderFilterOptions {
@@ -211,10 +212,7 @@ export function optionsFromOrders(orders: ApiOrder[]): StaffOrderFilterOptions {
     }
     if (order.city_slug) cities.push([order.city_slug, order.city_name || order.city_slug]);
     if (order.assigned_courier_id != null) {
-      couriers.push([
-        String(order.assigned_courier_id),
-        order.assigned_courier_name || `Courier ${order.assigned_courier_id}`,
-      ]);
+      couriers.push([String(order.assigned_courier_id), order.assigned_courier_name || ""]);
     }
   }
   return {

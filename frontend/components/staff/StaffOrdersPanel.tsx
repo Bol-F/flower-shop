@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { API_BASE, type ApiCourier, type ApiOrder, type ApiOrderStatus } from "@/lib/api";
+import { fill } from "@/lib/i18n";
 import type { Currency } from "@/lib/types";
 import {
   EmptyPanel,
@@ -30,6 +31,7 @@ import {
   type StaffOrderPageSize,
 } from "./orderFilters";
 import StaffOrderRow, { type StaffCancelOptions } from "./StaffOrderRow";
+import { plural, useStaffText } from "./staffCopy";
 
 /** Unavailable but still focusable, so focus is not lost when a control turns off. */
 const unavailableButtonClass = "aria-disabled:cursor-not-allowed aria-disabled:opacity-50";
@@ -40,8 +42,11 @@ const NEEDS_DECISION_URL = `${API_BASE}/admin/orders/order/?attention=refund`;
 /** A link or button inside a sentence. */
 const inlineActionClass = "font-semibold text-pine underline-offset-4 hover:underline";
 
-/** Keeps the chosen value in its menu even when no loaded list names it. */
-function withSelected(options: FilterOption[], value: string, label: string): FilterOption[] {
+/**
+ * Keeps the chosen value in its menu even when no loaded list names it. Without
+ * a `label` the menu names it by its id.
+ */
+function withSelected(options: FilterOption[], value: string, label = ""): FilterOption[] {
   if (value === "all" || value === "none" || options.some(([id]) => id === value)) return options;
   return [...options, [value, label]];
 }
@@ -88,6 +93,8 @@ export default function StaffOrdersPanel({
   onCancel: (orderId: number, options: StaffCancelOptions) => Promise<ApiOrder>;
 }) {
   const ids = useId();
+  const { language, t } = useStaffText();
+  const text = t.orders;
   const titleRef = useRef<HTMLHeadingElement>(null);
   const listRef = useRef<HTMLOListElement>(null);
   const pagerRef = useRef<HTMLElement>(null);
@@ -130,21 +137,21 @@ export default function StaffOrdersPanel({
   // Refunded orders, and started orders whose payment failed, wait for staff to cancel them.
   const decisionCount = orders.filter(needsStaffDecision).length;
 
-  const zoneOptions = withSelected(filterOptions.zones, filters.zone, `Zone ${filters.zone}`);
+  const zoneOptions = withSelected(filterOptions.zones, filters.zone);
   const cityOptions = withSelected(filterOptions.cities, filters.city, filters.city);
-  const courierOptions = withSelected(
-    filterOptions.couriers,
-    filters.courier,
-    `Courier ${filters.courier}`,
-  );
+  const courierOptions = withSelected(filterOptions.couriers, filters.courier);
 
   let summary = "";
   if (ordersLoaded && ordersCount !== null && orders.length > 0) {
-    const noun = `${filtersActive ? "matching " : ""}${ordersCount === 1 ? "order" : "orders"}`;
     summary =
       orders.length >= ordersCount
-        ? `Showing ${ordersCount} ${noun}.`
-        : `Showing ${firstShown}–${lastShown} of ${ordersCount} ${noun}.`;
+        ? plural(language, ordersCount, filtersActive ? text.summaryMatching : text.summaryAll)
+        : plural(
+            language,
+            ordersCount,
+            filtersActive ? text.summaryRangeMatching : text.summaryRange,
+            { first: firstShown, last: lastShown },
+          );
   }
 
   useEffect(() => {
@@ -222,15 +229,13 @@ export default function StaffOrdersPanel({
             tabIndex={-1}
             className={`${headingClass} focus:outline-none`}
           >
-            Delivery orders
+            {text.title}
           </h2>
-          <p className="mt-1 text-sm text-stone">
-            Card and online payments update on their own once the payment provider confirms them.
-          </p>
+          <p className="mt-1 text-sm text-stone">{text.intro}</p>
         </div>
         <div className="flex flex-wrap gap-x-6">
           <a href={NEEDS_DECISION_URL} target="_blank" rel="noreferrer" className={textButtonClass}>
-            Orders needing a decision <span className="sr-only">(opens in a new tab)</span>
+            {text.needsDecisionLink} <span className="sr-only">{t.common.newTab}</span>
           </a>
           <a
             href={`${API_BASE}/admin/orders/order/delivery-map/`}
@@ -238,13 +243,13 @@ export default function StaffOrdersPanel({
             rel="noreferrer"
             className={textButtonClass}
           >
-            Delivery map <span className="sr-only">(opens in a new tab)</span>
+            {text.deliveryMap} <span className="sr-only">{t.common.newTab}</span>
           </a>
         </div>
       </div>
 
       <fieldset className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <legend className="sr-only">Filter orders</legend>
+        <legend className="sr-only">{text.filterLegend}</legend>
         <div className="sm:col-span-2 lg:col-span-4">
           <label className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-ink">
             <input
@@ -254,12 +259,12 @@ export default function StaffOrdersPanel({
               onChange={(event) => updateFilter("needsDecision", event.target.checked)}
               className="size-4 accent-pine"
             />
-            Needs a decision only
+            {text.needsDecisionOnly}
           </label>
         </div>
         {filterField(
           "status",
-          "Status",
+          text.status,
           <select
             id={`${ids}-status`}
             value={filters.status}
@@ -268,18 +273,18 @@ export default function StaffOrdersPanel({
             }
             className={selectClass}
           >
-            <option value="all">All statuses</option>
+            <option value="all">{text.allStatuses}</option>
             {staffOrderStatuses.map((status) => (
-              <option key={status.id} value={status.id}>
-                {status.label}
+              <option key={status} value={status}>
+                {t.orderStatus[status]}
               </option>
             ))}
-            <option value="cancelled">Cancelled</option>
+            <option value="cancelled">{t.orderStatus.cancelled}</option>
           </select>,
         )}
         {filterField(
           "payment-method",
-          "Payment method",
+          text.paymentMethod,
           <select
             id={`${ids}-payment-method`}
             value={filters.paymentMethod}
@@ -291,17 +296,17 @@ export default function StaffOrdersPanel({
             }
             className={selectClass}
           >
-            <option value="all">All methods</option>
-            {paymentMethodOptions.map((option) => (
-              <option key={option.id} value={option.id}>
-                {option.label}
+            <option value="all">{text.allMethods}</option>
+            {paymentMethodOptions.map((method) => (
+              <option key={method} value={method}>
+                {t.paymentMethod[method]}
               </option>
             ))}
           </select>,
         )}
         {filterField(
           "payment-status",
-          "Payment status",
+          text.paymentStatus,
           <select
             id={`${ids}-payment-status`}
             value={filters.paymentStatus}
@@ -313,17 +318,17 @@ export default function StaffOrdersPanel({
             }
             className={selectClass}
           >
-            <option value="all">All payment statuses</option>
-            {paymentStatusOptions.map((option) => (
-              <option key={option.id} value={option.id}>
-                {option.label}
+            <option value="all">{text.allPaymentStatuses}</option>
+            {paymentStatusOptions.map((status) => (
+              <option key={status} value={status}>
+                {t.paymentStatus[status]}
               </option>
             ))}
           </select>,
         )}
         {filterField(
           "date",
-          "Delivery date",
+          text.deliveryDate,
           <input
             id={`${ids}-date`}
             type="date"
@@ -334,33 +339,33 @@ export default function StaffOrdersPanel({
         )}
         {filterField(
           "zone",
-          "Delivery zone",
+          text.zone,
           <select
             id={`${ids}-zone`}
             value={filters.zone}
             onChange={(event) => updateFilter("zone", event.target.value)}
             className={selectClass}
           >
-            <option value="all">All zones</option>
-            <option value="none">No zone</option>
+            <option value="all">{text.allZones}</option>
+            <option value="none">{t.common.noZone}</option>
             {zoneOptions.map(([id, name]) => (
               <option key={id} value={id}>
-                {name}
+                {name || fill(t.common.zoneNumber, { id })}
               </option>
             ))}
           </select>,
         )}
         {filterField(
           "city",
-          "City",
+          text.city,
           <select
             id={`${ids}-city`}
             value={filters.city}
             onChange={(event) => updateFilter("city", event.target.value)}
             className={selectClass}
           >
-            <option value="all">All cities</option>
-            <option value="none">No city</option>
+            <option value="all">{text.allCities}</option>
+            <option value="none">{t.common.noCity}</option>
             {cityOptions.map(([slug, name]) => (
               <option key={slug} value={slug}>
                 {name}
@@ -370,18 +375,18 @@ export default function StaffOrdersPanel({
         )}
         {filterField(
           "courier",
-          "Courier",
+          text.courier,
           <select
             id={`${ids}-courier`}
             value={filters.courier}
             onChange={(event) => updateFilter("courier", event.target.value)}
             className={selectClass}
           >
-            <option value="all">All couriers</option>
-            <option value="none">No courier</option>
+            <option value="all">{text.allCouriers}</option>
+            <option value="none">{t.common.noCourier}</option>
             {courierOptions.map(([id, name]) => (
               <option key={id} value={id}>
-                {name}
+                {name || fill(t.common.courierNumber, { id })}
               </option>
             ))}
           </select>,
@@ -393,16 +398,14 @@ export default function StaffOrdersPanel({
             aria-disabled={!filtersActive || undefined}
             className={`${secondaryButtonClass} ${unavailableButtonClass} w-full`}
           >
-            Clear filters
+            {text.clearFilters}
           </button>
         </div>
       </fieldset>
 
       {decisionCount > 0 && (
         <p className="mt-4 rounded-sm border border-line bg-paper px-4 py-3 text-sm text-ink">
-          {decisionCount === 1
-            ? "1 order on this page was refunded, or its payment failed after it was started, and needs a decision."
-            : `${decisionCount} orders on this page were refunded, or their payment failed after they were started, and need a decision.`}{" "}
+          {plural(language, decisionCount, text.decisionNotice)}{" "}
           {filters.needsDecision ? null : (
             <>
               <button
@@ -410,9 +413,9 @@ export default function StaffOrdersPanel({
                 onClick={showOrdersNeedingDecision}
                 className={inlineActionClass}
               >
-                Show every order that needs a decision
+                {text.showDecisions}
               </button>{" "}
-              or{" "}
+              {text.or}{" "}
             </>
           )}
           <a
@@ -421,8 +424,8 @@ export default function StaffOrdersPanel({
             rel="noreferrer"
             className={inlineActionClass}
           >
-            {filters.needsDecision ? "Open them in the admin" : "open them in the admin"}{" "}
-            <span className="sr-only">(opens in a new tab)</span>
+            {filters.needsDecision ? text.openInAdmin : text.openInAdminInline}{" "}
+            <span className="sr-only">{t.common.newTab}</span>
           </a>
         </p>
       )}
@@ -438,16 +441,12 @@ export default function StaffOrdersPanel({
         {summary}
       </p>
 
-      {!ordersLoaded && !ordersError && <LoadingRows label="Loading delivery orders" />}
+      {!ordersLoaded && !ordersError && <LoadingRows label={text.loading} />}
 
       {ordersLoaded && orders.length === 0 && (
         <EmptyPanel
-          title={filtersActive ? "No orders match these filters" : "No orders yet"}
-          text={
-            filtersActive
-              ? "Try a different status, date or courier."
-              : "New orders appear here as customers check out."
-          }
+          title={filtersActive ? text.emptyFilteredTitle : text.emptyTitle}
+          text={filtersActive ? text.emptyFilteredText : text.emptyText}
           action={
             filtersActive ? (
               <button
@@ -455,7 +454,7 @@ export default function StaffOrdersPanel({
                 onClick={clearFiltersFromEmptyPanel}
                 className={secondaryButtonClass}
               >
-                Clear filters
+                {text.clearFilters}
               </button>
             ) : undefined
           }
@@ -483,7 +482,7 @@ export default function StaffOrdersPanel({
       {showPager && totalPages !== null && (
         <nav
           ref={pagerRef}
-          aria-label="Order pages"
+          aria-label={text.pagesLabel}
           className="mt-4 flex flex-wrap items-end justify-between gap-3 border-t border-line pt-4"
         >
           <div className="flex flex-wrap items-center gap-2">
@@ -493,10 +492,10 @@ export default function StaffOrdersPanel({
               aria-disabled={atFirstPage || undefined}
               className={`${secondaryButtonClass} ${unavailableButtonClass}`}
             >
-              Previous page
+              {text.previousPage}
             </button>
             <p className="px-2 text-sm text-ink">
-              Page {page} of {totalPages}
+              {fill(text.pageOf, { page, total: totalPages })}
             </p>
             <button
               type="button"
@@ -504,12 +503,12 @@ export default function StaffOrdersPanel({
               aria-disabled={atLastPage || undefined}
               className={`${secondaryButtonClass} ${unavailableButtonClass}`}
             >
-              Next page
+              {text.nextPage}
             </button>
           </div>
           <div className="w-full sm:w-44">
             <label htmlFor={`${ids}-page-size`} className={labelClass}>
-              Orders per page
+              {text.perPage}
             </label>
             <select
               id={`${ids}-page-size`}

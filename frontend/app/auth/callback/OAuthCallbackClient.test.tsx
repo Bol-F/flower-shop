@@ -4,13 +4,16 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { OfflineError } from "@/lib/api";
+import { ApiError, OfflineError } from "@/lib/api";
+import { copy } from "@/lib/i18n";
+import type { Language } from "@/lib/types";
 import OAuthCallbackClient from "./OAuthCallbackClient";
 import OAuthCallbackPage from "./page";
 
 const mocks = vi.hoisted(() => {
   const replace = vi.fn();
   return {
+    language: "EN" as Language,
     completeOAuth: vi.fn(),
     completeOAuthLink: vi.fn(),
     replace,
@@ -24,6 +27,7 @@ const mocks = vi.hoisted(() => {
 vi.mock("next/navigation", () => ({ useRouter: () => mocks.router }));
 vi.mock("@/lib/store", () => ({
   useStore: () => ({
+    language: mocks.language,
     setUser: mocks.setUser,
     setName: mocks.setName,
     showToast: mocks.showToast,
@@ -66,6 +70,7 @@ describe("OAuthCallbackClient", () => {
     sessionStorage.clear();
     startedSignIn();
     vi.clearAllMocks();
+    mocks.language = "EN";
     mocks.completeOAuth.mockResolvedValue(user);
     mocks.completeOAuthLink.mockResolvedValue(user);
   });
@@ -297,5 +302,144 @@ describe("OAuthCallbackClient", () => {
 
     await waitFor(() => expect(mocks.completeOAuth).toHaveBeenCalledWith("safe-code", challenge));
     expect(mocks.replace).toHaveBeenCalledWith("/profile");
+  });
+
+  describe("in the interface language", () => {
+    it.each([
+      ["RU", "Вход отменён.", "Вход приостановлен", "Вернуться ко входу"],
+      ["UZ", "Kirish bekor qilindi.", "Kirish to‘xtatildi", "Kirish sahifasiga qaytish"],
+    ] as const)("words a callback error in %s", (language, message, title, back) => {
+      mocks.language = language;
+      renderCallback({ error: "cancelled" });
+
+      expect(screen.getByRole("alert")).toHaveTextContent(message);
+      expect(screen.getByRole("heading", { name: title })).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: back })).toHaveAttribute(
+        "href",
+        "/profile?mode=login",
+      );
+    });
+
+    it.each(["RU", "UZ"] as const)("keeps unknown codes on the %s fallback", (language) => {
+      mocks.language = language;
+      renderCallback({ error: "__proto__" });
+      expect(screen.getByRole("alert")).toHaveTextContent(copy[language].oauthCallback.fallback);
+    });
+
+    it("rewords a shown error when the language changes", () => {
+      const { rerender } = renderCallback({ error: "rate_limited", flow: "link" });
+      expect(screen.getByRole("alert")).toHaveTextContent("Too many sign-in attempts.");
+
+      mocks.language = "RU";
+      rerender(<OAuthCallbackClient {...defaultProps} error="rate_limited" flow="link" />);
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Слишком много попыток входа. Подождите минуту и начните вход заново.",
+      );
+      expect(screen.getByRole("heading", { name: "Подключение приостановлено" })).toBeVisible();
+      expect(screen.getByRole("link", { name: "Вернуться в профиль" })).toBeVisible();
+    });
+
+    it.each([
+      ["RU", "В ответе сервиса входа нет подходящего кода."],
+      ["UZ", "Kirish xizmati javobida yaroqli kod topilmadi."],
+    ] as const)("explains a callback without a code in %s", async (language, message) => {
+      mocks.language = language;
+      renderCallback();
+      expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    });
+
+    it.each([
+      ["RU", "Этот вход начат в другом браузере или вкладке. Начните вход заново."],
+      ["UZ", "Bu kirish boshqa brauzer yoki oynada boshlangan. Kirishni qaytadan boshlang."],
+    ] as const)("refuses another tab's sign-in in %s", async (language, message) => {
+      mocks.language = language;
+      window.history.replaceState(null, "", "/auth/callback#code=attacker-code");
+      renderCallback();
+      expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    });
+
+    it.each([
+      [
+        "RU",
+        "Не удалось подключиться. Проверьте интернет и попробуйте ещё раз.",
+        "Попробовать снова",
+      ],
+      [
+        "UZ",
+        "Ulanib bo‘lmadi. Internet aloqasini tekshirib, qayta urinib ko‘ring.",
+        "Qayta urinish",
+      ],
+    ] as const)(
+      "offers a retry after a network failure in %s",
+      async (language, message, retry) => {
+        mocks.language = language;
+        mocks.completeOAuth.mockRejectedValueOnce(new OfflineError());
+        window.history.replaceState(
+          null,
+          "",
+          `/auth/callback#code=retry-code&client_challenge=${challenge}`,
+        );
+        renderCallback();
+
+        expect(await screen.findByRole("alert")).toHaveTextContent(message);
+        expect(screen.getByRole("button", { name: retry })).toBeVisible();
+      },
+    );
+
+    it("shows the server's own (already translated) reason for a refused exchange", async () => {
+      mocks.language = "RU";
+      mocks.completeOAuth.mockRejectedValueOnce(
+        new ApiError(400, { detail: "Ссылка для входа устарела." }),
+      );
+      window.history.replaceState(
+        null,
+        "",
+        `/auth/callback#code=old-code&client_challenge=${challenge}`,
+      );
+      renderCallback();
+      expect(await screen.findByRole("alert")).toHaveTextContent("Ссылка для входа устарела.");
+    });
+
+    it.each([
+      ["RU", "Google подключён.", "Добро пожаловать, Petal Friend"],
+      ["UZ", "Google ulandi.", "Xush kelibsiz, Petal Friend"],
+    ] as const)("welcomes the shopper in %s", async (language, linked, welcome) => {
+      mocks.language = language;
+      window.history.replaceState(
+        null,
+        "",
+        "/auth/callback#link_code=one-time-link&provider=google",
+      );
+      const { unmount } = renderCallback();
+      await waitFor(() =>
+        expect(mocks.showToast).toHaveBeenCalledWith(linked, { tone: "success" }),
+      );
+      unmount();
+
+      window.history.replaceState(
+        null,
+        "",
+        `/auth/callback#code=one-time-login&client_challenge=${challenge}`,
+      );
+      renderCallback();
+      await waitFor(() =>
+        expect(mocks.showToast).toHaveBeenCalledWith(welcome, { tone: "success" }),
+      );
+    });
+
+    it.each([
+      ["RU", "Завершаем безопасное подключение"],
+      ["UZ", "Xavfsiz ulanish yakunlanmoqda"],
+    ] as const)("shows the %s progress heading while exchanging", (language, heading) => {
+      mocks.language = language;
+      mocks.completeOAuth.mockReturnValue(new Promise(() => {}));
+      window.history.replaceState(
+        null,
+        "",
+        `/auth/callback#code=slow-code&client_challenge=${challenge}`,
+      );
+      renderCallback();
+      expect(screen.getByRole("heading", { name: heading })).toBeVisible();
+    });
   });
 });

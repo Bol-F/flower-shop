@@ -1,13 +1,12 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { apiErrorMessage, type ApiCourier, type ApiOrder, type ApiOrderStatus } from "@/lib/api";
+import type { ApiCourier, ApiOrder, ApiOrderStatus } from "@/lib/api";
+import { fill } from "@/lib/i18n";
 import type { Currency } from "@/lib/types";
 import {
   OrderStatusTimeline,
   deliveryMapUrl,
-  formatDateTime,
-  formatDeliveryDate,
   neutralTagClass,
   orderStatusTagClass,
   paymentStatusTagClass,
@@ -26,8 +25,16 @@ import {
   needsStaffDecision,
   nextOrderStatuses,
   staffCancelKind,
-  staffOrderStatuses,
 } from "./orderFilters";
+import {
+  formatStaffDate,
+  formatStaffDateTime,
+  staffErrorMessage,
+  staffMessageText,
+  useStaffText,
+  type StaffCopy,
+  type StaffMessage,
+} from "./staffCopy";
 
 const detailLabelClass = "text-xs font-medium text-stone";
 
@@ -40,25 +47,19 @@ export interface StaffCancelOptions {
   restock?: boolean;
 }
 
-const statusLabel = (status: ApiOrderStatus) =>
-  staffOrderStatuses.find((item) => item.id === status)?.label ?? status;
-
 /** Why an order offers no (or fewer) fulfilment steps, in plain words. */
-function statusNote(order: ApiOrder): string {
-  if (order.status === "delivered") return "Delivered orders are final.";
-  if (order.status === "cancelled") return "Cancelled orders are final.";
+function statusNote(order: ApiOrder, text: StaffCopy["row"]): string {
+  if (order.status === "delivered") return text.deliveredFinal;
+  if (order.status === "cancelled") return text.cancelledFinal;
   const block = fulfillmentBlock(order);
   if (needsStaffDecision(order)) {
-    const what = block === "refunded" ? "was refunded" : "failed";
+    const stuck = block === "refunded" ? text.refundedStuck : text.failedStuck;
     // Before fulfilment the items always return to stock; once started, staff choose.
-    const choice =
-      staffCancelKind(order) === "during" ? " and choose what happens to the flowers" : "";
-    return `The payment ${what}, so this order can't move forward. Cancel it${choice}.`;
+    const cancel = staffCancelKind(order) === "during" ? text.cancelItAndChoose : text.cancelIt;
+    return `${stuck} ${cancel}`;
   }
-  if (block === "unpaid") return "Preparing and delivery unlock once the payment is confirmed.";
-  if (block) {
-    return `The payment ${block === "refunded" ? "was refunded" : "failed"}, so this order can't be prepared.`;
-  }
+  if (block === "unpaid") return text.unpaidBlocked;
+  if (block) return block === "refunded" ? text.refundedBlocked : text.failedBlocked;
   return "";
 }
 
@@ -84,15 +85,17 @@ export default function StaffOrderRow({
   onRemovedWithFocus?: (orderId: number) => void;
 }) {
   const ids = useId();
+  const { language, t } = useStaffText();
+  const text = t.row;
   const articleRef = useRef<HTMLElement>(null);
   const [busy, setBusy] = useState<"status" | "courier" | "cancel" | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<StaffMessage | null>(null);
   // Delivered is final (and may award loyalty points); cancelling needs details.
   const [step, setStep] = useState<"deliver" | "cancel" | null>(null);
   const [reason, setReason] = useState("");
   const [restock, setRestock] = useState<boolean | null>(null);
   const [cancelError, setCancelError] = useState<{
-    message: string;
+    message: StaffMessage;
     field?: "reason" | "restock";
   } | null>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -106,8 +109,9 @@ export default function StaffOrderRow({
 
   const nextStatuses = nextOrderStatuses(order);
   const cancelKind = staffCancelKind(order);
-  const note = statusNote(order);
+  const note = statusNote(order, text);
   const flagged = needsStaffDecision(order);
+  const orderNumber = { id: order.id };
 
   // Layout cleanups run before React removes the row, while focus is still inside it.
   useLayoutEffect(() => {
@@ -135,7 +139,7 @@ export default function StaffOrderRow({
   }, [step]);
 
   function openStep(next: "deliver" | "cancel") {
-    setError("");
+    setError(null);
     setCancelError(null);
     if (next === "cancel") {
       setReason("");
@@ -160,7 +164,7 @@ export default function StaffOrderRow({
 
   async function changeStatus(status: ApiOrderStatus) {
     if (busy) return;
-    setError("");
+    setError(null);
     setBusy("status");
     try {
       await onStatusChange(order.id, status);
@@ -169,7 +173,7 @@ export default function StaffOrderRow({
       setStep(null);
       titleRef.current?.focus();
     } catch (err) {
-      setError(apiErrorMessage(err, `We couldn't update order #${order.id}. Try again.`));
+      setError(staffErrorMessage(err, { key: "updateFailed", values: orderNumber }));
     } finally {
       setBusy(null);
     }
@@ -181,15 +185,12 @@ export default function StaffOrderRow({
     setCancelError(null);
     const trimmed = reason.trim();
     if (cancelKind === "during" && !trimmed) {
-      setCancelError({ message: "Give a reason for cancelling this order.", field: "reason" });
+      setCancelError({ message: { key: "reasonRequired" }, field: "reason" });
       reasonRef.current?.focus();
       return;
     }
     if (cancelKind === "during" && restock === null) {
-      setCancelError({
-        message: "Choose whether the flowers go back to stock or are written off.",
-        field: "restock",
-      });
+      setCancelError({ message: { key: "restockRequired" }, field: "restock" });
       return;
     }
     setBusy("cancel");
@@ -205,7 +206,7 @@ export default function StaffOrderRow({
       titleRef.current?.focus();
     } catch (err) {
       setCancelError({
-        message: apiErrorMessage(err, `We couldn't cancel order #${order.id}. Try again.`),
+        message: staffErrorMessage(err, { key: "cancelFailed", values: orderNumber }),
       });
     } finally {
       setBusy(null);
@@ -213,12 +214,12 @@ export default function StaffOrderRow({
   }
 
   async function changeCourier(courierId: number | null) {
-    setError("");
+    setError(null);
     setBusy("courier");
     try {
       await onCourierChange(order.id, courierId);
     } catch (err) {
-      setError(apiErrorMessage(err, `We couldn't change the courier for order #${order.id}.`));
+      setError(staffErrorMessage(err, { key: "courierFailed", values: orderNumber }));
     } finally {
       setBusy(null);
     }
@@ -235,10 +236,11 @@ export default function StaffOrderRow({
               tabIndex={-1}
               className="font-display text-xl text-ink focus:outline-none"
             >
-              Order #{order.id}
+              {fill(t.common.order, orderNumber)}
             </h3>
             <p className="mt-0.5 text-sm text-stone">
-              {formatDateTime(order.created_at)} · {order.user_username || "Customer"}
+              {formatStaffDateTime(order.created_at, language)} ·{" "}
+              {order.user_username || t.common.customer}
               {order.user_email ? ` (${order.user_email})` : ""}
             </p>
           </div>
@@ -256,49 +258,68 @@ export default function StaffOrderRow({
 
         {flagged && (
           <p className="mt-3 rounded-sm border border-line bg-paper px-3 py-2 text-sm text-ink">
-            <span className="font-semibold">Needs a decision.</span> {note}
+            <span className="font-semibold">{text.needsDecision}</span> {note}
           </p>
         )}
 
-        <OrderStatusTimeline steps={order.status_timeline} />
+        <OrderStatusTimeline steps={order.status_timeline} language={language} />
 
         <dl className="mt-4 grid gap-4 text-sm md:grid-cols-3">
           <div>
-            <dt className={detailLabelClass}>Recipient</dt>
-            <dd className="mt-1 text-ink">{order.recipient_name || "Not provided"}</dd>
+            <dt className={detailLabelClass}>{text.recipient}</dt>
+            <dd className="mt-1 text-ink">{order.recipient_name || text.notProvided}</dd>
             <dd className="text-stone">{order.recipient_phone || order.phone}</dd>
-            {order.call_recipient_before_delivery && (
-              <dd className="text-ink">Call before delivery</dd>
-            )}
+            {order.call_recipient_before_delivery && <dd className="text-ink">{text.callFirst}</dd>}
           </div>
           <div>
-            <dt className={detailLabelClass}>Delivery</dt>
-            <dd className="mt-1 text-ink">{formatDeliveryDate(order.delivery_date)}</dd>
+            <dt className={detailLabelClass}>{text.delivery}</dt>
+            <dd className="mt-1 text-ink">{formatStaffDate(order.delivery_date, language)}</dd>
             <dd className="text-stone">
               {order.delivery_time_slot_display || order.delivery_time_slot}
             </dd>
             <dd className="text-stone">
-              {[order.city_name || "No city", order.delivery_zone?.name || "No zone"].join(", ")}
+              {[
+                order.city_name || t.common.noCity,
+                order.delivery_zone?.name || t.common.noZone,
+              ].join(", ")}
             </dd>
-            <dd className="text-stone">{order.vendor_name || "No florist assigned"}</dd>
-            <dd className="text-stone">Courier: {order.assigned_courier_name || "not assigned"}</dd>
+            <dd className="text-stone">{order.vendor_name || text.noFlorist}</dd>
+            <dd className="text-stone">
+              {order.assigned_courier_name
+                ? fill(text.courierName, { name: order.assigned_courier_name })
+                : text.courierNone}
+            </dd>
             {order.delivery_requires_confirmation && (
-              <dd className="text-ink">Delivery area needs manual confirmation</dd>
+              <dd className="text-ink">{text.manualConfirmation}</dd>
             )}
           </div>
           <div>
-            <dt className={detailLabelClass}>Payment</dt>
+            <dt className={detailLabelClass}>{text.payment}</dt>
             <dd className="mt-1 text-stone">
               {order.payment_method_display}, {order.payment_status_display.toLowerCase()}
             </dd>
-            <dd className="text-stone">Provider: {order.payment_provider || "manual"}</dd>
-            {order.payment_reference && (
-              <dd className="break-all text-stone">Reference: {order.payment_reference}</dd>
-            )}
-            {order.paid_at && <dd className="text-stone">Paid {formatDateTime(order.paid_at)}</dd>}
-            <dd className="mt-1 text-stone">Items {formatPrice(subtotal, currency)}</dd>
             <dd className="text-stone">
-              Delivery {deliveryFee === 0 ? "free" : formatPrice(deliveryFee, currency)}
+              {order.payment_provider
+                ? fill(text.provider, { provider: order.payment_provider })
+                : text.providerManual}
+            </dd>
+            {order.payment_reference && (
+              <dd className="break-all text-stone">
+                {fill(text.reference, { reference: order.payment_reference })}
+              </dd>
+            )}
+            {order.paid_at && (
+              <dd className="text-stone">
+                {fill(text.paidAt, { date: formatStaffDateTime(order.paid_at, language) })}
+              </dd>
+            )}
+            <dd className="mt-1 text-stone">
+              {fill(text.items, { total: formatPrice(subtotal, currency) })}
+            </dd>
+            <dd className="text-stone">
+              {deliveryFee === 0
+                ? text.deliveryFree
+                : fill(text.deliveryFee, { total: formatPrice(deliveryFee, currency) })}
             </dd>
           </div>
         </dl>
@@ -314,14 +335,14 @@ export default function StaffOrderRow({
                 rel="noreferrer"
                 className="font-semibold text-pine underline-offset-4 hover:underline"
               >
-                View on map <span className="sr-only">(opens in a new tab)</span>
+                {text.viewOnMap} <span className="sr-only">{t.common.newTab}</span>
               </a>
             </>
           )}
         </p>
         {order.gift_note && (
           <p className="mt-2 break-words rounded-sm bg-paper px-3 py-2 text-sm text-ink">
-            Card message: {order.gift_note}
+            {fill(text.cardMessage, { note: order.gift_note })}
           </p>
         )}
 
@@ -329,7 +350,7 @@ export default function StaffOrderRow({
           {couriers ? (
             <div className="w-full sm:w-56">
               <label htmlFor={`${ids}-courier`} className="sr-only">
-                Courier for order #{order.id}
+                {fill(text.courierFor, orderNumber)}
               </label>
               <select
                 id={`${ids}-courier`}
@@ -341,11 +362,12 @@ export default function StaffOrderRow({
                 }}
                 className={`${controlClass} cursor-pointer`}
               >
-                <option value="none">No courier</option>
+                <option value="none">{t.common.noCourier}</option>
                 {order.assigned_courier_id != null &&
                   !couriers.some((courier) => courier.id === order.assigned_courier_id) && (
                     <option value={order.assigned_courier_id}>
-                      {order.assigned_courier_name || `Courier ${order.assigned_courier_id}`}
+                      {order.assigned_courier_name ||
+                        fill(t.common.courierNumber, { id: order.assigned_courier_id })}
                     </option>
                   )}
                 {couriers.map((courier) => (
@@ -358,7 +380,7 @@ export default function StaffOrderRow({
           ) : null}
           <div
             role="group"
-            aria-label={`Status for order #${order.id}`}
+            aria-label={fill(text.statusFor, orderNumber)}
             aria-describedby={note && !flagged ? `${ids}-status-note` : undefined}
             className="flex flex-wrap items-center gap-2"
           >
@@ -369,7 +391,7 @@ export default function StaffOrderRow({
               aria-pressed="true"
               className={`${secondaryButtonClass} border-pine text-pine`}
             >
-              {order.status_display || statusLabel(order.status)}
+              {order.status_display || t.orderStatus[order.status]}
             </button>
             {nextStatuses.map((status) => (
               <button
@@ -382,7 +404,7 @@ export default function StaffOrderRow({
                 }
                 className={secondaryButtonClass}
               >
-                {statusLabel(status)}
+                {t.orderStatus[status]}
               </button>
             ))}
             {cancelKind && step !== "cancel" && (
@@ -393,7 +415,7 @@ export default function StaffOrderRow({
                 onClick={() => openStep("cancel")}
                 className={secondaryButtonClass}
               >
-                Cancel order
+                {text.cancelOrder}
               </button>
             )}
           </div>
@@ -411,8 +433,8 @@ export default function StaffOrderRow({
             className="mt-3 grid gap-3 rounded-sm border border-line bg-paper p-4"
           >
             <p id={`${ids}-deliver-text`} className="text-sm text-ink">
-              Mark order #{order.id} as delivered? This can&apos;t be undone.
-              {order.payment_status === "paid" && " The customer earns loyalty points for it."}
+              {fill(text.deliverConfirm, orderNumber)}
+              {order.payment_status === "paid" && ` ${text.deliverPoints}`}
             </p>
             <div className="flex flex-wrap gap-2">
               <button
@@ -422,7 +444,7 @@ export default function StaffOrderRow({
                 onClick={() => void changeStatus("delivered")}
                 className={`${primaryButtonClass} ${busyButtonClass}`}
               >
-                {busy === "status" ? "Saving…" : "Mark as delivered"}
+                {busy === "status" ? text.saving : text.markDelivered}
               </button>
               <button
                 type="button"
@@ -430,7 +452,7 @@ export default function StaffOrderRow({
                 onClick={closeStep}
                 className={`${secondaryButtonClass} ${busyButtonClass}`}
               >
-                Not yet
+                {text.notYet}
               </button>
             </div>
           </div>
@@ -444,13 +466,13 @@ export default function StaffOrderRow({
             className="mt-3 grid gap-3 rounded-sm border border-line bg-paper p-4"
           >
             <p id={`${ids}-cancel-title`} className="text-sm font-semibold text-ink">
-              Cancel order #{order.id}
+              {fill(text.cancelTitle, orderNumber)}
             </p>
             <div>
               <label htmlFor={`${ids}-cancel-reason`} className={labelClass}>
-                Reason{" "}
+                {text.reason}{" "}
                 {cancelKind === "before" && (
-                  <span className="font-normal text-stone">(optional)</span>
+                  <span className="font-normal text-stone">{text.optional}</span>
                 )}
               </label>
               <textarea
@@ -475,7 +497,7 @@ export default function StaffOrderRow({
                   cancelError?.field === "restock" && `${ids}-cancel-error`,
                 )}
               >
-                <legend className={labelClass}>What happens to the flowers?</legend>
+                <legend className={labelClass}>{text.flowersQuestion}</legend>
                 <div className="mt-1.5 grid gap-1">
                   <label className="flex min-h-11 items-center gap-2 text-sm text-ink">
                     <input
@@ -485,7 +507,7 @@ export default function StaffOrderRow({
                       onChange={() => setRestock(true)}
                       className="size-4 accent-pine"
                     />
-                    Return them to stock
+                    {text.restock}
                   </label>
                   <label className="flex min-h-11 items-center gap-2 text-sm text-ink">
                     <input
@@ -495,21 +517,24 @@ export default function StaffOrderRow({
                       onChange={() => setRestock(false)}
                       className="size-4 accent-pine"
                     />
-                    Write them off (already used or damaged)
+                    {text.writeOff}
                   </label>
                 </div>
               </fieldset>
             ) : (
-              <p className="text-sm text-stone">The items go back to stock.</p>
+              <p className="text-sm text-stone">{text.itemsReturn}</p>
             )}
-            <FormError id={`${ids}-cancel-error`} message={cancelError?.message ?? ""} />
+            <FormError
+              id={`${ids}-cancel-error`}
+              message={staffMessageText(cancelError?.message ?? null, language)}
+            />
             <div className="flex flex-wrap gap-2">
               <button
                 type="submit"
                 aria-disabled={busy !== null || undefined}
                 className={`${primaryButtonClass} ${busyButtonClass}`}
               >
-                {busy === "cancel" ? "Cancelling…" : `Cancel order #${order.id}`}
+                {busy === "cancel" ? text.cancelling : fill(text.cancelSubmit, orderNumber)}
               </button>
               <button
                 type="button"
@@ -517,17 +542,17 @@ export default function StaffOrderRow({
                 onClick={closeStep}
                 className={`${secondaryButtonClass} ${busyButtonClass}`}
               >
-                Keep order
+                {text.keepOrder}
               </button>
             </div>
           </form>
         )}
         {busy && (
           <p role="status" className="mt-2 text-sm text-stone">
-            Updating order #{order.id}…
+            {fill(text.updating, orderNumber)}
           </p>
         )}
-        <FormError message={error} className="mt-3" />
+        <FormError message={staffMessageText(error, language)} className="mt-3" />
       </article>
     </li>
   );

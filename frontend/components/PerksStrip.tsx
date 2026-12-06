@@ -23,7 +23,7 @@ const copy = {
     ],
   },
   UZ: {
-    label: "Bloom & Petal'da xarid",
+    label: "Bloom & Petal’da xarid",
     perks: [
       ["Qulay yetkazish", "Buyurtmada mavjud hudud va vaqtni tanlang"],
       ["Sovg‘a uchun", "Qabul qiluvchi va shaxsiy tilakni qo‘shing"],

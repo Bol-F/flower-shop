@@ -2,7 +2,7 @@
 
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { ApiError, type Paged, type SupportMessage } from "@/lib/api";
+import { ApiError, OfflineError, type Paged, type SupportMessage } from "@/lib/api";
 import { ACCOUNT_POLL_INTERVAL_MS } from "@/lib/polling";
 import { openSupportChat } from "@/lib/support";
 import Footer from "./Footer";
@@ -377,3 +377,59 @@ it("focuses the panel for a guest, who has no message box", async () => {
   expect(document.activeElement).toBe(panel);
   expect(within(panel).getByRole("link", { name: /Telegram/ })).toBeTruthy();
 });
+
+it.each([
+  ["EN", "Help: open support chat", /^1 Dec, \d{2}:\d{2}$/],
+  ["RU", "Помощь: открыть чат поддержки", /^1 дек\., \d{2}:\d{2}$/],
+  ["UZ", "Yordam chatini ochish", /^1-dek, \d{2}:\d{2}$/],
+])("dates messages and replies in the %s interface language", async (language, open, date) => {
+  signIn(account(1, "alice"), language);
+  mocks.threads[1] = thread([
+    {
+      ...message(1, "Where is my order?", 0),
+      admin_reply: "On its way.",
+      replied_at: "2026-12-01T09:30:00Z",
+    },
+  ]);
+  render(<SupportChat />);
+  fireEvent.click(screen.getByRole("button", { name: open }));
+  await settle();
+
+  const question = screen.getByText("Where is my order?").parentElement!;
+  const reply = screen.getByText("On its way.").parentElement!;
+  expect(question.lastElementChild?.textContent).toMatch(date);
+  expect(reply.lastElementChild?.textContent).toMatch(date);
+});
+
+it.each([
+  [
+    "EN",
+    "Help: open support chat",
+    "Support chat isn't available right now. Check your connection and try again.",
+  ],
+  [
+    "RU",
+    "Помощь: открыть чат поддержки",
+    "Чат поддержки сейчас недоступен. Проверьте интернет и попробуйте ещё раз.",
+  ],
+  [
+    "UZ",
+    "Yordam chatini ochish",
+    "Yordam chati hozir ishlamayapti. Internet aloqasini tekshirib, qayta urinib ko‘ring.",
+  ],
+])(
+  "tells a %s customer the chat is unreachable in words they can act on",
+  async (language, open, notice) => {
+    signIn(account(1, "alice"), language);
+    mocks.threads[1] = async () => {
+      throw new OfflineError();
+    };
+    render(<SupportChat />);
+    fireEvent.click(screen.getByRole("button", { name: open }));
+    await settle();
+
+    expect(screen.getByText(notice)).toBeTruthy();
+    // Shoppers never see the developer wording of the network error.
+    expect(screen.queryByText(/backend|бэкенд/i)).toBeNull();
+  },
+);

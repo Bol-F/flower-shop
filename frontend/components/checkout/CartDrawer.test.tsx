@@ -40,6 +40,7 @@ vi.mock("leaflet", () => {
   return {
     map: vi.fn(() => map),
     tileLayer: vi.fn(() => ({ addTo: vi.fn() })),
+    control: { zoom: vi.fn(() => ({ addTo: vi.fn() })) },
     divIcon: vi.fn(() => ({})),
     marker: vi.fn(() => ({ addTo: vi.fn().mockReturnThis(), setLatLng: vi.fn() })),
   };

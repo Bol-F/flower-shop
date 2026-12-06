@@ -1,9 +1,11 @@
 import type { ApiOrder, ApiOrderStatus, ApiOrderStatusStep, ApiPaymentStatus } from "@/lib/api";
+import { copy, DATE_LOCALES } from "@/lib/i18n";
+import type { Language } from "@/lib/types";
 
 /* Order presentation shared by the customer history and the staff workspace. */
 
-export function formatDateTime(value: string) {
-  return new Intl.DateTimeFormat(undefined, {
+export function formatDateTime(value: string, language: Language = "EN") {
+  return new Intl.DateTimeFormat(DATE_LOCALES[language], {
     hour: "2-digit",
     minute: "2-digit",
     month: "short",
@@ -11,9 +13,9 @@ export function formatDateTime(value: string) {
   }).format(new Date(value));
 }
 
-export function formatDeliveryDate(value: string | null) {
-  if (!value) return "Date not chosen";
-  return new Intl.DateTimeFormat(undefined, {
+export function formatDeliveryDate(value: string | null, language: Language = "EN") {
+  if (!value) return copy[language].orders.dateNotChosen;
+  return new Intl.DateTimeFormat(DATE_LOCALES[language], {
     month: "short",
     day: "numeric",
     year: "numeric",
@@ -25,11 +27,18 @@ export function deliveryMapUrl(order: ApiOrder) {
   return `https://www.openstreetmap.org/?mlat=${order.delivery_lat}&mlon=${order.delivery_lng}#map=16/${order.delivery_lat}/${order.delivery_lng}`;
 }
 
-export function OrderStatusTimeline({ steps }: { steps: ApiOrderStatusStep[] }) {
+export function OrderStatusTimeline({
+  steps,
+  language = "EN",
+}: {
+  steps: ApiOrderStatusStep[];
+  language?: Language;
+}) {
   if (steps.length === 0) return null;
+  const t = copy[language].orders;
 
   return (
-    <ol className="mt-4 grid gap-x-3 gap-y-2 sm:grid-cols-5" aria-label="Order progress">
+    <ol className="mt-4 grid gap-x-3 gap-y-2 sm:grid-cols-5" aria-label={t.progress}>
       {steps.map((step) => (
         <li
           key={step.id}
@@ -43,7 +52,7 @@ export function OrderStatusTimeline({ steps }: { steps: ApiOrderStatusStep[] }) 
           }`}
         >
           {step.label}
-          {step.completed && !step.active && <span className="sr-only">, done</span>}
+          {step.completed && !step.active && <span className="sr-only">{t.stepDone}</span>}
         </li>
       ))}
     </ol>

@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ApiError, apiErrorMessage, updateProfile, type AuthUser } from "@/lib/api";
-import { languages } from "@/lib/i18n";
+import { copy, fill, languages } from "@/lib/i18n";
 import { useStore } from "@/lib/store";
 import type { Currency, Language } from "@/lib/types";
 import {
@@ -18,9 +18,9 @@ import {
 } from "./ui";
 import { findDeliveryCity, useDeliveryCities } from "./useDeliveryCities";
 
-const currencyOptions: Array<{ id: Currency; label: string }> = [
-  { id: "USD", label: "US dollar ($)" },
-  { id: "UZS", label: "Uzbek so'm" },
+const currencyOptions: Array<{ id: Currency; label: "currencyUsd" | "currencyUzs" }> = [
+  { id: "USD", label: "currencyUsd" },
+  { id: "UZS", label: "currencyUzs" },
 ];
 
 type Field = "username" | "phone" | "city" | "language" | "currency" | "bio" | "address";
@@ -68,6 +68,7 @@ export default function AccountProfileForm({
     setLanguage,
     showToast,
   } = useStore();
+  const t = copy[language].profile;
   const ids = useId();
   const errorId = `${ids}-error`;
   const cityHintId = `${ids}-city-hint`;
@@ -96,10 +97,7 @@ export default function AccountProfileForm({
     setError(null);
 
     if (isCustomer && cityUnavailable) {
-      setError({
-        message: "Choose a delivery city from the list before saving.",
-        fields: ["city"],
-      });
+      setError({ message: t.chooseCity, fields: ["city"] });
       return;
     }
 
@@ -131,7 +129,8 @@ export default function AccountProfileForm({
       setName(updated.username);
       // A header switch used while the request was in flight is newer than this save.
       const now = current.current;
-      if (now.language === before.language) setLanguage(updated.language);
+      const followsSave = now.language === before.language;
+      if (followsSave) setLanguage(updated.language);
       if (isCustomer) {
         if (now.city === before.city) setCity(updated.city);
         if (now.currency === before.currency) setCurrency(updated.currency);
@@ -139,13 +138,12 @@ export default function AccountProfileForm({
       setLanguageDraft(null);
       setCurrencyDraft(null);
       setCityDraft(null);
-      showToast(isCustomer ? "Profile saved" : "Account updated", { tone: "success" });
+      // Worded in the language the page shows from now on.
+      const saved = copy[followsSave ? updated.language : now.language].profile;
+      showToast(isCustomer ? saved.saved : saved.accountUpdated, { tone: "success" });
     } catch (err) {
       setError({
-        message: apiErrorMessage(
-          err,
-          "We couldn't save your details. Check your connection and try again.",
-        ),
+        message: apiErrorMessage(err, t.saveFailed),
         fields: invalidFields(err),
       });
     } finally {
@@ -161,23 +159,19 @@ export default function AccountProfileForm({
     };
   };
 
-  const title = isCustomer ? "Your details" : "Team account";
+  const title = isCustomer ? t.detailsTitle : t.teamTitle;
 
   return (
     <section aria-labelledby={`${ids}-title`} className={panelClass}>
       <h2 id={`${ids}-title`} className={headingClass}>
         {title}
       </h2>
-      <p className="mt-1 text-sm text-stone">
-        {isCustomer
-          ? "Used for your orders and delivery. Your city, language and currency apply after you save."
-          : "How you appear to the team."}
-      </p>
+      <p className="mt-1 text-sm text-stone">{isCustomer ? t.detailsIntro : t.teamIntro}</p>
 
       <form onSubmit={onSubmit} className="mt-5 grid gap-4 sm:grid-cols-2">
         <div>
           <label htmlFor={`${ids}-username`} className={labelClass}>
-            {isCustomer ? "Your name" : "Display name"}
+            {isCustomer ? t.yourName : t.displayName}
           </label>
           <input
             id={`${ids}-username`}
@@ -191,7 +185,7 @@ export default function AccountProfileForm({
 
         <div>
           <label htmlFor={`${ids}-phone`} className={labelClass}>
-            Phone
+            {t.phone}
           </label>
           <input
             id={`${ids}-phone`}
@@ -209,7 +203,7 @@ export default function AccountProfileForm({
         {!isCustomer && (
           <div>
             <label htmlFor={`${ids}-email`} className={labelClass}>
-              Email
+              {t.email}
             </label>
             <input
               id={`${ids}-email`}
@@ -225,7 +219,7 @@ export default function AccountProfileForm({
         {isCustomer && (
           <div>
             <label htmlFor={`${ids}-city`} className={labelClass}>
-              Delivery city
+              {t.city}
             </label>
             <select
               id={`${ids}-city`}
@@ -241,7 +235,7 @@ export default function AccountProfileForm({
             >
               {(cityUnavailable || deliveryCities.status !== "ready") && (
                 <option value={cityChoice} disabled={cityUnavailable}>
-                  {cityUnavailable ? `${cityChoice} (not available)` : cityChoice}
+                  {cityUnavailable ? fill(t.cityNotAvailable, { city: cityChoice }) : cityChoice}
                 </option>
               )}
               {deliveryCities.cities.map((item) => (
@@ -252,12 +246,12 @@ export default function AccountProfileForm({
             </select>
             {cityUnavailable && (
               <p id={cityHintId} className={hintClass}>
-                We don&apos;t deliver to {cityChoice} yet. Choose a city from the list.
+                {fill(t.cityUnsupported, { city: cityChoice })}
               </p>
             )}
             {deliveryCities.status === "error" && (
               <p id={cityHintId} className={hintClass}>
-                We couldn&apos;t load the list of cities, so your city stays as it is.
+                {t.citiesFailed}
               </p>
             )}
           </div>
@@ -265,7 +259,7 @@ export default function AccountProfileForm({
 
         <div>
           <label htmlFor={`${ids}-language`} className={labelClass}>
-            Language
+            {t.language}
           </label>
           <select
             id={`${ids}-language`}
@@ -288,7 +282,7 @@ export default function AccountProfileForm({
         {isCustomer && (
           <div>
             <label htmlFor={`${ids}-currency`} className={labelClass}>
-              Currency
+              {t.currency}
             </label>
             <select
               id={`${ids}-currency`}
@@ -302,7 +296,7 @@ export default function AccountProfileForm({
             >
               {currencyOptions.map((option) => (
                 <option key={option.id} value={option.id}>
-                  {option.label}
+                  {t[option.label]}
                 </option>
               ))}
             </select>
@@ -313,14 +307,14 @@ export default function AccountProfileForm({
           <>
             <div className="sm:col-span-2">
               <label htmlFor={`${ids}-address`} className={labelClass}>
-                Delivery address
+                {t.address}
               </label>
               <textarea
                 id={`${ids}-address`}
                 name="address"
                 autoComplete="street-address"
                 defaultValue={user.address}
-                placeholder="Street, building, apartment"
+                placeholder={t.addressPlaceholder}
                 rows={3}
                 className={`${inputClass} resize-y`}
                 {...fieldProps("address")}
@@ -329,13 +323,13 @@ export default function AccountProfileForm({
 
             <div className="sm:col-span-2">
               <label htmlFor={`${ids}-bio`} className={labelClass}>
-                Notes for florists <span className="font-normal text-stone">(optional)</span>
+                {t.notes} <span className="font-normal text-stone">{t.optional}</span>
               </label>
               <textarea
                 id={`${ids}-bio`}
                 name="bio"
                 defaultValue={user.bio ?? ""}
-                placeholder="Favorite flowers, colors to avoid, allergies"
+                placeholder={t.notesPlaceholder}
                 rows={3}
                 className={`${inputClass} resize-y`}
                 {...fieldProps("bio")}
@@ -348,7 +342,7 @@ export default function AccountProfileForm({
 
         <div className="sm:col-span-2">
           <button type="submit" disabled={saving} className={primaryButtonClass}>
-            {saving ? "Saving…" : "Save changes"}
+            {saving ? t.saving : t.save}
           </button>
         </div>
       </form>

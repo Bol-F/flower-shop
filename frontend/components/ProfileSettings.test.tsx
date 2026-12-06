@@ -35,6 +35,8 @@ const mocks = vi.hoisted(() => ({
   setAccountPassword: vi.fn(),
   beginOAuthSignIn: vi.fn(),
   requestEmailVerification: vi.fn(),
+  repeatOrder: vi.fn(),
+  cancelOrder: vi.fn(),
   leaveFor: vi.fn(),
   staffModuleLoaded: vi.fn(),
   push: vi.fn(),
@@ -67,6 +69,8 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   setAccountPassword: mocks.setAccountPassword,
   beginOAuthSignIn: mocks.beginOAuthSignIn,
   requestEmailVerification: mocks.requestEmailVerification,
+  repeatOrder: mocks.repeatOrder,
+  cancelOrder: mocks.cancelOrder,
 }));
 vi.mock("./account/navigation", () => ({ leaveFor: mocks.leaveFor }));
 // The factory runs only when the module is imported, which shows whether it was downloaded.
@@ -609,10 +613,11 @@ describe("profile details", () => {
     // The header's city and language switches change the store while /profile is open.
     mocks.store = { ...mocks.store, city: "Samarkand", language: "RU" };
     rerender(<ProfileSettings />);
-    expect(screen.getByLabelText("Delivery city")).toHaveValue("Samarkand");
-    expect(screen.getByLabelText("Language")).toHaveValue("RU");
+    // The form now speaks Russian too.
+    expect(screen.getByLabelText(copy.RU.profile.city)).toHaveValue("Samarkand");
+    expect(screen.getByLabelText(copy.RU.profile.language)).toHaveValue("RU");
 
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(screen.getByRole("button", { name: copy.RU.profile.save }));
     await waitFor(() => expect(mocks.updateProfile).toHaveBeenCalledTimes(1));
     expect(mocks.updateProfile.mock.calls[0][0]).toMatchObject({
       city: "Samarkand",
@@ -638,10 +643,10 @@ describe("profile details", () => {
     // Then the header switches the language only.
     mocks.store = { ...mocks.store, language: "RU" };
     rerender(<ProfileSettings />);
-    expect(screen.getByLabelText("Language")).toHaveValue("RU");
-    expect(screen.getByLabelText("Currency")).toHaveValue("UZS");
+    expect(screen.getByLabelText(copy.RU.profile.language)).toHaveValue("RU");
+    expect(screen.getByLabelText(copy.RU.profile.currency)).toHaveValue("UZS");
 
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(screen.getByRole("button", { name: copy.RU.profile.save }));
     await waitFor(() => expect(mocks.updateProfile).toHaveBeenCalledTimes(1));
     expect(mocks.updateProfile.mock.calls[0][0]).toMatchObject({ language: "RU", currency: "UZS" });
   });
@@ -661,7 +666,11 @@ describe("profile details", () => {
 
     await waitFor(() => expect(mocks.store.setUser).toHaveBeenCalled());
     expect(mocks.store.setLanguage).not.toHaveBeenCalled();
-    expect(screen.getByLabelText("Language")).toHaveValue("UZ");
+    expect(screen.getByLabelText(copy.UZ.profile.language)).toHaveValue("UZ");
+    // The confirmation is worded in the language the page keeps showing.
+    expect(mocks.store.showToast).toHaveBeenCalledWith(copy.UZ.profile.saved, {
+      tone: "success",
+    });
   });
 
   it("flags a saved city the shop no longer serves and blocks saving it", async () => {
@@ -1342,5 +1351,319 @@ describe("order history", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("We couldn't load your orders");
     expect(screen.queryByText("No orders yet")).not.toBeInTheDocument();
+  });
+});
+
+describe("account pages in the interface language", () => {
+  const placed = order({
+    id: 51,
+    status_display: "Оплачен",
+    payment_status: "paid",
+    payment_status_display: "Оплачен",
+    paid_at: "2026-12-05T11:00:00Z",
+    status_timeline: [
+      { id: "pending", label: "Оформлен", active: false, completed: true },
+      { id: "confirmed", label: "Подтверждён", active: true, completed: false },
+    ],
+    items: [
+      {
+        id: 1,
+        product: 7,
+        product_name: "Peonies",
+        product_price: "20.00",
+        quantity: 2,
+        subtotal: "40.00",
+      },
+    ],
+    delivery_fee: "3.00",
+    discount_amount: "5.00",
+    loyalty_points_earned: 4,
+    gift_note: "Happy birthday",
+    call_recipient_before_delivery: true,
+    delivery_requires_confirmation: true,
+    delivery_lat: "41.3",
+    delivery_lng: "69.2",
+  });
+  const unpaid = order({ id: 52, delivery_date: null, created_at: "2026-11-30T10:00:00Z" });
+
+  /** The one element whose own text is exactly the given text. */
+  const textOf = (pattern: RegExp) =>
+    screen.getByText(
+      (_, element) => pattern.test(element?.textContent ?? "") && !element?.children.length,
+    );
+
+  it("writes English order dates in English, not in the browser's language", async () => {
+    mocks.fetchOrders.mockResolvedValue([placed]);
+    mocks.store = customerStore();
+    render(<ProfileSettings />);
+
+    expect(await screen.findByRole("heading", { name: "Order #51" })).toBeVisible();
+    expect(textOf(/^Placed 5 Dec, \d{2}:\d{2}$/)).toBeVisible();
+    expect(screen.getByText("6 Dec 2026")).toBeVisible();
+    expect(textOf(/^Paid 5 Dec, \d{2}:\d{2}$/)).toBeVisible();
+    expect(screen.getByText("1 order")).toBeVisible();
+  });
+
+  it("shows the order history in Russian with Russian dates and counts", async () => {
+    mocks.fetchOrders.mockResolvedValue([placed, unpaid]);
+    mocks.store = customerStore({}, { language: "RU" });
+    render(<ProfileSettings />);
+
+    expect(await screen.findByRole("heading", { name: "Заказ №51" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Ваши заказы" })).toBeVisible();
+    expect(screen.getByText("2 заказа")).toBeVisible();
+    expect(textOf(/^Оформлен 5 дек\., \d{2}:\d{2}$/)).toBeVisible();
+    expect(screen.getByText("6 дек. 2026 г.")).toBeVisible();
+    expect(screen.getByText("Дата не выбрана")).toBeVisible();
+    expect(textOf(/^Оплачен 5 дек\., \d{2}:\d{2}$/)).toBeVisible();
+    expect(screen.getByRole("list", { name: "Ход выполнения заказа" })).toHaveTextContent(
+      "Оформлен, выполнено",
+    );
+    expect(screen.getAllByText("Товары: USD 40")).toHaveLength(2);
+    expect(screen.getByText("Доставка: бесплатно")).toBeVisible();
+    expect(screen.getByText("Доставка: USD 3")).toBeVisible();
+    expect(screen.getByText("Скидка: −USD 5")).toBeVisible();
+    expect(screen.getByText("Начислено бонусных баллов: 4")).toBeVisible();
+    expect(screen.getByText("Записка к подарку: Happy birthday")).toBeVisible();
+    expect(screen.getByText("Мы позвоним перед доставкой.")).toBeVisible();
+    expect(screen.getByText("Мы согласуем с вами доставку в этот район.")).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: "Показать на карте (откроется в новой вкладке)" }),
+    ).toBeVisible();
+    expect(screen.getAllByText("Получатель")).toHaveLength(2);
+    expect(screen.getAllByText("Вы")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Продолжить оплату" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Отменить заказ №52" })).toBeVisible();
+    expect(screen.getAllByRole("button", { name: "Повторить заказ" })).toHaveLength(2);
+    expect(document.body).not.toHaveTextContent(
+      /Your orders|Order #|Placed|Recipient|Summary|Order again|Dec/,
+    );
+  });
+
+  it("words order actions in Russian", async () => {
+    mocks.fetchOrders.mockResolvedValue([unpaid]);
+    mocks.repeatOrder.mockResolvedValue({ cart: { total_items: 3 }, added: [], skipped: ["x"] });
+    mocks.cancelOrder.mockResolvedValue({ ...unpaid, status: "cancelled" });
+    mocks.store = customerStore({}, { language: "RU" });
+    render(<ProfileSettings />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Повторить заказ" }));
+    await waitFor(() =>
+      expect(mocks.store.showToast).toHaveBeenCalledWith(
+        "В корзину добавлено товаров: 3. Больше недоступно товаров: 1.",
+        { tone: "warning" },
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Отменить заказ №52" }));
+    await waitFor(() =>
+      expect(mocks.store.showToast).toHaveBeenCalledWith("Заказ №52 отменён", {
+        tone: "success",
+      }),
+    );
+  });
+
+  it("shows the order history in Uzbek with Uzbek dates", async () => {
+    mocks.fetchOrders.mockResolvedValue([placed, unpaid]);
+    mocks.repeatOrder.mockResolvedValue({ cart: { total_items: 2 }, added: [], skipped: [] });
+    mocks.store = customerStore({}, { language: "UZ" });
+    render(<ProfileSettings />);
+
+    expect(await screen.findByRole("heading", { name: "№51 buyurtma" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Buyurtmalaringiz" })).toBeVisible();
+    expect(screen.getByText("2 ta buyurtma")).toBeVisible();
+    expect(textOf(/^Berilgan vaqti: 5-dek, \d{2}:\d{2}$/)).toBeVisible();
+    expect(screen.getByText("6-dek, 2026")).toBeVisible();
+    expect(screen.getByText("Sana tanlanmagan")).toBeVisible();
+    expect(screen.getByText("Yetkazishdan oldin qo‘ng‘iroq qilamiz.")).toBeVisible();
+    expect(screen.getByText("Olingan bonus ballari: 4")).toBeVisible();
+    expect(screen.getByRole("button", { name: "To‘lovni davom ettirish" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Buyurtmani bekor qilish №52" })).toBeVisible();
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Qayta buyurtma berish" })[0]);
+    await waitFor(() =>
+      expect(mocks.store.showToast).toHaveBeenCalledWith("Savatga 2 ta mahsulot qo‘shildi.", {
+        tone: "success",
+      }),
+    );
+    expect(document.body).not.toHaveTextContent(/Your orders|Order #|Placed|Dec|дек/);
+  });
+
+  it.each([
+    ["RU", "Заказов пока нет", "Смотреть букеты", "Не удалось загрузить заказы."],
+    [
+      "UZ",
+      "Hozircha buyurtmalar yo‘q",
+      "Guldastalarni ko‘rish",
+      "Buyurtmalaringizni yuklab bo‘lmadi.",
+    ],
+  ] as const)(
+    "explains an empty or unavailable history in %s",
+    async (language, empty, browse, failed) => {
+      mocks.store = customerStore({}, { language });
+      const { unmount } = render(<ProfileSettings />);
+      expect(await screen.findByText(empty)).toBeVisible();
+      expect(screen.getAllByRole("link", { name: browse }).length).toBeGreaterThan(0);
+      unmount();
+
+      mocks.fetchOrders.mockRejectedValue(new OfflineError());
+      render(<ProfileSettings />);
+      expect(await screen.findByRole("alert")).toHaveTextContent(failed);
+    },
+  );
+
+  it("shows the account header, details, security and connected accounts in Russian", async () => {
+    mocks.fetchOAuthProviders.mockResolvedValue([{ id: "google", enabled: true }]);
+    mocks.store = customerStore({ loyalty_points: 3 }, { language: "RU" });
+    render(<ProfileSettings />);
+
+    expect(await screen.findByText("Заказов пока нет")).toBeVisible();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Здравствуйте, Customer");
+    expect(screen.getByText("3 бонусных балла")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Выйти" })).toBeVisible();
+
+    expect(screen.getByRole("heading", { name: "Ваши данные" })).toBeVisible();
+    expect(screen.getByLabelText("Ваше имя")).toBeVisible();
+    expect(screen.getByLabelText("Телефон")).toBeVisible();
+    expect(screen.getByLabelText("Город доставки")).toBeVisible();
+    expect(screen.getByLabelText("Язык")).toBeVisible();
+    expect(screen.getByRole("option", { name: "Узбекский сум" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Адрес доставки")).toHaveAttribute(
+      "placeholder",
+      "Улица, дом, квартира",
+    );
+    expect(screen.getByLabelText("Пожелания для флористов (необязательно)")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Сохранить изменения" })).toBeVisible();
+
+    expect(screen.getByRole("heading", { name: "Пароль и вход" })).toBeVisible();
+    const passwordForm = screen.getByRole("form", { name: "Сменить пароль" });
+    expect(within(passwordForm).getByLabelText("Текущий пароль")).toBeVisible();
+    expect(within(passwordForm).getByLabelText("Новый пароль")).toBeVisible();
+    expect(within(passwordForm).getByLabelText("Повторите новый пароль")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Выйти на всех устройствах" }));
+    expect(screen.getByRole("button", { name: "Да, выйти везде" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Остаться в аккаунте" })).toBeVisible();
+
+    expect(await screen.findByRole("heading", { name: "Связанные аккаунты" })).toBeVisible();
+    expect(screen.getByText("Не подключён")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Подключить Google" })).toBeEnabled();
+
+    expect(screen.getByRole("heading", { name: "Избранное" })).toBeVisible();
+    expect(screen.getByText("В избранном пока пусто")).toBeVisible();
+  });
+
+  it("shows the account header, details, security and connected accounts in Uzbek", async () => {
+    mocks.fetchOAuthProviders.mockResolvedValue([{ id: "google", enabled: true }]);
+    mocks.store = customerStore({ loyalty_points: 1 }, { language: "UZ" });
+    render(<ProfileSettings />);
+
+    expect(await screen.findByText("Hozircha buyurtmalar yo‘q")).toBeVisible();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Salom, Customer");
+    expect(screen.getByText("1 ta bonus ball")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Ma’lumotlaringiz" })).toBeVisible();
+    expect(screen.getByLabelText("Yetkazib berish shahri")).toBeVisible();
+    expect(screen.getByRole("option", { name: "O‘zbek so‘mi" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "O‘zgarishlarni saqlash" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Parol va kirish" })).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Barcha qurilmalarda akkauntdan chiqish" }),
+    ).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Ulangan akkauntlar" })).toBeVisible();
+    expect(screen.getByText("Ulanmagan")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Sevimlilar" })).toBeVisible();
+    expect(screen.getByText("Hozircha sevimlilar yo‘q")).toBeVisible();
+  });
+
+  it("checks new passwords and confirms a save in Russian", async () => {
+    mocks.updateProfile.mockResolvedValue({ ...customer, language: "RU" });
+    mocks.store = customerStore({}, { language: "RU" });
+    render(<ProfileSettings />);
+    await screen.findByText("Заказов пока нет");
+
+    const form = screen.getByRole("form", { name: "Сменить пароль" });
+    fireEvent.change(within(form).getByLabelText("Текущий пароль"), {
+      target: { value: "old-password" },
+    });
+    fireEvent.change(within(form).getByLabelText("Новый пароль"), {
+      target: { value: "new-password-1" },
+    });
+    fireEvent.change(within(form).getByLabelText("Повторите новый пароль"), {
+      target: { value: "new-password-2" },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: "Сменить пароль" }));
+    expect(await within(form).findByRole("alert")).toHaveTextContent(
+      "Новые пароли не совпадают. Введите один и тот же пароль в оба поля.",
+    );
+    expect(mocks.changePassword).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить изменения" }));
+    await waitFor(() =>
+      expect(mocks.store.showToast).toHaveBeenCalledWith("Профиль сохранён", { tone: "success" }),
+    );
+  });
+
+  it("explains a provider that cannot be disconnected in Uzbek", async () => {
+    mocks.unlinkOAuthProvider.mockRejectedValue(
+      new ApiError(409, { code: "last_login_method", detail: "Server text." }),
+    );
+    mocks.store = customerStore(
+      {
+        has_password: false,
+        social_identities: [{ provider: "google", email: "c@gmail.test", email_verified: true }],
+      },
+      { language: "UZ" },
+    );
+    render(<ProfileSettings />);
+
+    expect(
+      await screen.findByText("Siz Google orqali kirasiz. Bu akkauntda parol yo‘q."),
+    ).toBeVisible();
+    fireEvent.click(await screen.findByRole("button", { name: "Uzish Google" }));
+    expect(
+      screen.getByText("Google akkaunti uzilsinmi? Endi u orqali kira olmaysiz."),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Google akkauntini uzish" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Google — yagona kirish usulingiz. Uni uzishdan oldin boshqa akkauntni ulang.",
+    );
+  });
+
+  it.each([
+    [1, "1 сохранённый букет больше не продаётся."],
+    [3, "3 сохранённых букета больше не продаются."],
+    [5, "5 сохранённых букетов больше не продаются."],
+  ])("counts %i favorite(s) no longer sold with Russian plural forms", async (count, message) => {
+    mocks.store = customerStore({}, { language: "RU" });
+    mocks.store.favorites = Array.from({ length: count }, (_, index) => `gone-${index}`);
+    mocks.fetchProduct.mockRejectedValue(new ApiError(404, { detail: "Not found." }));
+    render(<ProfileSettings />);
+
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Убрать из избранного" })).toBeVisible();
+  });
+
+  it.each([
+    ["RU", "Не удалось загрузить 2 сохранённых букета.", "Попробовать ещё раз"],
+    ["UZ", "2 ta saqlangan guldastani yuklab bo‘lmadi.", "Qayta urinish"],
+  ] as const)(
+    "offers a retry for favorites that did not load in %s",
+    async (language, message, retry) => {
+      mocks.store = customerStore({}, { language });
+      mocks.store.favorites = ["a", "b"];
+      mocks.fetchProduct.mockRejectedValue(new OfflineError());
+      render(<ProfileSettings />);
+
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(message);
+      expect(within(alert).getByRole("button", { name: retry })).toBeVisible();
+    },
+  );
+
+  it.each([
+    ["RU", "Загружаем ваш аккаунт…"],
+    ["UZ", "Akkauntingiz yuklanmoqda…"],
+  ] as const)("announces loading the account in %s", (language, status) => {
+    mocks.store = customerStore({}, { hydrated: false, user: null, language });
+    render(<ProfileSettings />);
+    expect(screen.getByRole("status")).toHaveTextContent(status);
   });
 });

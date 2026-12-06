@@ -60,7 +60,7 @@ const copy = {
     login: "Savol berish uchun kiring",
     sources: "Manbalar",
     privacy:
-      "Savolingiz va ochiq katalog Google'ga yuboriladi. Internet qidiruvi yoqilsa, savolingiz Tavily'ga ham yuboriladi. Shaxsiy yoki to‘lov ma’lumotlarini kiritmang.",
+      "Savolingiz va ochiq katalog Google’ga yuboriladi. Internet qidiruvi yoqilsa, savolingiz Tavily’ga ham yuboriladi. Shaxsiy yoki to‘lov ma’lumotlarini kiritmang.",
     warning: "AI xato qilishi mumkin. Narx, mavjudlik va yetkazishni buyurtma vaqtida tekshiring.",
     unavailable: "Yordamchi hali ishlamayapti. Yordam xizmatimiz guldasta tanlashda yordam beradi.",
     failed: "Maslahat olinmadi. Qayta urinib ko‘ring yoki yordam xizmatiga murojaat qiling.",

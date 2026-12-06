@@ -187,10 +187,10 @@ describe("store reveal after hydration", () => {
 
     await waitFor(() => expect(html.hasAttribute(PREFERENCES_PENDING_ATTRIBUTE)).toBe(false));
     // The page became visible exactly once, and what it showed at that moment
-    // was already Russian with prices in so'm, never the server's English/USD.
+    // was already Russian with prices in сум, never the server's English/USD.
     expect(reveals).toEqual([
       {
-        text: expect.stringMatching(new RegExp(`^true\\|${copy.RU.nav.shop}\\|[\\d ]+ so'm$`)),
+        text: expect.stringMatching(new RegExp(`^true\\|${copy.RU.nav.shop}\\|[\\d ]+ сум$`)),
         lang: "ru",
       },
     ]);

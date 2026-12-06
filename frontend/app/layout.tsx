@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { StoreProvider } from "@/lib/store";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
+import SkipLink from "@/components/SkipLink";
 import SupportChat from "@/components/SupportChat";
 import { PREFERENCES_BOOT_SCRIPT, PREFERENCES_PENDING_STYLE } from "@/lib/preferences";
 import { allowIndexing, privateRobots, siteOrigin } from "@/lib/seo";
@@ -35,12 +36,7 @@ export default function RootLayout({
       </head>
       <body className="flex min-h-full flex-col">
         <StoreProvider>
-          <a
-            href="#main-content"
-            className="sr-only z-[100] bg-card px-4 py-3 font-semibold text-pine focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
-          >
-            Skip to content
-          </a>
+          <SkipLink />
           <Header />
           <div id="main-content" tabIndex={-1} className="min-w-0 flex-1">
             {children}

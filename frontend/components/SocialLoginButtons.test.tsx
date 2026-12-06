@@ -3,10 +3,14 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Language } from "@/lib/types";
 import SocialLoginButtons from "./SocialLoginButtons";
 
 const fetchOAuthProviders = vi.fn();
 const beginOAuthSignIn = vi.fn();
+const store = vi.hoisted(() => ({ language: "EN" as Language }));
+
+vi.mock("@/lib/store", () => ({ useStore: () => store }));
 
 vi.mock("@/lib/api", () => ({
   fetchOAuthProviders: () => fetchOAuthProviders(),
@@ -27,6 +31,7 @@ describe("SocialLoginButtons", () => {
   beforeEach(() => {
     fetchOAuthProviders.mockReset();
     beginOAuthSignIn.mockReset();
+    store.language = "EN";
     fetchOAuthProviders.mockResolvedValue([
       { id: "google", enabled: true },
       { id: "github", enabled: true },
@@ -129,5 +134,46 @@ describe("SocialLoginButtons", () => {
     await waitFor(() => expect(fetchOAuthProviders).toHaveBeenCalledTimes(2));
     expect(await screen.findByRole("button", { name: /continue with google/i })).toBeEnabled();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["RU", "Войти через Google", "или по электронной почте", "Открываем страницу входа…"],
+    ["UZ", "Google orqali kirish", "yoki elektron pochta orqali", "Kirish sahifasi ochilmoqda…"],
+  ] as const)("offers the providers in %s", async (language, google, divider, opening) => {
+    store.language = language;
+    render(<SocialLoginButtons onNavigate={() => undefined} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: google }));
+    expect(screen.getByText(divider)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: opening })).toBeDisabled();
+    expect(screen.queryByText(/continue with|or use email/i)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["RU", "Не удалось начать вход. Попробуйте ещё раз."],
+    ["UZ", "Kirishni boshlab bo‘lmadi. Qayta urinib ko‘ring."],
+  ] as const)("words a sign-in that could not start in %s", async (language, message) => {
+    store.language = language;
+    render(
+      <SocialLoginButtons
+        onNavigate={() => {
+          throw "not an Error";
+        }}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /Google/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  });
+
+  it.each([
+    ["RU", "Сейчас не удаётся проверить вход через другие сервисы.", "Повторить"],
+    ["UZ", "Hozir boshqa xizmatlar orqali kirishni tekshirib bo‘lmadi.", "Qayta urinish"],
+  ] as const)("reports a discovery outage in %s", async (language, message, retry) => {
+    store.language = language;
+    fetchOAuthProviders.mockRejectedValueOnce(new Error("offline"));
+    render(<SocialLoginButtons onNavigate={() => undefined} />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(screen.getByRole("button", { name: retry })).toBeVisible();
   });
 });

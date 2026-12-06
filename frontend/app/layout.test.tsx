@@ -6,6 +6,8 @@ import RootLayout from "./layout";
 
 vi.mock("@/lib/store", () => ({
   StoreProvider: ({ children }: { children: ReactNode }) => children,
+  // The server renders the default language; the store follows the saved one after hydration.
+  useStore: () => ({ language: "EN" }),
 }));
 vi.mock("@/components/Header", () => ({ default: () => null }));
 vi.mock("@/components/Footer", () => ({ default: () => null }));
@@ -26,6 +28,11 @@ describe("root layout", () => {
     // The style must exist before the script can mark the page pending.
     expect(head.indexOf("<style>")).toBeLessThan(head.indexOf("<script>"));
     expect(markup.indexOf("</head>")).toBeLessThan(markup.indexOf("<body"));
+  });
+
+  it("starts the body with the skip link, in the server's English", () => {
+    expect(markup).toContain('<a href="#main-content"');
+    expect(markup).toContain(">Skip to content</a>");
   });
 
   it("keeps the script inline under the CSP's 'unsafe-inline', without a nonce", () => {

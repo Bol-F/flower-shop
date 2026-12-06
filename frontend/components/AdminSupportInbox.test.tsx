@@ -107,7 +107,13 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   nextId = 1000;
   mocks.rows = [];
-  mocks.store = { user: staff(1), hydrated: true, setUser: vi.fn(), setName: vi.fn() };
+  mocks.store = {
+    user: staff(1),
+    hydrated: true,
+    language: "EN",
+    setUser: vi.fn(),
+    setName: vi.fn(),
+  };
   mocks.fetchAdminMessagesPage.mockImplementation(async (params) => serveAdminPage(params));
   // The pre-fix inbox read one page of 100; served too so these tests describe behaviour.
   mocks.fetchAdminSupportMessages.mockImplementation(async () =>
