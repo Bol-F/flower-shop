@@ -3,7 +3,7 @@
 Delivery branch `feat/production-architecture`. The first pass started from
 `461170e`. The December 5 pass started from `0439cc0`.
 
-**Assessment: STAGING READY.** Every local gate passes on the final tree:
+**Assessment: STAGING READY.** The December 5 verification covered
 - both backend suites;
 - Django's deployment checks with synthetic production-shaped settings;
 - the frontend checks and production build;
@@ -24,6 +24,66 @@ It is not yet a production candidate, for two reasons:
   JWTs kept in `localStorage`.
 
 Live settlement and refunds need their own sign-off.
+
+## December 19 release verification
+
+The release includes dependency patches (`7e8d41e`), language and reorder
+corrections (`21b0ede`), and accessibility and browser checks (`c4fcb6c`).
+The release target is `main`. Staging sign-off remains outstanding.
+
+- [x] Review the translation changes against the current account, staff and
+  OAuth entry points. The server supplies time slots and timeline labels.
+  Customer history refreshes when the language changes and defers that read
+  during payment or cancellation. Staff requests supersede earlier requests
+  for the same page in another language. Both have delayed-response tests.
+- [x] Clear OAuth fragments immediately and wait for saved preferences before
+  sending the single-use exchange. Local tests verify the Russian and Uzbek
+  request headers for sign-in and linking.
+- [x] Count the quantities added by a reorder independently of products already
+  in the cart. Report skipped products even if nothing could be reordered.
+- [x] Move Help into the header. Support and account disclosures restore
+  keyboard focus on Escape. Checkout fields use the stronger control border.
+- [x] Update Django within 5.2 LTS and patch the two development copies of
+  `semver`. A clean install with `npm ci` reported zero vulnerabilities. The
+  isolated Python environment went from 15 Django advisories on 5.2.17 to
+  zero known advisories on 5.2.20 with `pip-audit --path`.
+- [x] Verify the compiled storefront against a fresh Django 5.2.20 fixture.
+  Chrome showed `M12` in Uzbek on the first pass. The shared formatter now
+  supplies Uzbek month names for account, staff, review and support dates.
+  The repeat run verified the rendered date as well as the payment label.
+  See the [browser captures](SCREENSHOTS.md).
+
+| Local check | December 19 result |
+| --- | --- |
+| `pytest -q` | 1,217 passed, 28 skipped on SQLite |
+| `pytest -q --ds=config.settings.test_postgres` | 1,243 passed, 2 skipped on PostgreSQL 18.4. Each engine reported nine deprecation warnings. |
+| `ruff check .` and `ruff format --check .` | Passed, 227 formatted files |
+| `manage.py check`, `makemigrations --check --dry-run`, `check --deploy --settings=config.settings.production --fail-level WARNING` | Passed with isolated settings and synthetic deployment values. No migration needed. |
+| `bandit -r apps config -x tests,migrations -ll` | Five flags. Three Click test signatures, one protocol signature and one HTTP call with a bounded timeout. See [review](SECURITY.md). |
+| `npm test -- --maxWorkers=2` | 733 passed across 47 files |
+| `npx tsc --noEmit`, `npm run lint`, `npm run format:check`, `npm run build` | Passed on the final frontend, including the product retry focus change. |
+| `npm run test:e2e:production` | Passed. No document overflow at 320, 360, 375, 390, 768, 1024, 1440 or 1920 px. No axe violations on home or checkout in the configured checks. |
+
+The browser run covered keyboard focus, catalog search and filtering, product
+detail, sign-in, quantity changes, delivery, invalid and 100% promotions,
+test payment, order history in three languages, customer isolation and staff
+support. It blocked external origins. Live provider acceptance remains pending.
+
+Lighthouse 13.7.0 measured the compiled homepage on loopback in one mobile
+lab run. Performance scored 92, accessibility 100 and best practices 100.
+SEO scored 66 because the local build intentionally disallows indexing.
+LCP was 2.37 s, CLS 0.002 and total blocking time 296 ms. Lighthouse warned
+about slow CPU calibration. Field INP and field Core Web Vitals are unavailable.
+The page transferred 216,111 bytes in 12 script requests. The build emitted
+1,207,421 raw JavaScript bytes across 28 chunks, up 144,615 bytes from the
+December 5 build across the intervening changes. The SQL comparison below
+belongs to the December 5 benchmark.
+
+The web and professional design orchestrators guided the source review,
+specialist assignments and responsive checks. React Best Practices informed
+the request lifecycle. Frontend Testing Debugging and Verification Before
+Completion guided the browser checks and repeat runs. The Browser plugin was
+unavailable, so the repository's Playwright harness ran against local Chrome.
 
 ## Milestones
 
@@ -213,18 +273,11 @@ customers.
 - Deploy the backend and run its migrations before the frontend: the new
   storefront expects session ids, `email_verified` and the `needs_decision`
   filter. Render does not deploy on push.
-- Every Vercel deployment since December 2 has stopped with "Resource
-  provisioning failed" before the build starts. The same build passes locally
-  and in CI, so this needs the Vercel project or account checked.
+- The December 5 review recorded Vercel "Resource provisioning failed"
+  errors before build startup. Confirm provisioning on the next authorized
+  staging rollout.
 
 ### Content and language
-- Labels that the server words (order status, payment method, time slot, the
-  status timeline) keep the old language after a language switch until the
-  page reloads (account order history) or the next poll (staff workspace, up
-  to 15 seconds). The staff copy already has code-keyed tables for these.
-- The OAuth callback's exchange can run before the saved language reaches the
-  API client, so a server-worded sign-in error may follow the browser's
-  language instead of the interface language.
 - Remaining Russian admin wording from the review (slug hint, base price
   unit, show/hide wording for products, payment reference, "№" in email
   subjects) and Django's own untranslated Uzbek admin strings, such as the

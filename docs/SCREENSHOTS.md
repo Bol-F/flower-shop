@@ -1,12 +1,14 @@
 # Product screenshots
 
-## December storefront review
+## December 19 storefront review
 
 | View | Baseline at `461170e` | Updated storefront |
 | --- | --- | --- |
 | Desktop homepage | [Before](screenshots/review-before-desktop.png) | [After](screenshots/review-desktop.png) |
 | Mobile homepage | [Before](screenshots/review-before-mobile.png) | [After](screenshots/review-mobile.png) |
+| Tablet homepage | — | [768 × 900](screenshots/review-tablet.png) |
 | Mobile checkout | — | [Two bouquets, delivery details, and delivery zone](screenshots/review-checkout.png) |
+| Paid order | — | [Russian](screenshots/review-order-RU.png) and [Uzbek](screenshots/review-order-UZ.png) |
 
 The baseline used the bundled demo catalog. The updated views were captured
 by `npm run test:e2e:production` (desktop at 1440 × 980, mobile at 390 × 900)
