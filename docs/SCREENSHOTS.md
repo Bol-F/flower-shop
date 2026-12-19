@@ -1,21 +1,24 @@
 # Product screenshots
 
-## December 19 storefront review
+## Floral studio redesign
 
-| View | Baseline at `461170e` | Updated storefront |
+| View | Baseline at `b1cfaa9` | Updated storefront |
 | --- | --- | --- |
-| Desktop homepage | [Before](screenshots/review-before-desktop.png) | [After](screenshots/review-desktop.png) |
-| Mobile homepage | [Before](screenshots/review-before-mobile.png) | [After](screenshots/review-mobile.png) |
+| Desktop homepage | [Before](https://github.com/Bol-F/flower-shop/blob/b1cfaa9/docs/screenshots/review-desktop.png) | [After](screenshots/review-desktop.png) |
+| Mobile homepage | [Before](https://github.com/Bol-F/flower-shop/blob/b1cfaa9/docs/screenshots/review-mobile.png) | [After](screenshots/review-mobile.png) |
 | Tablet homepage | — | [768 × 900](screenshots/review-tablet.png) |
+| Mobile product | — | [Opening a bouquet after closing the cart](screenshots/review-product-mobile.png) |
 | Mobile checkout | — | [Two bouquets, delivery details, and delivery zone](screenshots/review-checkout.png) |
 | Paid order | — | [Russian](screenshots/review-order-RU.png) and [Uzbek](screenshots/review-order-UZ.png) |
 
-The baseline used the bundled demo catalog. The updated views were captured
+The earlier demo is available for [desktop](screenshots/review-before-desktop.png)
+and [mobile](screenshots/review-before-mobile.png). The product view comes from
+a separate 375px Playwright navigation check. The other updated views were captured
 by `npm run test:e2e:production` (desktop at 1440 × 980, mobile at 390 × 900)
 against the compiled build, the synthetic Django catalog, and a disposable
 customer account. The address and phone in the checkout view are synthetic
-fixture values. The [verification report](PRODUCTION_READINESS.md) gives the
-viewport and accessibility results for the same flow.
+fixture values. See the [design system](DESIGN_SYSTEM.md) for the typography,
+responsive layout and control behavior.
 
 ## Earlier demo gallery
 

@@ -4,6 +4,11 @@ import { describe, expect, it, vi } from "vitest";
 import { PREFERENCES_BOOT_SCRIPT, PREFERENCES_PENDING_STYLE } from "@/lib/preferences";
 import RootLayout from "./layout";
 
+// Next replaces localFont calls during compilation. Vitest renders the raw layout.
+vi.mock("next/font/local", () => ({
+  default: ({ variable }: { variable: string }) => ({ variable }),
+}));
+
 vi.mock("@/lib/store", () => ({
   StoreProvider: ({ children }: { children: ReactNode }) => children,
   // The server renders the default language; the store follows the saved one after hydration.
@@ -11,7 +16,6 @@ vi.mock("@/lib/store", () => ({
 }));
 vi.mock("@/components/Header", () => ({ default: () => null }));
 vi.mock("@/components/Footer", () => ({ default: () => null }));
-vi.mock("@/components/SupportChat", () => ({ default: () => null }));
 
 describe("root layout", () => {
   const markup = renderToStaticMarkup(

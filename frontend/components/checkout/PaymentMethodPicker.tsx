@@ -46,9 +46,9 @@ export default function PaymentMethodPicker({
               aria-pressed={active}
               disabled={!option.enabled}
               onClick={() => onSelect(option.id)}
-              className={`flex min-h-11 w-full items-start gap-3 rounded-sm border px-3 py-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+              className={`flex min-h-11 w-full items-start gap-3 rounded-md border px-3 py-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
                 active
-                  ? "border-pine bg-mint/60 ring-1 ring-pine"
+                  ? "border-pine bg-mint/70 ring-1 ring-pine"
                   : "border-line bg-card hover:border-pine"
               }`}
             >

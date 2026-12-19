@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { CartIcon } from "../icons";
 import type { CartCopy } from "./checkoutText";
 import { CHECKOUT_ERROR_ID } from "./checkoutErrors";
 import { errorBox, primaryButton, secondaryButton, textButton } from "./ui";
@@ -27,11 +28,12 @@ export default function EmptyCart({
 }: Props) {
   const message = checkoutError || syncError;
   return (
-    <div className="py-10 text-center">
-      <p className="font-display text-xl text-pinedeep">
+    <div className="my-auto py-10 text-center">
+      <CartIcon className="mx-auto mb-5 size-9 text-pine" />
+      <p className="font-display text-2xl text-pinedeep">
         {loading ? text.syncingTitle : text.emptyTitle}
       </p>
-      <p className="mt-2 text-sm text-stone" aria-live="polite">
+      <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-stone" aria-live="polite">
         {loading ? text.syncing : text.empty}
       </p>
       {message && (
@@ -56,9 +58,9 @@ export default function EmptyCart({
           </button>
         )}
         {!loading && (
-          <a href="#catalog" onClick={onClose} className={primaryButton}>
+          <Link href="/#catalog" onClick={onClose} className={primaryButton}>
             {text.browse}
-          </a>
+          </Link>
         )}
       </div>
     </div>

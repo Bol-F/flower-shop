@@ -19,7 +19,7 @@ interface Props {
   onClose: () => void;
 }
 
-const panel = "mt-4 border border-line bg-card p-4";
+const panel = "mt-5 rounded-md border border-line bg-card p-4";
 
 export default function OrderConfirmation({
   text,
@@ -48,7 +48,7 @@ export default function OrderConfirmation({
 
   return (
     <div className="mt-4">
-      <div role="status" className="border-b border-line pb-4">
+      <div role="status" className="rounded-md bg-mint/70 p-5">
         <p ref={headingRef} tabIndex={-1} className="font-display text-2xl text-pinedeep">
           {fill(text.order, { id: createdOrder.id })}
         </p>
@@ -61,7 +61,9 @@ export default function OrderConfirmation({
           </span>
         </p>
         {reference && (
-          <p className="mt-2 text-xs text-stone">{fill(text.paymentReference, { reference })}</p>
+          <p className="mt-2 break-all text-xs text-stone">
+            {fill(text.paymentReference, { reference })}
+          </p>
         )}
       </div>
 

@@ -8,7 +8,8 @@ import { activeCities, findServedCity } from "@/lib/cities";
 import { copy, fill, languages } from "@/lib/i18n";
 import { subscribeAccountPoll } from "@/lib/polling";
 import { useStore } from "@/lib/store";
-import { CartIcon, ChevronIcon, MenuIcon, PinIcon, UserIcon } from "./icons";
+import { CartIcon, ChevronIcon, CloseIcon, MenuIcon, PinIcon, UserIcon } from "./icons";
+import BotanicalIcon from "./BotanicalIcon";
 import SupportChat from "./SupportChat";
 
 const CartDrawer = dynamic(() => import("./checkout/CartDrawer"), { ssr: false });
@@ -17,12 +18,12 @@ function LanguageSwitch() {
   const { language, setLanguage } = useStore();
 
   return (
-    <div className="relative inline-flex items-center rounded-full bg-blush text-sm font-extrabold text-raspberry transition focus-within:ring-2 focus-within:ring-blossomdeep/30 hover:bg-blushdeep">
+    <div className="relative inline-flex items-center rounded-sm text-sm font-medium text-pine focus-within:ring-2 focus-within:ring-pine hover:bg-mint">
       <select
         value={language}
         onChange={(event) => setLanguage(event.target.value as typeof language)}
         aria-label={copy[language].nav.language}
-        className="h-10 cursor-pointer appearance-none bg-transparent py-2 pl-3.5 pr-8 outline-none"
+        className="h-11 cursor-pointer appearance-none bg-transparent py-2 pl-3.5 pr-8 outline-none"
       >
         {languages.map((item) => (
           <option key={item.id} value={item.id}>
@@ -65,14 +66,14 @@ function CitySwitch({ className = "" }: { className?: string }) {
 
   return (
     <div
-      className={`relative inline-flex items-center rounded-full border border-line bg-card text-sm font-bold text-ink/75 transition focus-within:border-blossomdeep focus-within:ring-2 focus-within:ring-blossomdeep/20 hover:border-blossomdeep/50 ${className}`}
+      className={`relative inline-flex items-center rounded-sm text-sm font-medium text-pine focus-within:ring-2 focus-within:ring-pine hover:bg-mint ${className}`}
     >
       <PinIcon className="pointer-events-none absolute left-3 size-4 text-blossomdeep" />
       <select
         value={served?.name ?? city}
         onChange={(event) => setCity(event.target.value)}
         aria-label={copy[language].nav.deliveryCity}
-        className="h-10 w-full cursor-pointer appearance-none bg-transparent py-2 pl-9 pr-8 outline-none"
+        className="h-11 w-full max-w-48 cursor-pointer appearance-none bg-transparent py-2 pl-9 pr-8 outline-none"
       >
         {unserved && (
           <option value={city} disabled>
@@ -148,7 +149,7 @@ function AccountMenu({ displayName, isStaff, unreadCount, onSignOut }: AccountMe
         <span className="grid size-7 place-items-center rounded-full bg-blossomdeep text-xs font-extrabold text-white shadow-glow">
           {initial || <UserIcon className="size-4" />}
         </span>
-        <span className="max-w-28 truncate">{displayName}</span>
+        <span className="max-w-24 truncate">{displayName}</span>
         <ChevronIcon className={`size-3.5 transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
 
@@ -212,6 +213,26 @@ export default function Header() {
   const t = copy[language].nav;
   const [cartOpen, setCartOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const header = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    function dismiss(event: PointerEvent) {
+      if (!(event.target instanceof Node) || !header.current?.contains(event.target))
+        setMenuOpen(false);
+    }
+    function closeMenu() {
+      setMenuOpen(false);
+    }
+    const desktop = window.matchMedia?.("(min-width: 1024px)");
+    desktop?.addEventListener("change", closeMenu);
+    document.addEventListener("pointerdown", dismiss);
+    return () => {
+      desktop?.removeEventListener("change", closeMenu);
+      document.removeEventListener("pointerdown", dismiss);
+    };
+  }, [menuOpen]);
   const [adminUnreadCount, setAdminUnreadCount] = useState(0);
 
   const badgeCount = hydrated ? cartCount : 0;
@@ -249,46 +270,73 @@ export default function Header() {
 
   return (
     <header
-      className={`sticky top-0 border-b border-line bg-paper ${cartOpen ? "z-[70]" : "z-40"}`}
+      ref={header}
+      onKeyDown={(event) => {
+        if (menuOpen && event.key === "Escape") {
+          setMenuOpen(false);
+          menuButton.current?.focus();
+        }
+      }}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setMenuOpen(false);
+      }}
+      className={`sticky top-0 border-b border-line bg-paper text-pine ${cartOpen ? "z-[70]" : "z-40"}`}
     >
-      <div className="mx-auto flex h-[66px] max-w-[1440px] min-w-0 items-center gap-2 px-4 sm:gap-5 sm:px-8 lg:px-12">
-        <Link href="/" className="min-w-0 shrink">
-          <span className="block font-display text-[clamp(1.3rem,6vw,2rem)] leading-tight tracking-tight text-pinedeep">
-            Bloom &amp; Petal
-          </span>
-        </Link>
-
-        <nav className="ml-auto hidden items-center gap-2 text-base font-bold text-ink/80 lg:flex">
+      <div className="studio-width grid h-16 grid-cols-[1fr_auto_1fr] items-center lg:h-[78px]">
+        <button
+          ref={menuButton}
+          type="button"
+          aria-label={t.openMenu}
+          aria-expanded={menuOpen}
+          aria-controls={menuOpen ? "mobile-navigation" : undefined}
+          onClick={() => setMenuOpen(!menuOpen)}
+          className="-ml-2 grid size-11 place-items-center rounded-sm hover:bg-mint lg:hidden"
+        >
+          {menuOpen ? <CloseIcon className="size-6" /> : <MenuIcon className="size-6" />}
+        </button>
+        <nav className="-ml-3 hidden items-center gap-4 text-sm font-medium lg:flex xl:gap-7">
+          <CitySwitch />
           {!isStaff && (
             <Link
               href="/#catalog"
-              className="rounded-full px-3 py-2 transition hover:bg-blush hover:text-blossomdeep"
+              className="border-l border-line pl-6 hover:underline underline-offset-4"
             >
               {t.shop}
             </Link>
           )}
-          {isSignedIn ? (
-            <AccountMenu
-              displayName={displayName}
-              isStaff={isStaff}
-              unreadCount={visibleAdminUnreadCount}
-              onSignOut={signOut}
-            />
-          ) : hydrated ? (
-            <Link
-              href="/profile?mode=login"
-              className="flex items-center gap-2 rounded-full bg-blossomdeep px-4 py-2 text-sm font-extrabold text-white transition hover:bg-raspberry"
-            >
-              <UserIcon className="size-4" />
-              {t.login}
-            </Link>
-          ) : null}
-          <CitySwitch />
-          <LanguageSwitch />
         </nav>
-
-        <div className="ml-auto flex shrink-0 items-center gap-1.5 lg:ml-0">
+        <Link
+          href="/"
+          onClick={() => setMenuOpen(false)}
+          className="flex items-center gap-2 whitespace-nowrap font-display text-[clamp(1.35rem,6.2vw,2rem)] leading-none tracking-[-0.035em] text-pinedeep lg:text-[2.25rem]"
+        >
+          <BotanicalIcon id="brand" className="hidden size-9 sm:block" />
+          <span>
+            Bloom <i>&amp;</i> Petal
+          </span>
+        </Link>
+        <div className="-mr-2 flex items-center justify-self-end gap-0 sm:gap-2 lg:gap-3">
           <SupportChat />
+          <div className="hidden items-center gap-2 lg:flex">
+            <LanguageSwitch />
+            <span aria-hidden="true" className="h-5 border-l border-line" />
+            {isSignedIn ? (
+              <AccountMenu
+                displayName={displayName}
+                isStaff={isStaff}
+                unreadCount={visibleAdminUnreadCount}
+                onSignOut={signOut}
+              />
+            ) : hydrated ? (
+              <Link
+                href="/profile?mode=login"
+                className="flex min-h-11 items-center gap-2 rounded-sm px-2 text-sm font-medium hover:bg-mint"
+              >
+                <UserIcon className="size-5" />
+                {t.login}
+              </Link>
+            ) : null}
+          </div>
           {!isStaff && (
             <div className="relative">
               <button
@@ -297,7 +345,10 @@ export default function Header() {
                 aria-expanded={cartOpen}
                 aria-haspopup="dialog"
                 aria-controls={cartOpen ? "cart-dialog" : undefined}
-                onClick={() => setCartOpen(!cartOpen)}
+                onClick={() => {
+                  setMenuOpen(false);
+                  setCartOpen(!cartOpen);
+                }}
                 className={`relative grid size-11 place-items-center text-ink transition hover:bg-mint hover:text-pine ${
                   cartOpen ? "bg-blush text-blossomdeep" : ""
                 }`}
@@ -315,22 +366,15 @@ export default function Header() {
               {cartOpen && <CartDrawer onClose={() => setCartOpen(false)} />}
             </div>
           )}
-
-          <button
-            type="button"
-            aria-label={t.openMenu}
-            aria-expanded={menuOpen}
-            onClick={() => setMenuOpen(!menuOpen)}
-            className="grid size-11 place-items-center text-pine transition hover:bg-mint lg:hidden"
-          >
-            <MenuIcon className="size-6" />
-          </button>
         </div>
       </div>
 
       {menuOpen && (
-        <div className="border-t border-line bg-card px-5 py-4 shadow-soft lg:hidden">
-          <nav className="mx-auto flex max-w-[1480px] flex-col gap-3 text-base font-bold">
+        <div
+          id="mobile-navigation"
+          className="absolute inset-x-0 top-full max-h-[calc(100dvh-4rem)] overflow-y-auto border-y border-line bg-paper px-5 py-4 shadow-lift lg:hidden"
+        >
+          <nav className="mx-auto flex max-w-[1480px] flex-col gap-3 text-base font-medium">
             {!isStaff && (
               <Link
                 href="/#catalog"
@@ -388,7 +432,7 @@ export default function Header() {
               <Link
                 href="/profile#favorites"
                 onClick={() => setMenuOpen(false)}
-                className="flex items-center gap-2 rounded-2xl px-3 py-2 transition hover:bg-blush sm:hidden"
+                className="flex items-center gap-2 rounded-2xl px-3 py-2 transition hover:bg-blush "
               >
                 <UserIcon className="size-5" />
                 {t.favorites}

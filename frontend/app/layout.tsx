@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import localFont from "next/font/local";
 import { StoreProvider } from "@/lib/store";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
@@ -6,6 +7,22 @@ import SkipLink from "@/components/SkipLink";
 import { PREFERENCES_BOOT_SCRIPT, PREFERENCES_PENDING_STYLE } from "@/lib/preferences";
 import { allowIndexing, privateRobots, siteOrigin } from "@/lib/seo";
 import "./globals.css";
+
+const display = localFont({
+  src: [
+    { path: "./fonts/cormorant-garamond-latin-600-normal.woff2", style: "normal" },
+    { path: "./fonts/cormorant-garamond-latin-600-italic.woff2", style: "italic" },
+  ],
+  variable: "--studio-display",
+  adjustFontFallback: false,
+});
+
+const sans = localFont({
+  src: "./fonts/dm-sans-latin-wght-normal.woff2",
+  weight: "100 1000",
+  variable: "--studio-sans",
+  adjustFontFallback: false,
+});
 
 export const metadata: Metadata = {
   metadataBase: siteOrigin ? new URL(siteOrigin) : undefined,
@@ -25,7 +42,7 @@ export default function RootLayout({
     <html
       lang="en"
       data-scroll-behavior="smooth"
-      className="h-full antialiased"
+      className={`${display.variable} ${sans.variable} h-full antialiased`}
       suppressHydrationWarning
     >
       <head>

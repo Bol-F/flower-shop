@@ -368,9 +368,21 @@ function SupportChatWidget() {
           setOpen(true);
           setFocusRequest((count) => count + 1);
         }}
-        className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full px-2 text-sm font-bold text-pine hover:bg-mint sm:px-3"
+        className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-sm text-sm font-medium text-pine hover:bg-mint lg:px-2"
       >
-        {open ? t.close : t.help}
+        <span className="hidden lg:inline">{open ? t.close : t.help}</span>
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.65"
+          strokeLinejoin="round"
+          className="size-[21px] lg:hidden"
+        >
+          <path d="M4 17a9 9 0 1 1 5 3.5L3 22z" />
+          <path strokeLinecap="round" strokeWidth="2.4" d="M8 12h.01M12 12h.01M16 12h.01" />
+        </svg>
       </button>
       {open && (
         <section

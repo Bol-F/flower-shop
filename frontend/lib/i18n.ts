@@ -98,8 +98,9 @@ export const copy = {
       staffBadge: "Staff",
     },
     hero: {
-      title: "Flowers for the moments that matter",
-      text: "Discover bouquets from local flower studios and arrange delivery in Tashkent.",
+      title: "Flowers for",
+      secondLine: "every occasion",
+      text: "Choose a bouquet from a local florist and have it delivered in {city}.",
       primary: "Shop flowers",
     },
     cart: {
@@ -264,6 +265,7 @@ export const copy = {
       },
     },
     catalog: {
+      searchShort: "Search",
       search: "Search bouquets",
       title: "Bouquets in {city}",
       count: "options from local flower studios",
@@ -397,6 +399,12 @@ export const copy = {
         "We couldn't refresh this bouquet. Checkout will confirm the latest price and availability.",
     },
     categories: {
+      "flower-boxes": "Flower boxes",
+      lilies: "Lilies",
+      "premium-gifts": "Premium gifts",
+      sunflowers: "Sunflowers",
+      tulips: "Tulips",
+      "wedding-flowers": "Wedding flowers",
       roses: "Roses",
       mono: "Mono bouquets",
       box: "Flowers in box",
@@ -769,8 +777,9 @@ export const copy = {
       staffBadge: "Персонал",
     },
     hero: {
-      title: "Цветы для важных моментов",
-      text: "Выбирайте букеты местных цветочных студий и оформляйте доставку по Ташкенту.",
+      title: "Цветы для",
+      secondLine: "любого повода",
+      text: "Выберите букет у местного флориста. Город доставки — {city}.",
       primary: "Смотреть букеты",
     },
     cart: {
@@ -936,6 +945,7 @@ export const copy = {
       },
     },
     catalog: {
+      searchShort: "Поиск",
       search: "Поиск букетов",
       title: "Букеты: {city}",
       count: "вариантов от локальных цветочных студий",
@@ -1069,6 +1079,12 @@ export const copy = {
         "Не удалось обновить данные букета. Актуальные цену и наличие подтвердим при оформлении заказа.",
     },
     categories: {
+      "flower-boxes": "Цветы в коробке",
+      lilies: "Лилии",
+      "premium-gifts": "Премиум-подарки",
+      sunflowers: "Подсолнухи",
+      tulips: "Тюльпаны",
+      "wedding-flowers": "Свадебные цветы",
       roses: "Розы",
       mono: "Монобукеты",
       box: "Цветы в коробке",
@@ -1447,8 +1463,9 @@ export const copy = {
       staffBadge: "Xodim",
     },
     hero: {
-      title: "Muhim lahzalar uchun gullar",
-      text: "Mahalliy gul studiyalarining guldastalarini tanlang va Toshkent bo‘ylab yetkazib berishni rasmiylashtiring.",
+      title: "Har bir lahza",
+      secondLine: "uchun gullar",
+      text: "Mahalliy gulchilardan guldasta tanlang. Yetkazib berish shahri — {city}.",
       primary: "Guldastalarni ko‘rish",
     },
     cart: {
@@ -1617,6 +1634,7 @@ export const copy = {
       },
     },
     catalog: {
+      searchShort: "Qidirish",
       search: "Guldastalarni qidirish",
       title: "Guldastalar: {city}",
       count: "ta variant mahalliy gul studiyalaridan",
@@ -1750,6 +1768,12 @@ export const copy = {
         "Guldasta ma’lumotlarini yangilab bo‘lmadi. Narx va mavjudlik buyurtma berishda tasdiqlanadi.",
     },
     categories: {
+      "flower-boxes": "Qutidagi gullar",
+      lilies: "Liliyalar",
+      "premium-gifts": "Maxsus sovg‘alar",
+      sunflowers: "Kungaboqarlar",
+      tulips: "Lolalar",
+      "wedding-flowers": "To‘y gullari",
       roses: "Atirgullar",
       mono: "Mono guldastalar",
       box: "Qutidagi gullar",

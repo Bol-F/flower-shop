@@ -30,7 +30,9 @@ assert.ok(methods.every((option) => ["cash", "test"].includes(option.provider)))
 
 (async () => {
   const browser = await chromium.launch({
-    channel: process.env.FLOWER_QA_BROWSER ?? "chrome",
+    ...(process.env.FLOWER_QA_BROWSER_PATH
+      ? { executablePath: process.env.FLOWER_QA_BROWSER_PATH }
+      : { channel: process.env.FLOWER_QA_BROWSER ?? "chrome" }),
     headless: true,
   });
   const blockedOrigins = new Set();
@@ -98,13 +100,21 @@ assert.ok(methods.every((option) => ["cash", "test"].includes(option.provider)))
     const widths = [];
     for (const width of [320, 360, 375, 390, 768, 1024, 1440, 1920]) {
       await page.setViewportSize({ width, height: 900 });
-      widths.push([width, await page.evaluate(() => document.documentElement.scrollWidth)]);
+      const documentWidth = await page.evaluate(async () => {
+        await new Promise(requestAnimationFrame);
+        await document.fonts.ready;
+        return document.documentElement.scrollWidth;
+      });
+      widths.push([width, documentWidth]);
       if (width === 390) await page.screenshot({ path: path.join(artifacts, "mobile.png") });
       if (width === 768) await page.screenshot({ path: path.join(artifacts, "tablet.png") });
     }
     assert.deepEqual(axeHome, []);
-    assert.ok(widths.every(([viewport, document]) => viewport === document));
     console.log(JSON.stringify({ axeHome, widths }));
+    assert.deepEqual(
+      widths.filter(([viewport, actual]) => viewport !== actual),
+      [],
+    );
     await page.setViewportSize({ width: 320, height: 700 });
     const help = page.getByRole("button", { name: "Help: open support chat" });
     await help.focus();
@@ -117,6 +127,13 @@ assert.ok(methods.every((option) => ["cash", "test"].includes(option.provider)))
     await chat.waitFor({ state: "hidden" });
     assert.ok(await help.evaluate((button) => button === document.activeElement));
     trace.push("mobile Help panel and keyboard focus restoration");
+    const menu = page.getByRole("button", { name: "Open menu" });
+    await menu.click();
+    await page.getByRole("link", { name: "Sign in", exact: true }).first().waitFor();
+    await page.keyboard.press("Escape");
+    assert.equal(await menu.getAttribute("aria-expanded"), "false");
+    assert.ok(await menu.evaluate((button) => button === document.activeElement));
+    trace.push("mobile navigation and Escape");
     await page.setViewportSize({ width: 1440, height: 980 });
     const cart = () => page.getByRole("button", { name: /^Cart \(/ });
     await cart().focus();
@@ -139,6 +156,17 @@ assert.ok(methods.every((option) => ["cash", "test"].includes(option.provider)))
       /^Cart \(/,
     );
     trace.push("keyboard modal open, focus, escape, restoration");
+    const stock = catalog.getByRole("checkbox", { name: "In stock" });
+    const cards = catalog.locator("article");
+    const totalCards = await cards.count();
+    await stock.focus();
+    await page.keyboard.press("Space");
+    assert.ok(await stock.isChecked());
+    assert.ok((await cards.count()) > 0);
+    assert.equal(await catalog.getByText("Out of stock", { exact: true }).count(), 0);
+    await page.keyboard.press("Space");
+    assert.equal(await cards.count(), totalCards);
+    trace.push("keyboard stock filter and reset");
     await page.getByRole("searchbox", { name: "Search bouquets" }).fill("rose");
     assert.ok((await catalog.locator("article").count()) > 0);
     assert.ok(
@@ -154,6 +182,8 @@ assert.ok(methods.every((option) => ["cash", "test"].includes(option.provider)))
     await detail.click();
     await page.waitForURL(/\/product\//);
     assert.ok(await page.locator("main h1").textContent());
+    await page.waitForFunction(() => window.scrollY === 0);
+    await page.screenshot({ path: path.join(artifacts, "product.png") });
     trace.push("live catalog, search, filter, product");
     await page.goto(base + "/profile?mode=login");
     await page.locator('input[type="email"]').fill("qa-buyer@example.test");

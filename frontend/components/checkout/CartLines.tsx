@@ -23,7 +23,7 @@ interface Props {
 }
 
 const stepButton =
-  "grid size-11 place-items-center text-pine transition-colors hover:bg-field disabled:cursor-not-allowed disabled:text-stone/50 disabled:hover:bg-transparent";
+  "grid size-11 place-items-center rounded-md text-pine transition-colors hover:bg-field disabled:cursor-not-allowed disabled:text-stone/50 disabled:hover:bg-transparent";
 
 export default function CartLines({
   lines,
@@ -44,7 +44,7 @@ export default function CartLines({
   };
 
   return (
-    <ul className="divide-y divide-line border-b border-line">
+    <ul className="shrink-0 divide-y divide-line border-b border-line">
       {lines.map(({ product, qty }) => {
         const href = `/product/${product.slug ?? product.id}`;
         // Snapshots refresh from the server cart, so this reflects current stock.
@@ -54,19 +54,19 @@ export default function CartLines({
         const stockShort = limit === availableStock(product) && limit < MAX_CART_LINE_QUANTITY;
         const noticeId = `cart-line-${product.id}-stock`;
         return (
-          <li key={product.id} className="flex gap-3 py-3">
+          <li key={product.id} className="flex gap-3 py-5 sm:gap-4">
             <Link
               href={href}
               onClick={followLink}
               tabIndex={-1}
               aria-hidden="true"
-              className="relative block size-14 shrink-0 overflow-hidden rounded-sm"
+              className="relative grid h-24 w-20 shrink-0 place-items-center overflow-hidden rounded-md sm:h-28 sm:w-24"
               style={{ background: product.palette.backdrop }}
             >
               {product.image ? (
                 <img src={product.image} alt="" className="h-full w-full object-cover" />
               ) : (
-                <BouquetArt palette={product.palette} className="mx-auto h-12" />
+                <BouquetArt palette={product.palette} className="mx-auto w-full" />
               )}
             </Link>
             <div className="min-w-0 flex-1">
@@ -74,19 +74,19 @@ export default function CartLines({
                 href={href}
                 onClick={followLink}
                 aria-disabled={disabled || undefined}
-                className="line-clamp-2 break-words font-display text-base leading-snug text-pinedeep underline-offset-4 hover:underline"
+                className="line-clamp-2 break-words font-display text-xl leading-snug text-pinedeep underline-offset-4 hover:underline"
               >
                 {product.name}
               </Link>
-              <p className="mt-0.5 text-sm font-semibold tabular-nums text-ink">
+              <p className="mt-1 text-sm font-semibold tabular-nums text-pine">
                 {formatPrice(product.price * qty, currency)}
               </p>
-              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                 <div
                   role="group"
                   aria-label={fill(text.quantity, { name: product.name })}
                   aria-describedby={shortBy ? noticeId : undefined}
-                  className="inline-flex items-center rounded-sm border border-line"
+                  className="inline-flex items-center rounded-md border border-line bg-paper"
                 >
                   <button
                     type="button"

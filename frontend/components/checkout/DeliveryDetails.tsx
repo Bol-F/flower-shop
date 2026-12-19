@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import { useEffect, useRef } from "react";
 import type { ApiDeliveryZone } from "@/lib/api";
 import type { DeliveryTimeSlot } from "@/lib/delivery";
 import type { DeliveryMapValue } from "../DeliveryMapPicker";
@@ -43,17 +44,21 @@ export default function DeliveryDetails({
   pricingStatus,
   invalid,
 }: Props) {
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    headingRef.current?.focus();
+  }, []);
   const errorFor = (field: CheckoutField) =>
     invalid(field) ? { "aria-invalid": true, "aria-describedby": CHECKOUT_ERROR_ID } : {};
 
   return (
-    <section aria-labelledby="checkout-delivery-title" className="grid gap-4">
-      <h3 id="checkout-delivery-title" className={sectionTitle}>
+    <section aria-labelledby="checkout-delivery-title" className="grid min-w-0 gap-4">
+      <h3 ref={headingRef} tabIndex={-1} id="checkout-delivery-title" className={sectionTitle}>
         {text.delivery}
       </h3>
 
       <div>
-        <div className="flex flex-wrap items-center justify-between gap-x-3">
+        <div className="-mt-2 flex flex-wrap items-center justify-between gap-x-3">
           <label htmlFor="checkout-address" className={fieldLabel}>
             {text.address}
           </label>

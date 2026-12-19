@@ -88,7 +88,7 @@ describe("product card", () => {
     expect(bar()).toHaveClass("opacity-100");
     expect(screen.getByRole("link", { name: `View ${product.name}` })).toHaveAttribute(
       "href",
-      `/product/${product.slug}`,
+      `/product/${product.slug}#top`,
     );
   });
 });

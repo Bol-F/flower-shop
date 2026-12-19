@@ -486,6 +486,25 @@ describe("account switch", () => {
 });
 
 describe("cart view", () => {
+  it("links an empty cart back to the catalog from any route", () => {
+    mockStore({ cartCount: 0, cartLines: [] });
+    render(<CartDrawer onClose={onClose} />);
+    expect(screen.getByRole("link", { name: copy.EN.cart.browse }).getAttribute("href")).toBe(
+      "/#catalog",
+    );
+  });
+
+  it("moves focus into delivery and back to the checkout trigger", async () => {
+    await openCheckout();
+    expect(document.activeElement).toBe(
+      screen.getByRole("heading", { name: copy.EN.checkout.delivery }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: copy.EN.checkout.back }));
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: copy.EN.cart.checkout }),
+    );
+  });
+
   it("labels the pre-delivery amount as a subtotal and lets names wrap", () => {
     render(<CartDrawer onClose={onClose} />);
 

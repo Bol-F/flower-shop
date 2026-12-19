@@ -22,7 +22,7 @@ interface Props {
 }
 
 const checkboxRow = "flex min-h-11 cursor-pointer items-center gap-3 text-sm text-ink";
-const checkbox = "size-4 shrink-0 accent-pine";
+const checkbox = "size-5 shrink-0 accent-pine";
 
 /** Gift recipient and the courier note. */
 export default function RecipientDetails({ text, value, onChange, invalid }: Props) {
@@ -30,7 +30,10 @@ export default function RecipientDetails({ text, value, onChange, invalid }: Pro
     invalid(field) ? { "aria-invalid": true, "aria-describedby": CHECKOUT_ERROR_ID } : {};
 
   return (
-    <section aria-labelledby="checkout-recipient-title" className="grid gap-3">
+    <section
+      aria-labelledby="checkout-recipient-title"
+      className="grid min-w-0 gap-3 border-t border-line pt-6"
+    >
       <div>
         <h3 id="checkout-recipient-title" className={sectionTitle}>
           {text.recipient}

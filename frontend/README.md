@@ -158,12 +158,16 @@ npm run test:e2e:production
 ```
 
 This test serves the build on loopback for one browser run and closes the
-listener afterward. Both browser modes restrict requests to the fixture API
+listener afterward. The default browser is Chrome. To use an installed
+Chromium headless shell, set `FLOWER_QA_BROWSER_PATH` to its trusted local
+executable. This overrides the `FLOWER_QA_BROWSER` channel.
+Both browser modes restrict requests to the fixture API
 and storefront. Use a fresh fixture database for each independent run so the
 expected stock is available.
 
 The smoke test measures document width at 320, 360, 375, 390, 768, 1024,
-1440 and 1920 CSS pixels. It exercises Help, account and cart keyboard
+1440 and 1920 CSS pixels after font loading. It exercises the mobile menu,
+stock filter, product navigation, Help, account and cart keyboard
 navigation, card checkout with the test provider, a fully discounted order,
 customer isolation and staff access. After paying the test order, it switches
 the open account page through Russian, Uzbek and English and verifies both

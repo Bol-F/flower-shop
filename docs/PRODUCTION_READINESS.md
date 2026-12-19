@@ -25,7 +25,33 @@ It is not yet a production candidate, for two reasons:
 
 Live settlement and refunds need their own sign-off.
 
-## December 19 release verification
+## Storefront redesign after b1cfaa9
+
+The [gallery](SCREENSHOTS.md) compares the storefront before and after the
+[design changes](DESIGN_SYSTEM.md). Vitest passed 736 tests in 47 files.
+After a mobile check exposed retained scroll on product navigation, bouquet
+links gained an explicit top destination. The 9 catalog and card tests,
+production build, ESLint, Prettier and compiled browser flow passed again.
+
+Chromium measured matching document and viewport widths at 320, 360, 375,
+390, 768, 1024, 1440 and 1920 CSS pixels. Axe reported no violations on
+the homepage or checkout. The isolated run used synthetic orders, test
+payments and a fully discounted checkout. It covered keyboard navigation,
+the stock filter, localized order history and staff access boundaries.
+
+| Lighthouse mobile on loopback | Previous | Redesign | Final build |
+| --- | ---: | ---: | ---: |
+| Performance | 92 | 88 | 95 |
+| LCP | 2.37 s | 2.83 s | 2.51 s |
+| CLS | 0.002 | 0 | 0.002 |
+| Total blocking time | 296 ms | 328 ms | 171 ms |
+| Script transfer | 216,111 B | 219,147 B | 219,150 B |
+
+Both new runs scored 100 for accessibility and best practices and 66 for
+SEO with indexing disabled locally. The final run flagged slow CPU calibration.
+LCP exceeded the 2.5 s target in both runs. Field metrics remain unavailable.
+
+## December 19 release verification before redesign
 
 The release includes dependency patches (`7e8d41e`), language and reorder
 corrections (`21b0ede`), and accessibility and browser checks (`c4fcb6c`).

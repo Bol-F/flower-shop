@@ -190,15 +190,15 @@ describe("product reviews", () => {
     expect(await screen.findByText("14 reviews")).toBeInTheDocument();
   });
 
-  it("still says there are no reviews after a successful empty load", async () => {
+  it("announces the empty review state once after a successful load", async () => {
     vi.mocked(fetchProductSocial).mockResolvedValue(
       summary({ rating_average: null, rating_count: 0, reviews: [] }),
     );
     render(<ProductReviews productId="rose" />);
 
     expect(
-      await screen.findAllByText("No reviews yet — be the first to share yours."),
-    ).toHaveLength(2);
+      await screen.findByText("No reviews yet — be the first to share yours."),
+    ).toHaveAttribute("role", "status");
     expect(screen.queryByText("Ratings are unavailable right now.")).not.toBeInTheDocument();
   });
 

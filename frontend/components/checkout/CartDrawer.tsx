@@ -6,7 +6,7 @@ import { apiErrorMessage } from "@/lib/api";
 import { calculateDeliveryFee } from "@/lib/delivery";
 import { usePriceFormatter, useStore } from "@/lib/store";
 import type { DeliveryMapValue } from "../DeliveryMapPicker";
-import { CloseIcon } from "../icons";
+import { ArrowRightIcon, CloseIcon } from "../icons";
 import CartLines from "./CartLines";
 import {
   CHECKOUT_ERROR_ID,
@@ -47,6 +47,8 @@ function CartDrawerPanel({ onClose }: Props) {
   const formatPrice = usePriceFormatter();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const checkoutButtonRef = useRef<HTMLButtonElement>(null);
+  const returningToCart = useRef(false);
   const {
     cartLines,
     cartCount,
@@ -142,7 +144,15 @@ function CartDrawerPanel({ onClose }: Props) {
     setCheckoutOpen(true);
   }
 
+  useEffect(() => {
+    if (!checkoutOpen && returningToCart.current) {
+      returningToCart.current = false;
+      checkoutButtonRef.current?.focus();
+    }
+  }, [checkoutOpen]);
+
   function closeCheckout() {
+    returningToCart.current = true;
     setError(null);
     setCheckoutOpen(false);
   }
@@ -263,6 +273,8 @@ function CartDrawerPanel({ onClose }: Props) {
     </>
   );
 
+  // The store portals its fixed toast into the dialog. Reserve a row below
+  // the scrolling body so it cannot cover a field or the order button.
   return (
     <dialog
       ref={dialogRef}
@@ -284,218 +296,226 @@ function CartDrawerPanel({ onClose }: Props) {
         )
           requestClose();
       }}
-      className={`fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-dvh w-full max-w-none overflow-x-hidden overflow-y-auto overscroll-contain border-l border-line bg-card px-4 py-4 text-ink shadow-lift backdrop:bg-ink/35 sm:px-6 sm:py-5 ${
+      className={`fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-dvh w-full max-w-none flex-col overflow-hidden bg-card p-0 text-ink shadow-lift backdrop:bg-pinedeep/45 open:flex [&>.fixed]:static [&>.fixed]:shrink-0 [&>.fixed:has(button)]:pb-4 ${
         checkoutOpen
           ? showMapPicker
-            ? "sm:w-[min(58rem,calc(100vw-2rem))]"
-            : "sm:w-[min(54rem,calc(100vw-2rem))]"
+            ? "sm:w-[min(66rem,calc(100vw-2rem))]"
+            : "sm:w-[min(62rem,calc(100vw-2rem))]"
           : submission.createdOrder
             ? "sm:w-[min(30rem,calc(100vw-2rem))]"
-            : "sm:w-[min(24rem,calc(100vw-2rem))]"
+            : "sm:w-[min(28rem,calc(100vw-2rem))]"
       }`}
     >
-      <div className="flex items-center justify-between gap-3 border-b border-line pb-3">
-        <h2 id="cart-title" className="font-display text-2xl text-pinedeep">
+      <div className="flex shrink-0 items-center gap-3 border-b border-line bg-paper px-4 py-3 sm:px-7 sm:py-4">
+        <h2 id="cart-title" className="font-display text-3xl tracking-tight text-pinedeep">
           {cartText.title}
         </h2>
+        {cartCount > 0 && !submission.createdOrder && (
+          <span className="text-sm text-stone" aria-live="polite">
+            {itemCount(language, cartCount, cartText.items)}
+          </span>
+        )}
         <button
           ref={closeButtonRef}
           type="button"
           aria-label={cartText.close}
           disabled={submission.submitting}
           onClick={requestClose}
-          className="grid size-11 place-items-center rounded-sm text-ink transition-colors hover:bg-field disabled:cursor-wait disabled:opacity-50"
+          className="ml-auto grid size-11 shrink-0 place-items-center rounded-full text-ink transition-colors hover:bg-field disabled:cursor-wait disabled:opacity-50"
         >
           <CloseIcon className="size-5" />
         </button>
       </div>
 
-      {submission.createdOrder ? (
-        <OrderConfirmation
-          text={t.confirmation}
-          createdOrder={submission.createdOrder}
-          createdPayment={submission.createdPayment}
-          testPaying={submission.testPaying}
-          paymentPreparing={submission.paymentPreparing}
-          testPayError={submission.paymentError}
-          onPayTestOrder={submission.payCreatedTestOrder}
-          onRetryPayment={submission.retryPayment}
-          onClose={onClose}
-        />
-      ) : cartLines.length === 0 ? (
-        <EmptyCart
-          text={cartText}
-          loading={cartLoading}
-          signedIn={Boolean(user)}
-          syncError={cartError}
-          checkoutError={errorText}
-          onRetrySync={() => void reloadCart()}
-          onClose={onClose}
-        />
-      ) : (
-        <>
-          <CartLines
-            lines={cartLines}
-            text={cartText}
-            currency={currency}
-            formatPrice={formatPrice}
-            onQuantityChange={setCartQty}
-            onRemove={removeFromCart}
-            onNavigate={requestClose}
-            disabled={submission.submitting}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-7">
+        {submission.createdOrder ? (
+          <OrderConfirmation
+            text={t.confirmation}
+            createdOrder={submission.createdOrder}
+            createdPayment={submission.createdPayment}
+            testPaying={submission.testPaying}
+            paymentPreparing={submission.paymentPreparing}
+            testPayError={submission.paymentError}
+            onPayTestOrder={submission.payCreatedTestOrder}
+            onRetryPayment={submission.retryPayment}
+            onClose={onClose}
           />
+        ) : cartLines.length === 0 ? (
+          <EmptyCart
+            text={cartText}
+            loading={cartLoading}
+            signedIn={Boolean(user)}
+            syncError={cartError}
+            checkoutError={errorText}
+            onRetrySync={() => void reloadCart()}
+            onClose={onClose}
+          />
+        ) : (
+          <>
+            <CartLines
+              lines={cartLines}
+              text={cartText}
+              currency={currency}
+              formatPrice={formatPrice}
+              onQuantityChange={setCartQty}
+              onRemove={removeFromCart}
+              onNavigate={requestClose}
+              disabled={submission.submitting}
+            />
 
-          {!checkoutOpen ? (
-            <>
-              <div className="mt-4">
-                <div className="flex items-baseline justify-between gap-3">
-                  <span className="text-sm text-stone">{cartText.subtotal}</span>
-                  <span className="font-display text-xl text-pinedeep">
-                    {formatPrice(total, currency)}
+            {!checkoutOpen ? (
+              <div className="mt-auto pt-6">
+                <div className="rounded-md bg-paper p-4">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span className="text-sm text-stone">{cartText.subtotal}</span>
+                    <span className="text-xl font-semibold tabular-nums text-pinedeep">
+                      {formatPrice(total, currency)}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-sm text-stone">{cartText.deliveryAtCheckout}</p>
+                </div>
+                {messageBlock}
+                {user ? (
+                  <button
+                    type="button"
+                    ref={checkoutButtonRef}
+                    onClick={openCheckout}
+                    disabled={cartLoading || cartSyncBlocked}
+                    className={`mt-4 w-full ${primaryButton}`}
+                  >
+                    {cartText.checkout}
+                    <ArrowRightIcon className="ml-3 size-4 shrink-0" />
+                  </button>
+                ) : (
+                  <Link
+                    href="/profile?mode=login"
+                    onClick={onClose}
+                    className={`mt-4 w-full ${primaryButton}`}
+                  >
+                    {cartText.signInToCheckout}
+                  </Link>
+                )}
+              </div>
+            ) : (
+              <form
+                onSubmit={onCheckout}
+                className="grid gap-x-10 gap-y-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(20rem,.85fr)]"
+              >
+                <div className="flex items-baseline justify-end gap-3 border-b border-line py-3 lg:col-span-2">
+                  <span className="text-sm text-stone">
+                    {cartText.total}{" "}
+                    <span className="text-xl font-semibold tabular-nums text-pinedeep">
+                      {formattedTotal}
+                    </span>
                   </span>
                 </div>
-                <p className="mt-1 text-xs text-stone">{cartText.deliveryAtCheckout}</p>
-              </div>
-              {messageBlock}
-              {user ? (
-                <button
-                  type="button"
-                  onClick={openCheckout}
-                  disabled={cartLoading || cartSyncBlocked}
-                  className={`mt-4 w-full ${primaryButton}`}
-                >
-                  {cartText.checkout}
-                </button>
-              ) : (
-                <Link
-                  href="/profile?mode=login"
-                  onClick={onClose}
-                  className={`mt-4 w-full ${primaryButton}`}
-                >
-                  {cartText.signInToCheckout}
-                </Link>
-              )}
-            </>
-          ) : (
-            <form
-              onSubmit={onCheckout}
-              className="mt-4 grid gap-x-8 gap-y-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(18rem,.75fr)]"
-            >
-              <div className="flex items-baseline justify-between gap-3 border-b border-line pb-3 lg:col-span-2">
-                <span className="text-sm text-stone">
-                  {itemCount(language, cartCount, cartText.items)}
-                </span>
-                <span className="text-sm text-stone">
-                  {cartText.total}{" "}
-                  <span className="font-display text-xl text-pinedeep">{formattedTotal}</span>
-                </span>
-              </div>
 
-              <div className="grid min-w-0 content-start gap-8">
-                <DeliveryDetails
-                  text={t}
-                  location={location}
-                  onLocationChange={setLocation}
-                  showMap={showMapPicker}
-                  onToggleMap={() => setShowMapPicker((open) => !open)}
-                  phone={phone}
-                  onPhoneChange={setPhone}
-                  schedule={schedule}
-                  zones={zones}
-                  selectedZone={selectedZone}
-                  onZoneChange={setSelectedZoneId}
-                  pricingStatus={deliveryConfig ? "ready" : deliveryFailure ? "error" : "loading"}
-                  invalid={invalid}
-                />
-                <RecipientDetails
-                  text={t}
-                  value={recipient}
-                  onChange={(patch) => setRecipient((current) => ({ ...current, ...patch }))}
-                  invalid={invalid}
-                />
-              </div>
+                <div className="grid min-w-0 content-start gap-8">
+                  <DeliveryDetails
+                    text={t}
+                    location={location}
+                    onLocationChange={setLocation}
+                    showMap={showMapPicker}
+                    onToggleMap={() => setShowMapPicker((open) => !open)}
+                    phone={phone}
+                    onPhoneChange={setPhone}
+                    schedule={schedule}
+                    zones={zones}
+                    selectedZone={selectedZone}
+                    onZoneChange={setSelectedZoneId}
+                    pricingStatus={deliveryConfig ? "ready" : deliveryFailure ? "error" : "loading"}
+                    invalid={invalid}
+                  />
+                  <RecipientDetails
+                    text={t}
+                    value={recipient}
+                    onChange={(patch) => setRecipient((current) => ({ ...current, ...patch }))}
+                    invalid={invalid}
+                  />
+                </div>
 
-              <div className="grid min-w-0 content-start gap-6 lg:sticky lg:top-0 lg:self-start">
-                <PaymentMethodPicker
-                  text={t}
-                  options={payment.options}
-                  selectedId={selectedPayment?.id ?? payment.selectedId}
-                  onSelect={payment.select}
-                  loading={payment.loading}
-                  unavailable={payment.unavailable}
-                  invalid={invalid("payment")}
-                />
+                <div className="grid min-w-0 content-start gap-5 border-t border-line pt-6 lg:sticky lg:top-4 lg:self-start lg:border-t-0 lg:pt-0">
+                  <PaymentMethodPicker
+                    text={t}
+                    options={payment.options}
+                    selectedId={selectedPayment?.id ?? payment.selectedId}
+                    onSelect={payment.select}
+                    loading={payment.loading}
+                    unavailable={payment.unavailable}
+                    invalid={invalid("payment")}
+                  />
 
-                <PromoCodeField
-                  text={t}
-                  value={promo.code}
-                  onChange={(code) => {
-                    promo.change(code);
-                    setError(null);
-                  }}
-                  onApply={() => void onApplyPromo()}
-                  loading={promo.loading}
-                  appliedCode={promo.appliedCode}
-                  invalid={invalid("promo")}
-                />
+                  <PromoCodeField
+                    text={t}
+                    value={promo.code}
+                    onChange={(code) => {
+                      promo.change(code);
+                      setError(null);
+                    }}
+                    onApply={() => void onApplyPromo()}
+                    loading={promo.loading}
+                    appliedCode={promo.appliedCode}
+                    invalid={invalid("promo")}
+                  />
 
-                <OrderSummary
-                  cartText={cartText}
-                  text={t}
-                  currency={currency}
-                  formatPrice={formatPrice}
-                  subtotal={total}
-                  deliveryFee={deliveryFee}
-                  deliveryFailed={Boolean(deliveryFailure)}
-                  zoneName={selectedZone?.name ?? null}
-                  promoDiscount={promo.discount}
-                  paymentLabel={
-                    noPaymentExpected || !selectedPayment
-                      ? null
-                      : paymentOptionText(selectedPayment, t).label
-                  }
-                  formattedTotal={formattedTotal}
-                />
+                  <OrderSummary
+                    cartText={cartText}
+                    text={t}
+                    currency={currency}
+                    formatPrice={formatPrice}
+                    subtotal={total}
+                    deliveryFee={deliveryFee}
+                    deliveryFailed={Boolean(deliveryFailure)}
+                    zoneName={selectedZone?.name ?? null}
+                    promoDiscount={promo.discount}
+                    paymentLabel={
+                      noPaymentExpected || !selectedPayment
+                        ? null
+                        : paymentOptionText(selectedPayment, t).label
+                    }
+                    formattedTotal={formattedTotal}
+                  />
 
-                <div>
-                  {messageBlock}
-                  <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row">
-                    <button
-                      type="button"
-                      onClick={closeCheckout}
-                      disabled={submission.submitting}
-                      className={`sm:w-auto ${secondaryButton}`}
-                    >
-                      {t.back}
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={
-                        submission.submitting ||
-                        cartLoading ||
-                        cartSyncBlocked ||
-                        !deliveryConfig ||
-                        payment.loading ||
-                        promo.loading ||
-                        !selectedPayment?.enabled
-                      }
-                      className={`flex-1 ${primaryButton}`}
-                    >
-                      {submission.submitting
-                        ? t.placing
-                        : noPaymentExpected
-                          ? t.placeOrder
-                          : selectedPayment?.provider === "cash"
-                            ? t.placeCashOrder
-                            : t.continueToCard}
-                    </button>
+                  <div>
+                    {messageBlock}
+                    <div className="flex flex-col-reverse gap-2 sm:flex-row lg:flex-col-reverse">
+                      <button
+                        type="button"
+                        onClick={closeCheckout}
+                        disabled={submission.submitting}
+                        className={secondaryButton}
+                      >
+                        {t.back}
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={
+                          submission.submitting ||
+                          cartLoading ||
+                          cartSyncBlocked ||
+                          !deliveryConfig ||
+                          payment.loading ||
+                          promo.loading ||
+                          !selectedPayment?.enabled
+                        }
+                        className={`flex-1 ${primaryButton}`}
+                      >
+                        {submission.submitting
+                          ? t.placing
+                          : noPaymentExpected
+                            ? t.placeOrder
+                            : selectedPayment?.provider === "cash"
+                              ? t.placeCashOrder
+                              : t.continueToCard}
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            </form>
-          )}
-        </>
-      )}
+              </form>
+            )}
+          </>
+        )}
+      </div>
     </dialog>
   );
 }

@@ -13,18 +13,12 @@ import {
   type ProductReview,
   type ProductSocial,
 } from "@/lib/api";
-import { copy, formatShortDate } from "@/lib/i18n";
+import { copy, fill, formatShortDate } from "@/lib/i18n";
 import { useStore } from "@/lib/store";
 import type { Language } from "@/lib/types";
 
 const STAR_PATH =
   "M10 1.8 l2.4 5 5.4 0.7 -4 3.8 1 5.4 -4.8 -2.6 -4.8 2.6 1 -5.4 -4 -3.8 5.4 -0.7 Z";
-
-function fill(template: string, values: Record<string, string | number>) {
-  return template.replace(/\{(\w+)\}/g, (match, key: string) =>
-    key in values ? String(values[key]) : match,
-  );
-}
 
 function dateLabel(value: string, language: Language) {
   const date = new Date(value);
@@ -234,48 +228,45 @@ export default function ProductReviews({ productId }: { productId: string }) {
   const countLabel = ratingCount === 1 ? t.countOne : fill(t.count, { count: ratingCount });
 
   return (
-    <section id="reviews" aria-labelledby={headingId} className="mt-16 scroll-mt-24">
+    <section
+      id="reviews"
+      aria-labelledby={headingId}
+      className="mt-12 scroll-mt-24 border-t border-line pt-8 lg:mt-16 lg:pt-12"
+    >
       <h2
         ref={headingRef}
         id={headingId}
         tabIndex={-1}
-        className="font-display text-2xl text-pinedeep focus:outline-none sm:text-3xl"
+        className="font-display text-3xl tracking-tight text-pinedeep focus:outline-none sm:text-4xl"
       >
         {t.title}
       </h2>
 
-      <div className="mt-6 grid gap-8 lg:grid-cols-[300px_minmax(0,1fr)] lg:gap-12">
-        <div className="space-y-6">
-          <div className="border-y border-line py-5">
-            {ratingCount > 0 ? (
-              <div>
-                <p className="font-display text-5xl leading-none text-pinedeep">
-                  {average.toFixed(1)}
-                </p>
-                <div className="mt-2">
-                  <Stars
-                    value={Math.round(average)}
-                    label={fill(t.ratingLabel, { rating: average.toFixed(1) })}
-                    className="size-5"
-                  />
-                </div>
-                <p className="mt-1.5 text-sm text-stone">{countLabel}</p>
-              </div>
-            ) : (
-              <p className="text-sm text-stone">
-                {/* Zero reviews is only known after a successful load. */}
-                {loading ? t.loading : loadFailed ? t.unavailable : t.empty}
+      <div className="mt-6 grid items-start gap-6 md:grid-cols-[minmax(290px,1fr)_minmax(0,2fr)] lg:gap-16">
+        <div className="min-w-0 space-y-5">
+          {ratingCount > 0 && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <p className="font-display text-5xl leading-none text-pinedeep">
+                {average.toFixed(1)}
               </p>
-            )}
-          </div>
+              <div>
+                <Stars
+                  value={Math.round(average)}
+                  label={fill(t.ratingLabel, { rating: average.toFixed(1) })}
+                  className="size-5"
+                />
+                <p className="mt-1 text-sm text-stone">{countLabel}</p>
+              </div>
+            </div>
+          )}
 
           {user ? (
             <form
               onSubmit={onSubmit}
               noValidate
-              className="rounded-sm border border-line bg-card p-5"
+              className="min-w-0 rounded-lg border border-line bg-card p-4 lg:p-6"
             >
-              <h3 className="font-display text-lg text-pinedeep">
+              <h3 className="font-display text-2xl text-pinedeep">
                 {editing ? t.editTitle : t.writeTitle}
               </h3>
 
@@ -285,7 +276,7 @@ export default function ProductReviews({ productId }: { productId: string }) {
                 aria-required="true"
                 aria-invalid={ratingError ? true : undefined}
                 aria-describedby={ratingError ? ratingErrorId : undefined}
-                className="mt-4"
+                className="mt-4 min-w-0"
               >
                 <legend id={legendId} className="text-sm font-semibold text-ink">
                   {t.yourRating}
@@ -295,7 +286,7 @@ export default function ProductReviews({ productId }: { productId: string }) {
                     <label
                       key={n}
                       onMouseEnter={() => setHover(n)}
-                      className="grid size-11 cursor-pointer place-items-center"
+                      className="grid size-11 min-w-0 cursor-pointer place-items-center"
                     >
                       <input
                         ref={n === 1 ? firstRadioRef : undefined}
@@ -338,7 +329,7 @@ export default function ProductReviews({ productId }: { productId: string }) {
                 placeholder={t.placeholder}
                 aria-invalid={bodyError ? true : undefined}
                 aria-describedby={bodyError ? `${counterId} ${bodyErrorId}` : counterId}
-                className="mt-1.5 w-full resize-y rounded-sm border border-line bg-card px-3 py-2.5 text-sm leading-relaxed text-ink placeholder:text-stone focus:border-pine aria-[invalid=true]:border-berry"
+                className="mt-1.5 w-full resize-y rounded-md border border-control bg-card px-3 py-2.5 text-base leading-relaxed text-ink placeholder:text-stone focus:border-pine aria-[invalid=true]:border-berry"
               />
               <p id={counterId} className="mt-1 text-right text-xs text-stone">
                 {fill(t.characters, { count: body.length, max: REVIEW_BODY_MAX_LENGTH })}
@@ -359,7 +350,7 @@ export default function ProductReviews({ productId }: { productId: string }) {
                 <button
                   type="submit"
                   disabled={sending}
-                  className="min-h-11 flex-1 rounded-sm bg-pine px-6 text-sm font-semibold text-white transition-colors hover:bg-pinedeep disabled:cursor-not-allowed disabled:opacity-60"
+                  className="min-h-11 flex-1 rounded-md bg-pine px-6 text-sm font-semibold text-white transition-colors hover:bg-pinedeep disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {editing ? t.update : t.submit}
                 </button>
@@ -376,11 +367,11 @@ export default function ProductReviews({ productId }: { productId: string }) {
               </div>
             </form>
           ) : (
-            <div className="rounded-sm border border-line bg-card p-5">
+            <div className="min-w-0 rounded-lg border border-line bg-card p-4 lg:p-6">
               <p className="text-sm text-stone">{t.signIn}</p>
               <Link
                 href="/profile?mode=login"
-                className="mt-3 inline-flex min-h-11 items-center rounded-sm bg-pine px-6 text-sm font-semibold text-white transition-colors hover:bg-pinedeep"
+                className="mt-3 inline-flex min-h-11 items-center rounded-md bg-pine px-6 text-sm font-semibold text-white transition-colors hover:bg-pinedeep"
               >
                 {t.signInCta}
               </Link>
@@ -391,7 +382,8 @@ export default function ProductReviews({ productId }: { productId: string }) {
         <div>
           {loadFailed && reviews.length === 0 ? (
             <div role="alert" className="border-y border-line py-6 text-sm text-stone">
-              <p>{t.failed}</p>
+              <p className="font-medium text-ink">{t.unavailable}</p>
+              <p className="mt-1">{t.failed}</p>
               <button
                 type="button"
                 onClick={() => {
@@ -399,13 +391,13 @@ export default function ProductReviews({ productId }: { productId: string }) {
                   setLoadFailed(false);
                   setAttempt((value) => value + 1);
                 }}
-                className="mt-3 min-h-11 rounded-sm border border-pine px-5 text-sm font-semibold text-pine transition-colors hover:bg-mint"
+                className="mt-3 min-h-11 rounded-md border border-pine px-5 text-sm font-semibold text-pine transition-colors hover:bg-mint"
               >
                 {retryLabel}
               </button>
             </div>
           ) : reviews.length === 0 ? (
-            <p className="border-y border-line py-6 text-sm text-stone">
+            <p role="status" className="rounded-lg bg-blush/60 p-6 text-pretty text-pine">
               {loading ? t.loading : t.empty}
             </p>
           ) : (
@@ -437,7 +429,7 @@ export default function ProductReviews({ productId }: { productId: string }) {
                       </span>
                     </div>
                     {review.body && (
-                      <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-ink/85">
+                      <p className="mt-3 whitespace-pre-wrap leading-relaxed text-ink/85 [overflow-wrap:anywhere]">
                         {review.body}
                       </p>
                     )}
@@ -464,7 +456,7 @@ export default function ProductReviews({ productId }: { productId: string }) {
                   onClick={onLoadMore}
                   disabled={moreLoading}
                   aria-busy={moreLoading || undefined}
-                  className="mt-3 min-h-11 rounded-sm border border-pine px-6 text-sm font-semibold text-pine transition-colors hover:bg-mint disabled:cursor-wait disabled:opacity-70"
+                  className="mt-3 min-h-11 rounded-md border border-pine px-6 text-sm font-semibold text-pine transition-colors hover:bg-mint disabled:cursor-wait disabled:opacity-70"
                 >
                   {moreLoading ? t.loadingMore : t.showMore}
                 </button>

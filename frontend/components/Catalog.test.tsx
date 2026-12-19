@@ -82,6 +82,22 @@ describe("catalog", () => {
     expect(loadCatalogProducts).toHaveBeenLastCalledWith("samarkand");
   });
 
+  it("filters unavailable bouquets and restores them when the stock switch is cleared", async () => {
+    vi.mocked(loadCatalogProducts).mockResolvedValue([
+      liveRose,
+      { ...liveRose, id: "sold", name: "Sold bouquet", isInStock: false },
+      { ...liveRose, id: "paused", name: "Paused bouquet", isAvailable: false },
+    ]);
+    vi.mocked(loadCatalogCategories).mockResolvedValue([]);
+    render(<Catalog />);
+    expect(await screen.findAllByRole("article")).toHaveLength(3);
+    const toggle = screen.getByRole("checkbox", { name: "In stock" });
+    fireEvent.click(toggle);
+    expect(screen.getByRole("article")).toHaveTextContent("Live Rose");
+    fireEvent.click(toggle);
+    expect(screen.getAllByRole("article")).toHaveLength(3);
+  });
+
   it("titles the catalog with the chosen city rather than a fixed one", async () => {
     vi.mocked(loadCatalogProducts).mockResolvedValue([liveRose]);
     vi.mocked(loadCatalogCategories).mockResolvedValue([]);

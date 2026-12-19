@@ -18,7 +18,7 @@ interface Props {
   formattedTotal: string;
 }
 
-const row = "flex items-baseline justify-between gap-3 py-1";
+const row = "flex items-baseline justify-between gap-3 py-1.5";
 
 export default function OrderSummary({
   cartText,
@@ -34,20 +34,20 @@ export default function OrderSummary({
   formattedTotal,
 }: Props) {
   return (
-    <section aria-labelledby="checkout-summary-title" className="border-t border-line pt-4">
+    <section aria-labelledby="checkout-summary-title" className="rounded-md bg-paper p-4">
       <h3 id="checkout-summary-title" className={sectionTitle}>
         {text.summary}
       </h3>
-      <dl className="mt-2 text-sm">
+      <dl className="mt-2 text-sm [&_dd]:text-right [&_dd]:tabular-nums">
         <div className={row}>
           <dt className="text-stone">{cartText.subtotal}</dt>
-          <dd className="tabular-nums">{formatPrice(subtotal, currency)}</dd>
+          <dd className="font-medium">{formatPrice(subtotal, currency)}</dd>
         </div>
         <div className={row}>
           <dt className="text-stone">
             {zoneName ? fill(text.summaryDeliveryZone, { zone: zoneName }) : text.summaryDelivery}
           </dt>
-          <dd className="tabular-nums">
+          <dd className="font-medium">
             {deliveryFee === null
               ? deliveryFailed
                 ? text.unavailable
@@ -60,7 +60,7 @@ export default function OrderSummary({
         {promoDiscount > 0 && (
           <div className={row}>
             <dt className="text-stone">{text.summaryPromo}</dt>
-            <dd className="tabular-nums text-leaf">−{formatPrice(promoDiscount, currency)}</dd>
+            <dd className="font-semibold text-pine">−{formatPrice(promoDiscount, currency)}</dd>
           </div>
         )}
         <div className={row}>
@@ -69,7 +69,7 @@ export default function OrderSummary({
         </div>
         <div className={`${row} mt-2 border-t border-line pt-3`}>
           <dt className="font-semibold text-ink">{cartText.total}</dt>
-          <dd className="font-display text-xl text-pinedeep">{formattedTotal}</dd>
+          <dd className="text-xl font-semibold text-pinedeep">{formattedTotal}</dd>
         </div>
       </dl>
     </section>
