@@ -162,6 +162,14 @@ listener afterward. Both browser modes restrict requests to the fixture API
 and storefront. Use a fresh fixture database for each independent run so the
 expected stock is available.
 
+The smoke test measures document width at 320, 360, 375, 390, 768, 1024,
+1440 and 1920 CSS pixels. It exercises Help, account and cart keyboard
+navigation, card checkout with the test provider, a fully discounted order,
+customer isolation and staff access. After paying the test order, it switches
+the open account page through Russian, Uzbek and English and verifies both
+the request language and the visible payment label. Screenshots include the
+tablet storefront and the order in each language.
+
 The main integration points are:
 
 - `lib/api.ts`: HTTP, authentication, and `apiErrorMessage`, which turns API

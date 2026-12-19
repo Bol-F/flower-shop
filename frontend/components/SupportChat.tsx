@@ -21,7 +21,7 @@ import {
   type Paged,
   type SupportMessage,
 } from "@/lib/api";
-import { copy, DATE_LOCALES } from "@/lib/i18n";
+import { copy, formatShortDate } from "@/lib/i18n";
 import { subscribeAccountPoll } from "@/lib/polling";
 import { useStore } from "@/lib/store";
 import { OPEN_SUPPORT_CHAT_EVENT, SUPPORT_TELEGRAM_URL } from "@/lib/support";
@@ -91,12 +91,7 @@ type Paging = { page: number; total: number; done: boolean };
 
 function timeLabel(value: string | null, language: Language) {
   if (!value) return "";
-  return new Intl.DateTimeFormat(DATE_LOCALES[language], {
-    hour: "2-digit",
-    minute: "2-digit",
-    month: "short",
-    day: "numeric",
-  }).format(new Date(value));
+  return formatShortDate(new Date(value), language, "time");
 }
 
 function mergeById(current: SupportMessage[], incoming: SupportMessage[]) {
@@ -360,7 +355,23 @@ function SupportChatWidget() {
   if (hidden) return null;
 
   return (
-    <div className="fixed bottom-4 right-4 z-50 sm:bottom-5 sm:right-6">
+    <div>
+      <button
+        ref={toggleRef}
+        type="button"
+        aria-label={open ? labels.close : labels.open}
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        onClick={() => {
+          if (open) return closePanel();
+          returnFocusRef.current = null;
+          setOpen(true);
+          setFocusRequest((count) => count + 1);
+        }}
+        className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full px-2 text-sm font-bold text-pine hover:bg-mint sm:px-3"
+      >
+        {open ? t.close : t.help}
+      </button>
       {open && (
         <section
           ref={panelRef}
@@ -368,9 +379,9 @@ function SupportChatWidget() {
           tabIndex={-1}
           aria-labelledby={titleId}
           onKeyDown={onPanelKeyDown}
-          className="mb-4 ml-auto flex h-[min(34rem,calc(100vh-7rem))] w-[min(26.5rem,calc(100vw-2.5rem))] animate-fade-up flex-col overflow-hidden rounded-[1.75rem] bg-paper shadow-[0_26px_80px_-34px_rgba(48,43,45,0.45)] focus:outline-none"
+          className="absolute right-4 top-full z-50 mt-1 flex h-[min(34rem,calc(100dvh-5.5rem))] w-[min(26.5rem,calc(100vw-2rem))] animate-fade-up flex-col overflow-y-auto rounded-2xl border border-line bg-paper shadow-lift focus:outline-none sm:right-8 lg:right-[max(3rem,calc((100%-84rem)/2))]"
         >
-          <header className="flex items-start justify-between bg-blossomdeep px-5 py-4 text-white">
+          <div className="flex items-start justify-between bg-blossomdeep px-5 py-4 text-white">
             <div>
               <h2 id={titleId} className="text-xl font-extrabold leading-tight">
                 <span className="mr-2 rounded-full bg-card/15 px-2 py-0.5 text-xs">{t.help}</span>
@@ -386,7 +397,7 @@ function SupportChatWidget() {
             >
               ×
             </button>
-          </header>
+          </div>
 
           {assistantEnabled && (
             <Link
@@ -535,23 +546,6 @@ function SupportChatWidget() {
           )}
         </section>
       )}
-
-      <button
-        ref={toggleRef}
-        type="button"
-        // Each name starts with or contains the word on the button (WCAG 2.5.3).
-        aria-label={open ? labels.close : labels.open}
-        aria-expanded={open}
-        aria-controls={open ? panelId : undefined}
-        onClick={() => {
-          returnFocusRef.current = null;
-          setOpen((value) => !value);
-        }}
-        // A circle for short labels; longer ones (Закрыть) widen it into a pill.
-        className="ml-auto grid h-14 min-w-14 place-items-center rounded-full border-2 border-ink bg-raspberry px-2.5 text-xs font-extrabold text-white shadow-[0_16px_44px_-16px_rgba(169,62,100,0.45)] transition hover:-translate-y-1 hover:bg-berrydeep active:translate-y-0 sm:h-[68px] sm:min-w-[68px]"
-      >
-        {open ? t.close : t.help}
-      </button>
     </div>
   );
 }

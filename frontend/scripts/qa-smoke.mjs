@@ -96,14 +96,27 @@ assert.ok(methods.every((option) => ["cash", "test"].includes(option.provider)))
     await page.screenshot({ path: path.join(artifacts, "desktop.png") });
     const axeHome = await axeCheck();
     const widths = [];
-    for (const width of [320, 375, 390, 768, 1024, 1440, 1920]) {
+    for (const width of [320, 360, 375, 390, 768, 1024, 1440, 1920]) {
       await page.setViewportSize({ width, height: 900 });
       widths.push([width, await page.evaluate(() => document.documentElement.scrollWidth)]);
       if (width === 390) await page.screenshot({ path: path.join(artifacts, "mobile.png") });
+      if (width === 768) await page.screenshot({ path: path.join(artifacts, "tablet.png") });
     }
     assert.deepEqual(axeHome, []);
     assert.ok(widths.every(([viewport, document]) => viewport === document));
     console.log(JSON.stringify({ axeHome, widths }));
+    await page.setViewportSize({ width: 320, height: 700 });
+    const help = page.getByRole("button", { name: "Help: open support chat" });
+    await help.focus();
+    await page.keyboard.press("Enter");
+    const chat = page.getByRole("region", { name: /Support service/ });
+    await chat.waitFor();
+    const bounds = await chat.boundingBox();
+    assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 320);
+    await page.keyboard.press("Escape");
+    await chat.waitFor({ state: "hidden" });
+    assert.ok(await help.evaluate((button) => button === document.activeElement));
+    trace.push("mobile Help panel and keyboard focus restoration");
     await page.setViewportSize({ width: 1440, height: 980 });
     const cart = () => page.getByRole("button", { name: /^Cart \(/ });
     await cart().focus();
@@ -206,6 +219,41 @@ assert.ok(methods.every((option) => ["cash", "test"].includes(option.provider)))
       .first()
       .waitFor();
     trace.push("sign in, cart quantity, delivery, invalid promo, test payment, order history");
+    const account = page.getByRole("button", { name: /^Open account menu/ });
+    await account.focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+    assert.ok(
+      await page
+        .getByRole("group", { name: "Account" })
+        .evaluate((group) => group.contains(document.activeElement)),
+    );
+    await page.keyboard.press("Escape");
+    assert.ok(await account.evaluate((button) => button === document.activeElement));
+    for (const [language, heading, status] of [
+      ["RU", "Заказ №" + order.id, "Оплачен"],
+      ["UZ", "№" + order.id + " buyurtma", "To‘langan"],
+      ["EN", "Order #" + order.id, "Paid"],
+    ]) {
+      const history = page.waitForResponse(
+        (response) =>
+          response.url().startsWith(api + "/api/orders/?") &&
+          response.request().headers()["accept-language"] === language.toLowerCase(),
+      );
+      await page
+        .locator("header select:visible")
+        .filter({ has: page.locator('option[value="RU"]') })
+        .selectOption(language);
+      assert.ok((await history).ok());
+      const article = page.getByRole("article", { name: heading, exact: true });
+      await article.getByText(status, { exact: true }).first().waitFor();
+      if (language === "UZ") {
+        assert.doesNotMatch(await article.innerText(), /\bM\d{2}\b/);
+        assert.match(await article.innerText(), /Berilgan vaqti: \d{1,2}-[a-z]{3}/);
+      }
+      await article.screenshot({ path: path.join(artifacts, "order-" + language + ".png") });
+    }
+    trace.push("localized order status in Russian, Uzbek and English");
     await page.goto(base + "/");
     await catalog.locator("article").first().waitFor();
     await catalog
@@ -293,6 +341,7 @@ assert.ok(methods.every((option) => ["cash", "test"].includes(option.provider)))
     await page.screenshot({ path: path.join(artifacts, "failure.png") }).catch(() => {});
     throw error;
   } finally {
+    await context.close();
     await browser.close();
   }
 })().catch((error) => {

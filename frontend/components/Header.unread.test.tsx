@@ -62,11 +62,40 @@ it("shows the server's unread count for staff, not a count of one list page", as
   render(<Header />);
 
   fireEvent.click(screen.getByRole("button", { name: "Open account menu for Support lead" }));
-  const messages = await screen.findByRole("menuitem", { name: /Messages/ });
+  const messages = await screen.findByRole("link", { name: /Messages/ });
   expect(await screen.findByText("137")).toBeTruthy();
   expect(messages.textContent).toContain("137");
   expect(mocks.fetchAdminUnreadCount).toHaveBeenCalled();
   expect(mocks.fetchAdminSupportMessages).not.toHaveBeenCalled();
+});
+
+it("lets shoppers open Help from the header and returns focus there on Escape", async () => {
+  mocks.store = { ...mocks.store, user: null };
+  render(<Header />);
+  const header = within(screen.getByRole("banner"));
+  const trigger = header.getByRole("button", { name: "Help: open support chat" });
+  trigger.focus();
+  fireEvent.click(trigger);
+  const panel = await header.findByRole("region", { name: /Support service/ });
+  expect(document.activeElement).toBe(panel);
+  fireEvent.keyDown(panel, { key: "Escape" });
+  expect(header.queryByRole("region", { name: /Support service/ })).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+});
+
+it("keeps account links keyboard-accessible and restores focus when Escape dismisses them", async () => {
+  mocks.fetchAdminUnreadCount.mockResolvedValue(0);
+  render(<Header />);
+  const trigger = screen.getByRole("button", { name: /Open account menu/ });
+  fireEvent.click(trigger);
+  const group = screen.getByRole("group", { name: "Account" });
+  expect(trigger.getAttribute("aria-controls")).toBe(group.id);
+  const profile = within(group).getByRole("link", { name: "Profile & orders" });
+  profile.focus();
+  fireEvent.keyDown(profile, { key: "Escape" });
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(trigger);
+  await act(async () => {});
 });
 
 it("does not poll the unread count for customers", async () => {
@@ -176,9 +205,9 @@ describe("labels in the chosen language", () => {
   } as const;
 
   const menuItems = (menu: HTMLElement) =>
-    within(menu)
-      .getAllByRole("menuitem")
-      .map((item) => item.textContent);
+    [...within(menu).getAllByRole("link"), within(menu).getByRole("button")].map(
+      (item) => item.textContent,
+    );
 
   it.each(["EN", "RU", "UZ"] as const)(
     "names a customer's header controls in %s",
@@ -199,12 +228,13 @@ describe("labels in the chosen language", () => {
       expect(screen.getByRole("button", { name: t.cart })).toBeTruthy();
 
       fireEvent.click(screen.getByRole("button", { name: t.account }));
-      expect(menuItems(screen.getByRole("menu", { name: t.menu }))).toEqual([
+      expect(menuItems(screen.getByRole("group", { name: t.menu }))).toEqual([
         t.profile,
         t.saved,
         t.signOut,
       ]);
 
+      fireEvent.click(screen.getByRole("button", { name: t.account }));
       fireEvent.click(screen.getByRole("button", { name: t.openMenu }));
       // The small-screen menu has its own sign-out button.
       expect(screen.getByRole("button", { name: t.signOut })).toBeTruthy();
@@ -224,12 +254,13 @@ describe("labels in the chosen language", () => {
     await act(async () => {});
 
     fireEvent.click(screen.getByRole("button", { name: t.account }));
-    expect(menuItems(screen.getByRole("menu", { name: t.menu }))).toEqual([
+    expect(menuItems(screen.getByRole("group", { name: t.menu }))).toEqual([
       t.profile,
       t.messages,
       t.signOut,
     ]);
 
+    fireEvent.click(screen.getByRole("button", { name: t.account }));
     fireEvent.click(screen.getByRole("button", { name: t.openMenu }));
     expect(screen.getByRole("link", { name: t.messages })).toBeTruthy();
   });

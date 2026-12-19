@@ -2,13 +2,14 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { fetchAdminUnreadCount, fetchCities, type ApiCity } from "@/lib/api";
 import { activeCities, findServedCity } from "@/lib/cities";
 import { copy, fill, languages } from "@/lib/i18n";
 import { subscribeAccountPoll } from "@/lib/polling";
 import { useStore } from "@/lib/store";
 import { CartIcon, ChevronIcon, MenuIcon, PinIcon, UserIcon } from "./icons";
+import SupportChat from "./SupportChat";
 
 const CartDrawer = dynamic(() => import("./checkout/CartDrawer"), { ssr: false });
 
@@ -101,6 +102,8 @@ function AccountMenu({ displayName, isStaff, unreadCount, onSignOut }: AccountMe
   const t = copy[language].nav;
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
 
   useEffect(() => {
     if (!open) return;
@@ -110,26 +113,32 @@ function AccountMenu({ displayName, isStaff, unreadCount, onSignOut }: AccountMe
         setOpen(false);
       }
     };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-
     document.addEventListener("mousedown", closeOnOutsideClick);
-    document.addEventListener("keydown", closeOnEscape);
-    return () => {
-      document.removeEventListener("mousedown", closeOnOutsideClick);
-      document.removeEventListener("keydown", closeOnEscape);
-    };
+    return () => document.removeEventListener("mousedown", closeOnOutsideClick);
   }, [open]);
 
   const initial = displayName.trim().charAt(0).toUpperCase();
 
   return (
-    <div ref={menuRef} className="relative">
+    <div
+      ref={menuRef}
+      className="relative"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={(event) => {
+        if (open && event.key === "Escape") {
+          event.stopPropagation();
+          setOpen(false);
+          triggerRef.current?.focus();
+        }
+      }}
+    >
       <button
+        ref={triggerRef}
         type="button"
         aria-label={fill(t.accountMenu, { name: displayName })}
-        aria-haspopup="menu"
+        aria-controls={open ? panelId : undefined}
         aria-expanded={open}
         onClick={() => setOpen((current) => !current)}
         className={`flex h-10 items-center gap-2 rounded-full px-2 pr-3 text-sm font-bold transition ${
@@ -145,13 +154,13 @@ function AccountMenu({ displayName, isStaff, unreadCount, onSignOut }: AccountMe
 
       {open ? (
         <div
-          role="menu"
+          id={panelId}
+          role="group"
           aria-label={t.account}
           className="absolute right-0 top-[calc(100%+10px)] z-50 w-56 overflow-hidden rounded-2xl border border-line bg-card p-2 text-sm font-bold text-ink shadow-soft"
         >
           <Link
             href="/profile"
-            role="menuitem"
             onClick={() => setOpen(false)}
             className="flex items-center gap-3 rounded-xl px-3 py-2.5 transition hover:bg-blush"
           >
@@ -161,7 +170,6 @@ function AccountMenu({ displayName, isStaff, unreadCount, onSignOut }: AccountMe
           {!isStaff ? (
             <Link
               href="/profile#favorites"
-              role="menuitem"
               onClick={() => setOpen(false)}
               className="block rounded-xl px-3 py-2.5 transition hover:bg-blush"
             >
@@ -171,7 +179,6 @@ function AccountMenu({ displayName, isStaff, unreadCount, onSignOut }: AccountMe
           {isStaff ? (
             <Link
               href="/admin"
-              role="menuitem"
               onClick={() => setOpen(false)}
               className="flex items-center justify-between rounded-xl px-3 py-2.5 transition hover:bg-blush"
             >
@@ -186,7 +193,6 @@ function AccountMenu({ displayName, isStaff, unreadCount, onSignOut }: AccountMe
           <div className="my-1 border-t border-line" />
           <button
             type="button"
-            role="menuitem"
             onClick={() => {
               onSignOut();
               setOpen(false);
@@ -281,7 +287,8 @@ export default function Header() {
           <LanguageSwitch />
         </nav>
 
-        <div className="ml-auto flex items-center gap-1.5 lg:ml-0">
+        <div className="ml-auto flex shrink-0 items-center gap-1.5 lg:ml-0">
+          <SupportChat />
           {!isStaff && (
             <div className="relative">
               <button

@@ -8,7 +8,7 @@ export const fieldLabel = "block text-sm font-medium text-ink";
 export const fieldHint = "mt-1 text-xs leading-relaxed text-stone";
 
 export const inputClass =
-  "block min-h-11 w-full min-w-0 rounded-sm border border-line bg-card px-3 py-2 text-base text-ink transition-colors placeholder:text-stone hover:border-stone focus:border-pine disabled:cursor-not-allowed disabled:bg-field aria-[invalid=true]:border-berry sm:text-sm";
+  "block min-h-11 w-full min-w-0 rounded-sm border border-control bg-card px-3 py-2 text-base text-ink transition-colors placeholder:text-stone hover:border-stone focus:border-pine disabled:cursor-not-allowed disabled:bg-field aria-[invalid=true]:border-berry sm:text-sm";
 
 export const primaryButton =
   "inline-flex min-h-11 items-center justify-center rounded-sm bg-pine px-5 py-2 text-center text-sm font-semibold leading-tight text-white transition-colors hover:bg-pinedeep disabled:cursor-not-allowed disabled:opacity-60";

@@ -3,7 +3,6 @@ import { StoreProvider } from "@/lib/store";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import SkipLink from "@/components/SkipLink";
-import SupportChat from "@/components/SupportChat";
 import { PREFERENCES_BOOT_SCRIPT, PREFERENCES_PENDING_STYLE } from "@/lib/preferences";
 import { allowIndexing, privateRobots, siteOrigin } from "@/lib/seo";
 import "./globals.css";
@@ -42,7 +41,6 @@ export default function RootLayout({
             {children}
           </div>
           <Footer />
-          <SupportChat />
         </StoreProvider>
       </body>
     </html>

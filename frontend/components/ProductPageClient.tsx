@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "@/lib/api";
 import { loadCatalogProduct } from "@/lib/catalog";
 import { copy } from "@/lib/i18n";
@@ -84,7 +84,9 @@ export default function ProductPageClient({
     };
   }, [id, initialProduct, fetchedAt, attempt]);
 
-  useEffect(() => {
+  // Move focus with the DOM replacement, before a previous render's passive
+  // effect can consume the retry request or the browser paints an unfocused page.
+  useLayoutEffect(() => {
     if (!focusAfterRetry.current) return;
     const region = regionRef.current;
     if (status !== "loading") focusAfterRetry.current = false;
