@@ -4,7 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, OfflineError } from "@/lib/api";
+import { ApiError, OfflineError, setRequestLanguage } from "@/lib/api";
 import { copy } from "@/lib/i18n";
 import type { Language } from "@/lib/types";
 import OAuthCallbackClient from "./OAuthCallbackClient";
@@ -13,6 +13,7 @@ import OAuthCallbackPage from "./page";
 const mocks = vi.hoisted(() => {
   const replace = vi.fn();
   return {
+    hydrated: true,
     language: "EN" as Language,
     completeOAuth: vi.fn(),
     completeOAuthLink: vi.fn(),
@@ -27,6 +28,7 @@ const mocks = vi.hoisted(() => {
 vi.mock("next/navigation", () => ({ useRouter: () => mocks.router }));
 vi.mock("@/lib/store", () => ({
   useStore: () => ({
+    hydrated: mocks.hydrated,
     language: mocks.language,
     setUser: mocks.setUser,
     setName: mocks.setName,
@@ -70,6 +72,7 @@ describe("OAuthCallbackClient", () => {
     sessionStorage.clear();
     startedSignIn();
     vi.clearAllMocks();
+    mocks.hydrated = true;
     mocks.language = "EN";
     mocks.completeOAuth.mockResolvedValue(user);
     mocks.completeOAuthLink.mockResolvedValue(user);
@@ -77,6 +80,7 @@ describe("OAuthCallbackClient", () => {
 
   afterEach(() => {
     cleanup();
+    setRequestLanguage(null);
     vi.restoreAllMocks();
   });
 
@@ -306,7 +310,43 @@ describe("OAuthCallbackClient", () => {
 
   describe("in the interface language", () => {
     it.each([
-      ["RU", "Вход отменён.", "Вход приостановлен", "Вернуться ко входу"],
+      ["code", "RU", "/api/auth/oauth/exchange/"],
+      ["link_code", "UZ", "/api/auth/oauth/link/exchange/"],
+    ] as const)(
+      "sends %s only after the saved language reaches the API",
+      async (kind, language, path) => {
+        mocks.hydrated = false;
+        const api = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
+        if (kind === "code") mocks.completeOAuth.mockImplementationOnce(api.completeOAuth);
+        else mocks.completeOAuthLink.mockImplementationOnce(api.completeOAuthLink);
+        const fetch = vi
+          .spyOn(globalThis, "fetch")
+          .mockResolvedValue(Response.json({ detail: "Expired" }, { status: 400 }));
+        window.history.replaceState(
+          null,
+          "",
+          `/auth/callback#${kind}=one-time-code&client_challenge=${challenge}`,
+        );
+
+        const { rerender } = renderCallback();
+        expect(window.location.hash).toBe("");
+        expect(fetch).not.toHaveBeenCalled();
+
+        mocks.hydrated = true;
+        mocks.language = language;
+        setRequestLanguage(language);
+        rerender(<OAuthCallbackClient {...defaultProps} />);
+
+        expect(await screen.findByRole("alert")).toHaveTextContent("Expired");
+        expect(fetch).toHaveBeenCalledTimes(1);
+        const [url, options] = fetch.mock.calls[0];
+        expect(url).toEqual(expect.stringContaining(path));
+        expect(new Headers(options?.headers).get("Accept-Language")).toBe(language.toLowerCase());
+      },
+    );
+
+    it.each([
+      ["RU", "Вход отменён.", "Вход прерван", "Вернуться ко входу"],
       ["UZ", "Kirish bekor qilindi.", "Kirish to‘xtatildi", "Kirish sahifasiga qaytish"],
     ] as const)("words a callback error in %s", (language, message, title, back) => {
       mocks.language = language;
@@ -335,7 +375,7 @@ describe("OAuthCallbackClient", () => {
       expect(screen.getByRole("alert")).toHaveTextContent(
         "Слишком много попыток входа. Подождите минуту и начните вход заново.",
       );
-      expect(screen.getByRole("heading", { name: "Подключение приостановлено" })).toBeVisible();
+      expect(screen.getByRole("heading", { name: "Подключение прервано" })).toBeVisible();
       expect(screen.getByRole("link", { name: "Вернуться в профиль" })).toBeVisible();
     });
 
@@ -428,7 +468,7 @@ describe("OAuthCallbackClient", () => {
     });
 
     it.each([
-      ["RU", "Завершаем безопасное подключение"],
+      ["RU", "Проверяем данные входа"],
       ["UZ", "Xavfsiz ulanish yakunlanmoqda"],
     ] as const)("shows the %s progress heading while exchanging", (language, heading) => {
       mocks.language = language;

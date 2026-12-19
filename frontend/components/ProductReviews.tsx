@@ -13,7 +13,7 @@ import {
   type ProductReview,
   type ProductSocial,
 } from "@/lib/api";
-import { copy, DATE_LOCALES } from "@/lib/i18n";
+import { copy, formatShortDate } from "@/lib/i18n";
 import { useStore } from "@/lib/store";
 import type { Language } from "@/lib/types";
 
@@ -29,11 +29,7 @@ function fill(template: string, values: Record<string, string | number>) {
 function dateLabel(value: string, language: Language) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
-  return new Intl.DateTimeFormat(DATE_LOCALES[language], {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  }).format(date);
+  return formatShortDate(date, language, "year");
 }
 
 /** First message of a DRF field error (["..."] or "..."). */

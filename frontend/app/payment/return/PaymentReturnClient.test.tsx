@@ -79,7 +79,7 @@ describe("payment confirmation", () => {
       {
         heading: "Оплата подтверждена",
         order: "Заказ №12",
-        text: "Заказ обновлён. Подробности доставки смотрите в своих заказах.",
+        text: "Заказ обновлён. Подробности доставки смотрите в разделе «Мои заказы».",
         status: "Статус",
         paid: "Оплачен",
         orders: "Мои заказы",
@@ -164,7 +164,7 @@ describe("payment confirmation", () => {
   });
 
   it.each([
-    ["RU", "Ссылка на оплату недоступна", "Ссылка для возврата после оплаты неполная."],
+    ["RU", "Ссылка на оплату недоступна", "Ссылка со страницы оплаты неполная."],
     ["UZ", "To‘lov havolasi mavjud emas", "Qaytish havolasi to‘liq emas."],
   ] as const)("explains an incomplete link in %s", (language, heading, message) => {
     mocks.language = language;

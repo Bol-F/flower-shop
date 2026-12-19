@@ -1,25 +1,16 @@
 import type { ApiOrder, ApiOrderStatus, ApiOrderStatusStep, ApiPaymentStatus } from "@/lib/api";
-import { copy, DATE_LOCALES } from "@/lib/i18n";
+import { copy, formatShortDate } from "@/lib/i18n";
 import type { Language } from "@/lib/types";
 
 /* Order presentation shared by the customer history and the staff workspace. */
 
 export function formatDateTime(value: string, language: Language = "EN") {
-  return new Intl.DateTimeFormat(DATE_LOCALES[language], {
-    hour: "2-digit",
-    minute: "2-digit",
-    month: "short",
-    day: "numeric",
-  }).format(new Date(value));
+  return formatShortDate(new Date(value), language, "time");
 }
 
 export function formatDeliveryDate(value: string | null, language: Language = "EN") {
   if (!value) return copy[language].orders.dateNotChosen;
-  return new Intl.DateTimeFormat(DATE_LOCALES[language], {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  }).format(new Date(`${value}T00:00:00`));
+  return formatShortDate(new Date(`${value}T00:00:00`), language, "year");
 }
 
 export function deliveryMapUrl(order: ApiOrder) {

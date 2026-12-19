@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import type { ApiCourier, ApiOrder, ApiOrderStatus } from "@/lib/api";
-import { fill } from "@/lib/i18n";
+import { DATE_LOCALES, fill } from "@/lib/i18n";
 import type { Currency } from "@/lib/types";
 import {
   OrderStatusTimeline,
@@ -245,10 +245,10 @@ export default function StaffOrderRow({
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-1.5">
-            <span className={orderStatusTagClass(order.status)}>{order.status_display}</span>
-            <span className={neutralTagClass}>{order.payment_method_display}</span>
+            <span className={orderStatusTagClass(order.status)}>{t.orderStatus[order.status]}</span>
+            <span className={neutralTagClass}>{t.paymentMethod[order.payment_method]}</span>
             <span className={paymentStatusTagClass(order.payment_status)}>
-              {order.payment_status_display}
+              {t.paymentStatus[order.payment_status]}
             </span>
             <span className="ml-1 text-base font-semibold text-ink">
               {formatPrice(total, currency)}
@@ -296,7 +296,8 @@ export default function StaffOrderRow({
           <div>
             <dt className={detailLabelClass}>{text.payment}</dt>
             <dd className="mt-1 text-stone">
-              {order.payment_method_display}, {order.payment_status_display.toLowerCase()}
+              {t.paymentMethod[order.payment_method]},{" "}
+              {t.paymentStatus[order.payment_status].toLocaleLowerCase(DATE_LOCALES[language])}
             </dd>
             <dd className="text-stone">
               {order.payment_provider
@@ -391,7 +392,7 @@ export default function StaffOrderRow({
               aria-pressed="true"
               className={`${secondaryButtonClass} border-pine text-pine`}
             >
-              {order.status_display || t.orderStatus[order.status]}
+              {t.orderStatus[order.status]}
             </button>
             {nextStatuses.map((status) => (
               <button

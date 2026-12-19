@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
@@ -1279,6 +1279,23 @@ describe("connected accounts", () => {
 });
 
 describe("order history", () => {
+  it("keeps the latest language when an earlier order request finishes last", async () => {
+    let resolveEnglish!: (orders: ApiOrder[]) => void;
+    mocks.fetchOrders
+      .mockReturnValueOnce(new Promise<ApiOrder[]>((resolve) => (resolveEnglish = resolve)))
+      .mockResolvedValueOnce([order({ payment_status_display: "Ожидает оплаты" })]);
+    mocks.store = customerStore();
+    const view = render(<ProfileSettings />);
+    await waitFor(() => expect(mocks.fetchOrders).toHaveBeenCalledTimes(1));
+
+    mocks.store = { ...mocks.store, language: "RU" };
+    view.rerender(<ProfileSettings />);
+    expect(await screen.findByText("Ожидает оплаты")).toBeVisible();
+    await act(async () => resolveEnglish([order({ payment_status_display: "Awaiting payment" })]));
+    expect(screen.getByText("Ожидает оплаты")).toBeVisible();
+    expect(screen.queryByText("Awaiting payment")).not.toBeInTheDocument();
+  });
+
   it("starts a payment for an unpaid online order that never reached checkout", async () => {
     mocks.fetchOrders.mockResolvedValue([order({ latest_payment: null })]);
     mocks.initializePayment.mockResolvedValue({
@@ -1415,7 +1432,7 @@ describe("account pages in the interface language", () => {
     expect(textOf(/^Оформлен 5 дек\., \d{2}:\d{2}$/)).toBeVisible();
     expect(screen.getByText("6 дек. 2026 г.")).toBeVisible();
     expect(screen.getByText("Дата не выбрана")).toBeVisible();
-    expect(textOf(/^Оплачен 5 дек\., \d{2}:\d{2}$/)).toBeVisible();
+    expect(textOf(/^Оплачено 5 дек\., \d{2}:\d{2}$/)).toBeVisible();
     expect(screen.getByRole("list", { name: "Ход выполнения заказа" })).toHaveTextContent(
       "Оформлен, выполнено",
     );
@@ -1425,8 +1442,10 @@ describe("account pages in the interface language", () => {
     expect(screen.getByText("Скидка: −USD 5")).toBeVisible();
     expect(screen.getByText("Начислено бонусных баллов: 4")).toBeVisible();
     expect(screen.getByText("Записка к подарку: Happy birthday")).toBeVisible();
-    expect(screen.getByText("Мы позвоним перед доставкой.")).toBeVisible();
-    expect(screen.getByText("Мы согласуем с вами доставку в этот район.")).toBeVisible();
+    expect(screen.getByText("Курьер позвонит получателю перед доставкой.")).toBeVisible();
+    expect(
+      screen.getByText("Мы свяжемся с вами, чтобы подтвердить доставку в эту зону."),
+    ).toBeVisible();
     expect(
       screen.getByRole("link", { name: "Показать на карте (откроется в новой вкладке)" }),
     ).toBeVisible();
@@ -1442,7 +1461,15 @@ describe("account pages in the interface language", () => {
 
   it("words order actions in Russian", async () => {
     mocks.fetchOrders.mockResolvedValue([unpaid]);
-    mocks.repeatOrder.mockResolvedValue({ cart: { total_items: 3 }, added: [], skipped: ["x"] });
+    // The cart already held other items: the toast counts only what the reorder added.
+    mocks.repeatOrder.mockResolvedValue({
+      cart: { total_items: 7 },
+      added: [
+        { product: "Roses", quantity: 1 },
+        { product: "Tulips", quantity: 2 },
+      ],
+      skipped: ["x"],
+    });
     mocks.cancelOrder.mockResolvedValue({ ...unpaid, status: "cancelled" });
     mocks.store = customerStore({}, { language: "RU" });
     render(<ProfileSettings />);
@@ -1462,9 +1489,31 @@ describe("account pages in the interface language", () => {
     );
   });
 
+  it("says only what was unavailable when a reorder adds nothing", async () => {
+    mocks.fetchOrders.mockResolvedValue([unpaid]);
+    mocks.repeatOrder.mockResolvedValue({
+      cart: { total_items: 4 },
+      added: [],
+      skipped: ["Roses", "Tulips"],
+    });
+    mocks.store = customerStore({}, { language: "EN" });
+    render(<ProfileSettings />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Order again" }));
+    await waitFor(() =>
+      expect(mocks.store.showToast).toHaveBeenCalledWith("2 item(s) are no longer available.", {
+        tone: "warning",
+      }),
+    );
+  });
+
   it("shows the order history in Uzbek with Uzbek dates", async () => {
     mocks.fetchOrders.mockResolvedValue([placed, unpaid]);
-    mocks.repeatOrder.mockResolvedValue({ cart: { total_items: 2 }, added: [], skipped: [] });
+    mocks.repeatOrder.mockResolvedValue({
+      cart: { total_items: 9 },
+      added: [{ product: "Roses", quantity: 2 }],
+      skipped: [],
+    });
     mocks.store = customerStore({}, { language: "UZ" });
     render(<ProfileSettings />);
 

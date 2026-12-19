@@ -13,6 +13,40 @@ export const DATE_LOCALES: Record<Language, string> = {
   UZ: "uz-Latn-UZ",
 };
 
+// Some Chrome builds return ICU placeholders such as "M12" for Uzbek months.
+const uzMonths = [
+  "yan",
+  "fev",
+  "mar",
+  "apr",
+  "may",
+  "iyn",
+  "iyl",
+  "avg",
+  "sen",
+  "okt",
+  "noy",
+  "dek",
+];
+
+export function formatShortDate(date: Date, language: Language, include: "year" | "time"): string {
+  if (language === "UZ") {
+    const day = `${date.getDate()}-${uzMonths[date.getMonth()]}`;
+    if (include === "year") return `${day}, ${date.getFullYear()}`;
+    const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" }).format(
+      date,
+    );
+    return `${day}, ${time}`;
+  }
+  const extra: Intl.DateTimeFormatOptions =
+    include === "year" ? { year: "numeric" } : { hour: "2-digit", minute: "2-digit" };
+  return new Intl.DateTimeFormat(DATE_LOCALES[language], {
+    day: "numeric",
+    month: "short",
+    ...extra,
+  }).format(date);
+}
+
 /** Replaces `{name}` placeholders; unknown placeholders are left visible. */
 export function fill(template: string, values: Record<string, string | number>): string {
   return template.replace(/\{(\w+)\}/g, (match, key: string) =>
@@ -1142,14 +1176,14 @@ export const copy = {
       detailsTitle: "Ваши данные",
       teamTitle: "Аккаунт сотрудника",
       detailsIntro:
-        "Используются для заказов и доставки. Город, язык и валюта применятся после сохранения.",
+        "Эти данные используются для заказов и доставки. Город, язык и валюта изменятся после сохранения.",
       teamIntro: "Так вас видит команда.",
       yourName: "Ваше имя",
       displayName: "Отображаемое имя",
       phone: "Телефон",
       email: "Email",
       city: "Город доставки",
-      cityNotAvailable: "{city} (недоступен)",
+      cityNotAvailable: "{city} (нет доставки)",
       cityUnsupported: "Доставка в город {city} пока недоступна. Выберите город из списка.",
       citiesFailed: "Не удалось загрузить список городов, поэтому город остаётся прежним.",
       chooseCity: "Перед сохранением выберите город доставки из списка.",
@@ -1196,8 +1230,8 @@ export const copy = {
       notConnected: "Не подключён",
       connect: "Подключить",
       disconnect: "Отключить",
-      confirmConnect: "Подтвердите, что это вы, перед подключением {provider}.",
-      confirmDisconnect: "Подтвердите, что это вы, перед отключением {provider}.",
+      confirmConnect: "Прежде чем подключить {provider}, подтвердите, что это вы.",
+      confirmDisconnect: "Прежде чем отключить {provider}, подтвердите, что это вы.",
       disconnectQuestion: "Отключить {provider}? Вы больше не сможете входить через этот аккаунт.",
       continueTo: "Перейти в {provider}",
       disconnecting: "Отключаем…",
@@ -1208,9 +1242,10 @@ export const copy = {
       lastMethod:
         "{provider} — ваш единственный способ входа. Подключите другой аккаунт, прежде чем отключать этот.",
       gone: "{provider} больше не подключён к вашему аккаунту.",
-      connectFailed: "Не удалось подключить {provider}. Проверьте интернет и попробуйте снова.",
+      connectFailed:
+        "Не удалось подключить {provider}. Проверьте подключение к интернету и попробуйте снова.",
       disconnectFailed:
-        "Не удалось отключить {provider}. Проверьте подключение и попробуйте снова.",
+        "Не удалось отключить {provider}. Проверьте подключение к интернету и попробуйте снова.",
       disconnected: "{provider} отключён",
     },
     social: {
@@ -1263,13 +1298,13 @@ export const copy = {
       stepDone: ", выполнено",
       delivery: "Доставка",
       dateNotChosen: "Дата не выбрана",
-      confirmArea: "Мы согласуем с вами доставку в этот район.",
+      confirmArea: "Мы свяжемся с вами, чтобы подтвердить доставку в эту зону.",
       recipient: "Получатель",
       recipientYou: "Вы",
-      callBefore: "Мы позвоним перед доставкой.",
+      callBefore: "Курьер позвонит получателю перед доставкой.",
       payment: "Оплата",
-      paidAt: "Оплачен {date}",
-      summary: "Итого",
+      paidAt: "Оплачено {date}",
+      summary: "Сумма заказа",
       items: "Товары: {amount}",
       deliveryFee: "Доставка: {amount}",
       deliveryFree: "Доставка: бесплатно",
@@ -1278,7 +1313,7 @@ export const copy = {
       viewOnMap: "Показать на карте",
       newTab: "(откроется в новой вкладке)",
       cardMessage: "Записка к подарку: {note}",
-      testPayments: "Для этого заказа используется тестовая оплата. Деньги не спишутся.",
+      testPayments: "Для этого заказа используется тестовая оплата. Деньги не списываются.",
       paying: "Оплачиваем…",
       payTest: "Оплатить тестовый заказ",
       openingPayment: "Открываем оплату…",
@@ -1305,15 +1340,15 @@ export const copy = {
       notCompleted: "Оплата не завершена",
       processing: "Платёж обрабатывается",
       linkUnavailable: "Ссылка на оплату недоступна",
-      successText: "Заказ обновлён. Подробности доставки смотрите в своих заказах.",
-      errorText: "Подробности и дальнейшие шаги смотрите в своих заказах.",
+      successText: "Заказ обновлён. Подробности доставки смотрите в разделе «Мои заказы».",
+      errorText: "Подробности и дальнейшие шаги смотрите в разделе «Мои заказы».",
       pendingText:
         "Эту страницу можно закрыть. Мы обновим заказ, как только оплата будет подтверждена.",
       stillWaiting:
         "Оплата всё ещё ожидает подтверждения. Проверьте снова или откройте свои заказы.",
       signInToSee: "Войдите, чтобы увидеть статус оплаты этого заказа.",
       checkFailed: "Не удалось проверить оплату. Попробуйте ещё раз.",
-      incomplete: "Ссылка для возврата после оплаты неполная.",
+      incomplete: "Ссылка со страницы оплаты неполная.",
       provider: "Платёжная система",
       amount: "Сумма",
       status: "Статус",
@@ -1340,14 +1375,14 @@ export const copy = {
         cancelled: "Вход отменён.",
         email_required: "Чтобы создать аккаунт, нужен действующий адрес электронной почты.",
         expired: "Срок действия запроса истёк. Попробуйте ещё раз.",
-        identity_in_use: "Этот аккаунт сервиса уже подключён к другому аккаунту.",
+        identity_in_use: "Этот аккаунт сервиса входа уже подключён к другому пользователю.",
         invalid_profile: "Сервис входа вернул неполный профиль. Попробуйте другой способ входа.",
         invalid_request: "Запрос на вход неполный. Начните вход заново.",
         invalid_state: "Не удалось проверить запрос на вход. Начните вход заново.",
         invalid_token: "Не удалось подтвердить данные от сервиса входа. Попробуйте ещё раз.",
         legacy_identity_requires_link:
           "Войдите в существующий аккаунт, затем снова подключите этот способ входа в профиле.",
-        missing_code: "Сервис входа не вернул код входа. Попробуйте ещё раз.",
+        missing_code: "Сервис входа не передал код авторизации. Попробуйте ещё раз.",
         oauth_failed: "Не удалось завершить вход. Попробуйте ещё раз.",
         provider_already_linked: "Этот способ входа уже подключён к вашему аккаунту.",
         provider_configuration: "Этот способ входа сейчас недоступен.",
@@ -1360,20 +1395,20 @@ export const copy = {
         verified_email_required:
           "Сначала войдите по электронной почте, затем подключите этот способ входа в профиле.",
       },
-      fallback: "Подключение не завершено.",
+      fallback: "Не удалось завершить действие. Попробуйте ещё раз.",
       noCode: "В ответе сервиса входа нет подходящего кода.",
-      invalidOrExpired: "Это подключение недействительно или устарело.",
+      invalidOrExpired: "Этот код недействителен или устарел.",
       offline: "Не удалось подключиться. Проверьте интернет и попробуйте ещё раз.",
       connected: "{provider} подключён.",
       accountFallback: "Аккаунт",
       welcome: "Добро пожаловать, {name}",
-      linkPaused: "Подключение приостановлено",
-      signInPaused: "Вход приостановлен",
+      linkPaused: "Подключение прервано",
+      signInPaused: "Вход прерван",
       tryAgain: "Попробовать снова",
       returnToProfile: "Вернуться в профиль",
       returnToSignIn: "Вернуться ко входу",
-      finishing: "Завершаем безопасное подключение",
-      exchanging: "Безопасно обмениваем одноразовый код…",
+      finishing: "Проверяем данные входа",
+      exchanging: "Проверяем одноразовый код…",
     },
     api: {
       accountChanged: "Пока выполнялся запрос, аккаунт изменился. Попробуйте ещё раз.",

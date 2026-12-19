@@ -474,6 +474,29 @@ describe("staff order list", () => {
     expect(screen.queryByRole("heading", { name: "Order #5" })).not.toBeInTheDocument();
   });
 
+  it("replaces an in-flight order request when the interface language changes", async () => {
+    vi.useFakeTimers();
+    const english = deferred<Paged<ApiOrder>>();
+    mocks.fetchStaffOrders
+      .mockReturnValueOnce(english.promise)
+      .mockResolvedValueOnce(paged([order(1, { delivery_time_slot_display: "Утро" })]));
+    const { rerender } = render(<StaffWorkspace />);
+    await flush();
+    expect(mocks.fetchStaffOrders).toHaveBeenCalledTimes(1);
+
+    mocks.store = { ...mocks.store, language: "RU" };
+    rerender(<StaffWorkspace />);
+    await flush();
+    expect(mocks.fetchStaffOrders).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("Утро")).toBeVisible();
+
+    await act(async () => {
+      english.resolve(paged([order(1, { delivery_time_slot_display: "Morning" })]));
+    });
+    expect(screen.getByText("Утро")).toBeVisible();
+    expect(screen.queryByText("Morning")).not.toBeInTheDocument();
+  });
+
   it("ignores a slow answer for a page staff have already left", async () => {
     mocks.fetchStaffOrders.mockResolvedValueOnce(paged(run(60, 25), 60));
     render(<StaffWorkspace />);

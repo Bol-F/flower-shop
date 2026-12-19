@@ -120,7 +120,7 @@ describe("support inbox in Russian", () => {
       "Кому: alice · alice@example.test",
     );
     const reply = screen.getByRole("textbox", { name: "Ответ покупателю alice" });
-    expect(reply).toHaveAttribute("placeholder", "Сообщение для alice");
+    expect(reply).toHaveAttribute("placeholder", "Сообщение покупателю alice");
     expect(screen.getByRole("button", { name: "Отправить" })).toBeDisabled();
     expect(staffEnglishLeftovers("RU")).toEqual([]);
   });

@@ -5,7 +5,7 @@ import {
   type ApiPaymentMethod,
   type ApiPaymentStatus,
 } from "@/lib/api";
-import { DATE_LOCALES, fill } from "@/lib/i18n";
+import { DATE_LOCALES, fill, formatShortDate } from "@/lib/i18n";
 import type { Language } from "@/lib/types";
 
 /*
@@ -385,10 +385,10 @@ export const staffCopy = {
       queueActive: "В работе: {count}",
       queueText: "Ожидающие, подтверждённые, готовящиеся и переданные курьеру заказы.",
       queueNewest: {
-        one: "Показан {count} самый новый заказ.",
-        few: "Показаны {count} самых новых заказа.",
-        many: "Показаны {count} самых новых заказов.",
-        other: "Показаны {count} самого нового заказа.",
+        one: "Показан {count} последний заказ.",
+        few: "Показаны {count} последних заказа.",
+        many: "Показаны {count} последних заказов.",
+        other: "Показаны {count} последнего заказа.",
       },
       queueEmpty: "Сейчас нет активных доставок.",
       lowStock: "Мало в наличии",
@@ -418,7 +418,7 @@ export const staffCopy = {
     orders: {
       title: "Заказы на доставку",
       intro:
-        "Оплаты картой и онлайн обновляются автоматически, как только платёжный сервис их подтвердит.",
+        "Оплаты картой и онлайн обновляются автоматически, как только платёжная система их подтвердит.",
       needsDecisionLink: "Заказы, ждущие решения",
       deliveryMap: "Карта доставок",
       filterLegend: "Фильтры заказов",
@@ -438,11 +438,11 @@ export const staffCopy = {
       allCouriers: "Все курьеры",
       clearFilters: "Очистить фильтры",
       decisionNotice: {
-        one: "На этой странице {count} заказ ждёт решения: оплата возвращена или не прошла после начала выполнения.",
-        few: "На этой странице {count} заказа ждут решения: оплата возвращена или не прошла после начала выполнения.",
-        many: "На этой странице {count} заказов ждут решения: оплата возвращена или не прошла после начала выполнения.",
+        one: "На этой странице {count} заказ ждёт решения: оплата по нему возвращена или не прошла, когда его уже начали собирать.",
+        few: "На этой странице {count} заказа ждут решения: оплата по ним возвращена или не прошла, когда их уже начали собирать.",
+        many: "На этой странице {count} заказов ждут решения: оплата по ним возвращена или не прошла, когда их уже начали собирать.",
         other:
-          "На этой странице {count} заказа ждут решения: оплата возвращена или не прошла после начала выполнения.",
+          "На этой странице {count} заказа ждут решения: оплата по ним возвращена или не прошла, когда их уже начали собирать.",
       },
       showDecisions: "Показать все такие заказы",
       or: "или",
@@ -501,10 +501,10 @@ export const staffCopy = {
       noFlorist: "Флорист не назначен",
       courierName: "Курьер: {name}",
       courierNone: "Курьер: не назначен",
-      manualConfirmation: "Доставку в этот район нужно подтвердить вручную",
+      manualConfirmation: "Доставку в эту зону нужно подтвердить вручную",
       payment: "Оплата",
-      provider: "Платёжный сервис: {provider}",
-      providerManual: "Платёжный сервис: нет, оплата вручную",
+      provider: "Платёжная система: {provider}",
+      providerManual: "Платёжная система: нет (оплата вручную)",
       reference: "Номер платежа: {reference}",
       paidAt: "Оплачено {date}",
       items: "Товары: {total}",
@@ -550,11 +550,11 @@ export const staffCopy = {
     inbox: {
       eyebrow: "Админ",
       loginTitle: "Чаты поддержки",
-      loginIntro: "Войдите с аккаунтом сотрудника, чтобы отвечать покупателям в чате поддержки.",
+      loginIntro: "Войдите в аккаунт сотрудника, чтобы отвечать покупателям в чате поддержки.",
       email: "Email",
       password: "Пароль",
       signingIn: "Входим…",
-      signIn: "Открыть чаты поддержки",
+      signIn: "Войти",
       loading: "Загрузка…",
       staffOnlyTitle: "Только для сотрудников",
       staffOnlyText: "Вы вошли в аккаунт, но у него нет доступа к чатам поддержки покупателей.",
@@ -586,7 +586,7 @@ export const staffCopy = {
       earlierMessages: "Показать более ранние сообщения",
       replyingTo: "Кому:",
       replyLabel: "Ответ покупателю {name}",
-      replyPlaceholder: "Сообщение для {name}",
+      replyPlaceholder: "Сообщение покупателю {name}",
       sending: "Отправляем…",
       send: "Отправить",
       choose: "Выберите чат, чтобы ответить.",
@@ -607,7 +607,7 @@ export const staffCopy = {
       reasonRequired: "Укажите причину отмены заказа.",
       restockRequired: "Выберите, вернуть цветы на склад или списать их.",
       offline: "Сервер недоступен.",
-      notAdmin: "У этого аккаунта нет доступа сотрудника.",
+      notAdmin: "У этого аккаунта нет прав сотрудника.",
       signInFailed: "Не удалось войти.",
       inboxLoadFailed: "Не удалось загрузить сообщения поддержки.",
       olderChatsFailed: "Не удалось загрузить более ранние чаты.",
@@ -948,22 +948,13 @@ export function plural(
 
 /** A date and time, such as when an order was placed or a message sent. */
 export function formatStaffDateTime(value: string, language: Language): string {
-  return new Intl.DateTimeFormat(DATE_LOCALES[language], {
-    hour: "2-digit",
-    minute: "2-digit",
-    month: "short",
-    day: "numeric",
-  }).format(new Date(value));
+  return formatShortDate(new Date(value), language, "time");
 }
 
 /** A calendar date sent as YYYY-MM-DD, such as a delivery date, read as that local day. */
 export function formatStaffDate(value: string | null, language: Language): string {
   if (!value) return staffCopy[language].common.dateNotChosen;
-  return new Intl.DateTimeFormat(DATE_LOCALES[language], {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  }).format(new Date(`${value}T00:00:00`));
+  return formatShortDate(new Date(`${value}T00:00:00`), language, "year");
 }
 
 export type StaffMessageKey = keyof StaffCopy["messages"];

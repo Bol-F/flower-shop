@@ -40,7 +40,9 @@ export default function StaffWorkspace() {
       showToast(
         fill(text.toastStatus, {
           id: updated.id,
-          status: updated.status_display.toLocaleLowerCase(DATE_LOCALES[language]),
+          status: staffCopy[language].orderStatus[updated.status].toLocaleLowerCase(
+            DATE_LOCALES[language],
+          ),
         }),
         { tone: "success" },
       );

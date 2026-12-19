@@ -63,12 +63,18 @@ export default function CustomerOrderHistory({ currency }: { currency: Currency 
   const [repeatingId, setRepeatingId] = useState<number | null>(null);
   const [testPayingId, setTestPayingId] = useState<number | null>(null);
   const [paymentActionId, setPaymentActionId] = useState<number | null>(null);
+  const changingOrder = paymentActionId !== null || testPayingId !== null;
+  const loadedLanguage = useRef<typeof language | null>(null);
 
   useEffect(() => {
+    // Status, payment method and delivery labels come from Django. Wait for
+    // any local payment or cancellation to settle before refreshing them.
+    if (changingOrder || loadedLanguage.current === language) return;
     let active = true;
     fetchOrders().then(
       (data) => {
         if (!active) return;
+        loadedLanguage.current = language;
         setOrders(data);
         setError("");
         setLoading(false);
@@ -82,7 +88,7 @@ export default function CustomerOrderHistory({ currency }: { currency: Currency 
     return () => {
       active = false;
     };
-  }, []);
+  }, [language, changingOrder]);
 
   async function onRepeatOrder(orderId: number) {
     setError("");
@@ -91,11 +97,14 @@ export default function CustomerOrderHistory({ currency }: { currency: Currency 
       const result = await repeatOrder(orderId);
       await reloadCart();
       const words = text.current;
-      const skipped = result.skipped.length
-        ? ` ${fill(words.skipped, { count: result.skipped.length })}`
-        : "";
-      showToast(`${fill(words.added, { count: result.cart.total_items })}${skipped}`, {
-        tone: skipped ? "warning" : "success",
+      // What this reorder put in the cart, not everything the cart already held.
+      const addedCount = result.added.reduce((sum, line) => sum + line.quantity, 0);
+      const parts = [
+        addedCount || !result.skipped.length ? fill(words.added, { count: addedCount }) : "",
+        result.skipped.length ? fill(words.skipped, { count: result.skipped.length }) : "",
+      ].filter(Boolean);
+      showToast(parts.join(" "), {
+        tone: result.skipped.length ? "warning" : "success",
       });
     } catch (err) {
       setError(apiErrorMessage(err, text.current.repeatFailed));

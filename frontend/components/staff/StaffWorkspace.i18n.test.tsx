@@ -245,7 +245,7 @@ describe("staff workspace in Russian", () => {
 
     const queue = screen.getByRole("heading", { name: "Очередь доставки" }).closest("section")!;
     expect(within(queue).getByText("В работе: 25")).toBeInTheDocument();
-    expect(queue).toHaveTextContent("Показаны 4 самых новых заказа.");
+    expect(queue).toHaveTextContent("Показаны 4 последних заказа.");
     expect(within(queue).getByText("Заказ №10")).toBeInTheDocument();
     // The delivery day, with a Russian month name.
     expect(within(queue).getAllByText(/^Азиза, 6 дек/)).toHaveLength(4);
@@ -330,7 +330,7 @@ describe("staff workspace in Russian", () => {
     expect(within(row).getByText(/^6 дек/)).toBeInTheDocument();
     expect(within(row).getByText("Курьер: не назначен")).toBeInTheDocument();
     expect(within(row).getByText("Доставка: бесплатно")).toBeInTheDocument();
-    expect(within(row).getByText("Платёжный сервис: cash")).toBeInTheDocument();
+    expect(within(row).getByText("Платёжная система: cash")).toBeInTheDocument();
     // The progress steps are named in the shopper copy the order history shares.
     expect(within(row).getByRole("list", { name: copy.RU.orders.progress })).toHaveTextContent(
       "В ожиданииПодтверждён",

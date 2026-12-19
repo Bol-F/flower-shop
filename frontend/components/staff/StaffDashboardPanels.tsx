@@ -114,7 +114,9 @@ export function StaffDeliveryQueue({ dashboard }: { dashboard: ApiAdminDashboard
                     {formatStaffDate(order.delivery_date, language)}
                   </p>
                 </div>
-                <span className={orderStatusTagClass(order.status)}>{order.status_display}</span>
+                <span className={orderStatusTagClass(order.status)}>
+                  {t.orderStatus[order.status]}
+                </span>
               </div>
               <p className="mt-2 text-sm text-ink">
                 {order.delivery_time_slot_display || order.delivery_time_slot}

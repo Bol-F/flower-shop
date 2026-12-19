@@ -118,7 +118,7 @@ function retryableFailure(reason: unknown) {
 
 export default function OAuthCallbackClient({ error, flow }: { error: string; flow: string }) {
   const router = useRouter();
-  const { language, setUser, setName, showToast } = useStore();
+  const { hydrated, language, setUser, setName, showToast } = useStore();
   const t = copy[language].oauthCallback;
   // The exchange settles after an await; its toast is worded in the language shown then.
   const text = useRef(t);
@@ -181,7 +181,8 @@ export default function OAuthCallbackClient({ error, flow }: { error: string; fl
       return () => window.clearTimeout(timer);
     }
     const pending = credential.current;
-    if (!pending || error) return;
+    // The store applies the saved request language in its hydration layout effect.
+    if (!pending || error || !hydrated) return;
     let active = true;
     const destination = safeNextPath(pending.next);
     // Reuse the exchange during effect replays: the server code is single-use.
@@ -220,7 +221,7 @@ export default function OAuthCallbackClient({ error, flow }: { error: string; fl
     return () => {
       active = false;
     };
-  }, [error, flow, retryAttempt, router, setName, setUser, showToast]);
+  }, [error, flow, hydrated, retryAttempt, router, setName, setUser, showToast]);
 
   if (failure) {
     return (

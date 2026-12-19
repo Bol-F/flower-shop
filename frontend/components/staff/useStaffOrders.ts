@@ -169,6 +169,7 @@ export function useStaffOrders(enabled: boolean, language: Language) {
   /** The query of the newest orders request, and when it started, while it is in flight. */
   const ordersInFlight = useRef<{ key: string; startedAt: number } | null>(null);
   const refreshOrders = useRef<(() => void) | null>(null);
+  const refreshPanels = useRef<(() => void) | null>(null);
   const refreshAfterChanges = useRef(false);
   const mutationVersion = useRef(0);
   const mutationsInFlight = useRef(0);
@@ -308,6 +309,7 @@ export function useStaffOrders(enabled: boolean, language: Language) {
       }
     };
 
+    refreshPanels.current = () => void loadPanels();
     const stopPolling = pollWhileVisible(() => {
       void loadPanels();
       void loadList("cities");
@@ -315,9 +317,25 @@ export function useStaffOrders(enabled: boolean, language: Language) {
     });
     return () => {
       active = false;
+      refreshPanels.current = null;
       stopPolling();
     };
   }, [enabled]);
+
+  // Time slots and the status timeline come worded by the server in the
+  // language of the request. After a language switch, fetch the page and the
+  // panels again instead of showing the old wording until the next poll. The
+  // store sends the new language from a layout effect, before this one runs.
+  const languageShown = useRef(language);
+  useEffect(() => {
+    if (languageShown.current === language) return;
+    languageShown.current = language;
+    // Supersede a request for this page in the previous language. The new
+    // request gets its own id, so a late response cannot replace its result.
+    ordersInFlight.current = null;
+    refreshOrders.current?.();
+    refreshPanels.current?.();
+  }, [language]);
 
   /**
    * Runs an order change and applies the server's copy of the order at once.
