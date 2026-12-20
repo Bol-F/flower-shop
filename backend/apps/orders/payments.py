@@ -34,6 +34,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext
 from rest_framework.exceptions import ValidationError
@@ -41,6 +42,7 @@ from rest_framework.exceptions import ValidationError
 from apps.marketplace.services import award_loyalty_points_if_eligible, reverse_order_loyalty
 from apps.products.models import Product
 
+from .delivery_schedule import delivery_window_ended
 from .models import Order, OrderEvent, PaymentAttempt, PaymentEvent
 from .notification_services import (
     notify_payment_refunded_on_commit,
@@ -226,6 +228,25 @@ def initialize_payment(
         raise ValidationError({'payment_status': gettext('This order is already paid.')})
     if order.payment_status == Order.PaymentStatus.REFUNDED:
         raise ValidationError({'payment_status': gettext('A refunded order cannot be paid again.')})
+    # Checked before an open attempt is returned below, which would hand out its
+    # checkout link again. A payment the provider is already processing may still
+    # settle, so its customer is not told to order again.
+    if (
+        delivery_window_ended(order)
+        and not PaymentAttempt.objects.filter(
+            Q(status=PaymentAttempt.Status.PROCESSING) | ~Q(external_payment_id=''),
+            order=order,
+            status__in=ACTIVE_PAYMENT_STATUSES,
+        ).exists()
+    ):
+        raise ValidationError(
+            {
+                'order': gettext(
+                    'The delivery window for this order has ended, so it can no longer be paid. '
+                    'Please place a new order.'
+                )
+            }
+        )
 
     provider_name = (provider_name or settings.PAYMENT_PROVIDER).strip().lower()
     if provider_name not in SUPPORTED_REAL_PROVIDERS | {TEST_PAYMENT_PROVIDER}:

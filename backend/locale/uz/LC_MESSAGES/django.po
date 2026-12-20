@@ -1581,6 +1581,13 @@ msgstr "Bekor qilingan buyurtmani to‘lab bo‘lmaydi."
 msgid "This order reservation has expired."
 msgstr "Bu buyurtma uchun band qilish muddati tugagan."
 
+msgid ""
+"The delivery window for this order has ended, so it can no longer be paid. "
+"Please place a new order."
+msgstr ""
+"Bu buyurtmaning yetkazish vaqti o‘tib ketgan, shuning uchun uni endi to‘lab "
+"bo‘lmaydi. Yangi buyurtma bering."
+
 msgid "This order is already paid."
 msgstr "Bu buyurtma allaqachon to‘langan."
 

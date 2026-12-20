@@ -2,6 +2,8 @@
 
 from datetime import datetime, time, timedelta
 
+from django.db.models import Q
+
 from .business_day import BUSINESS_TIME_ZONE, business_now, business_today
 from .models import Order
 
@@ -30,6 +32,30 @@ def available_delivery_slots(delivery_date, *, now=None, lead_time=CHECKOUT_LEAD
         if window_end > current + lead_time:
             slots.append(slot)
     return slots
+
+
+def delivery_window_ended(order, *, now=None):
+    """Whether the window of ``order`` is over, so it can no longer be paid online.
+
+    No lead time: staff may move an order to a shorter window than checkout
+    allows. An order without a date or a window has nothing to miss.
+    """
+    if not order.delivery_date or not order.delivery_time_slot:
+        return False
+    return order.delivery_time_slot not in available_delivery_slots(
+        order.delivery_date, now=now, lead_time=timedelta(0)
+    )
+
+
+def delivery_window_ended_q(*, now=None):
+    """The rule of :func:`delivery_window_ended` as an ``Order`` filter."""
+    current = business_now(now)
+    today = business_today(current)
+    open_slots = available_delivery_slots(today, now=current, lead_time=timedelta(0))
+    return ~Q(delivery_time_slot='') & (
+        Q(delivery_date__lt=today)
+        | (Q(delivery_date=today) & ~Q(delivery_time_slot__in=open_slots))
+    )
 
 
 def default_delivery_selection(*, now=None):

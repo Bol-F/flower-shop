@@ -337,6 +337,7 @@ function CartDrawerPanel({ onClose }: Props) {
             paymentPreparing={submission.paymentPreparing}
             testPayError={submission.paymentError}
             onPayTestOrder={submission.payCreatedTestOrder}
+            onContinuePayment={submission.continuePayment}
             onRetryPayment={submission.retryPayment}
             onClose={onClose}
           />

@@ -34,8 +34,6 @@ import {
   secondaryButtonClass,
 } from "./ui";
 
-const activePaymentStatuses = ["created", "pending", "processing"];
-
 /** The hosted checkout an unpaid order can still be paid through, if any. */
 function onlineProvider(order: ApiOrder): "payme" | "click" | null {
   if (order.payment_method === "cash" || order.status === "cancelled") return null;
@@ -60,6 +58,8 @@ export default function CustomerOrderHistory({ currency }: { currency: Currency 
   const [orders, setOrders] = useState<ApiOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  // Shown with the order it concerns; the top of a long list can be off screen.
+  const [actionError, setActionError] = useState<{ orderId: number; message: string } | null>(null);
   const [repeatingId, setRepeatingId] = useState<number | null>(null);
   const [testPayingId, setTestPayingId] = useState<number | null>(null);
   const [paymentActionId, setPaymentActionId] = useState<number | null>(null);
@@ -77,6 +77,7 @@ export default function CustomerOrderHistory({ currency }: { currency: Currency 
         loadedLanguage.current = language;
         setOrders(data);
         setError("");
+        setActionError(null);
         setLoading(false);
       },
       (err: unknown) => {
@@ -91,7 +92,7 @@ export default function CustomerOrderHistory({ currency }: { currency: Currency 
   }, [language, changingOrder]);
 
   async function onRepeatOrder(orderId: number) {
-    setError("");
+    setActionError(null);
     try {
       setRepeatingId(orderId);
       const result = await repeatOrder(orderId);
@@ -107,21 +108,21 @@ export default function CustomerOrderHistory({ currency }: { currency: Currency 
         tone: result.skipped.length ? "warning" : "success",
       });
     } catch (err) {
-      setError(apiErrorMessage(err, text.current.repeatFailed));
+      setActionError({ orderId, message: apiErrorMessage(err, text.current.repeatFailed) });
     } finally {
       setRepeatingId(null);
     }
   }
 
   async function onPayTestOrder(orderId: number) {
-    setError("");
+    setActionError(null);
     try {
       setTestPayingId(orderId);
       const updated = await payTestOrder(orderId);
       setOrders((current) => current.map((order) => (order.id === updated.id ? updated : order)));
       showToast(fill(text.current.paid, { id: updated.id }), { tone: "success" });
     } catch (err) {
-      setError(apiErrorMessage(err, text.current.testPayFailed));
+      setActionError({ orderId, message: apiErrorMessage(err, text.current.testPayFailed) });
     } finally {
       setTestPayingId(null);
     }
@@ -130,14 +131,16 @@ export default function CustomerOrderHistory({ currency }: { currency: Currency 
   async function onContinuePayment(order: ApiOrder) {
     const provider = onlineProvider(order);
     if (!provider) return;
-    const current = order.latest_payment;
-    setError("");
+    setActionError(null);
     try {
       setPaymentActionId(order.id);
-      const payment =
-        current?.checkout_url && activePaymentStatuses.includes(current.status)
-          ? current
-          : await initializePayment(order.id, provider, `retry-${order.id}-${crypto.randomUUID()}`);
+      // Ask the server even when a checkout link is already known: it returns the
+      // open payment, or explains why the order can no longer be paid.
+      const payment = await initializePayment(
+        order.id,
+        provider,
+        `retry-${order.id}-${crypto.randomUUID()}`,
+      );
       setOrders((items) =>
         items.map((item) => (item.id === order.id ? { ...item, latest_payment: payment } : item)),
       );
@@ -146,21 +149,24 @@ export default function CustomerOrderHistory({ currency }: { currency: Currency 
       }
       leaveFor(payment.checkout_url);
     } catch (err) {
-      setError(apiErrorMessage(err, text.current.openPaymentFailed));
+      setActionError({
+        orderId: order.id,
+        message: apiErrorMessage(err, text.current.openPaymentFailed),
+      });
     } finally {
       setPaymentActionId(null);
     }
   }
 
   async function onCancelOrder(orderId: number) {
-    setError("");
+    setActionError(null);
     try {
       setPaymentActionId(orderId);
       const updated = await cancelOrder(orderId);
       setOrders((items) => items.map((item) => (item.id === updated.id ? updated : item)));
       showToast(fill(text.current.cancelled, { id: updated.id }), { tone: "success" });
     } catch (err) {
-      setError(apiErrorMessage(err, text.current.cancelFailed));
+      setActionError({ orderId, message: apiErrorMessage(err, text.current.cancelFailed) });
     } finally {
       setPaymentActionId(null);
     }
@@ -376,6 +382,10 @@ export default function CustomerOrderHistory({ currency }: { currency: Currency 
                       </button>
                     )}
                   </div>
+                  <FormError
+                    message={actionError?.orderId === order.id ? actionError.message : ""}
+                    className="mt-3"
+                  />
                 </article>
               </li>
             );

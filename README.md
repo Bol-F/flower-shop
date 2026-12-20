@@ -407,7 +407,9 @@ is accidentally supplied.
    create duplicate payment events. Cancelling an unpaid order releases stock
    once.
 7. An online order left unpaid for `PAYMENT_RESERVATION_TTL_MINUTES` (default
-   720) is cancelled by the scheduled reservation job and its stock returned.
+   720) or until its delivery window ends is cancelled by the scheduled
+   reservation job and its stock returned. No payment can start after the
+   window ends.
 8. A refund settles the order under the policy in
    [business rules](docs/BUSINESS_RULES.md#refunds).
 

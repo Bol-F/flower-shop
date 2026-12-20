@@ -559,19 +559,20 @@ this layout: an environment group, the web service, and a 5-minute cron job.
 
 `release_expired_reservations` cancels online (card) orders that are still
 pending or confirmed, whose payment is pending, failed or refunded, and that
-have not changed for `PAYMENT_RESERVATION_TTL_MINUTES` (default 720). It
-returns their stock, records the cancellation in the order history, and
-prints `Released N expired reservation(s).` The refunded case releases
-pending or confirmed orders whose refund was recorded before refunds settled
-themselves. Cash-on-delivery orders are never expired. It re-checks every
-order under its row lock and is idempotent, so overlapping runs, Celery beat
+have not changed for `PAYMENT_RESERVATION_TTL_MINUTES` (default 720) or whose
+delivery window has ended. It returns their stock, records the cancellation in
+the order history, and prints `Released N expired reservation(s).` The refunded
+case releases pending or confirmed orders whose refund was recorded before
+refunds settled themselves. Cash-on-delivery orders are never expired. It
+re-checks every order under its row lock and is idempotent, so overlapping runs, Celery beat
 (`expire_unpaid_orders` runs the same function), checkout, and payment
 callbacks can run at the same time. Orders whose provider transaction is
 still in progress are skipped until the provider settles it; keep the
 operator procedure for callbacks that never arrive.
 
 **Review pending online orders before the first run.** It cancels every
-unpaid online order older than the TTL and releases its stock.
+unpaid online order older than the TTL or past its delivery window and releases
+its stock.
 
 `purge_expired_oauth` deletes expired OAuth sign-in attempts, one-time
 exchange and account-link codes, and finished sign-in sessions

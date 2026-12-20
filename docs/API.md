@@ -660,6 +660,18 @@ usually creates the first attempt automatically. This endpoint resumes that
 active attempt or creates a replacement after a terminal failure. Reusing the
 same `(order, provider, key)` always returns the same attempt.
 
+Once the order's delivery window has ended (Asia/Tashkent), this endpoint and
+`pay-test` return `400`, also for an attempt that is already open, so call it
+before every redirect instead of reusing a stored `checkout_url`:
+
+```json
+{"order": "The delivery window for this order has ended, so it can no longer be paid. Please place a new order."}
+```
+
+Orders without a delivery date or window are not affected. An attempt whose
+provider transaction is already in progress is still returned, because it may
+settle.
+
 ```json
 {
   "id": "a87f62fb-bfb8-4f30-81a0-f8746f427f78",
@@ -732,6 +744,9 @@ transaction, payment, and order identifiers (not the raw payload), and returns
 - Orders that are cancelled, released, paid, or refunded cannot take a new
   transaction (`-31008`). `PerformTransaction` on a refunded order also
   returns `-31008`.
+- Once the order's delivery window has ended, `CheckPerformTransaction` and a
+  new `CreateTransaction` return `-31008`. A transaction created before that is
+  still replayed, and `PerformTransaction` settles it.
 
 When `DEBUG` is off and `PAYME_ALLOWED_IPS` is not empty, the caller must also
 come from an allowed address or CIDR network. The address is the
@@ -800,6 +815,11 @@ endpoints validate `sign_string`, `service_id`, action, amount, payment UUID,
 Click transaction ID, and prepare ID. They return the standard numeric Click
 `error` and `error_note` fields. Duplicate completion of an already-paid
 payment returns `-4` without changing state.
+
+Prepare returns `-9` for an order that can no longer be paid, which includes a
+new transaction after the order's delivery window has ended. A transaction
+prepared before that is accepted again when Click repeats Prepare, and Complete
+settles it.
 
 ## Staff operations
 
@@ -939,7 +959,8 @@ state. See [deployment settings](DEPLOYMENT.md#optional-gemini-flower-advice-and
   (`backend/locale`). They include the
   sign-in limit, session, re-authentication, email verification, city, cart,
   checkout (cart limits, cash order cap, availability, zone, changed price),
-  stock conflict, payment transition and Click refund messages quoted above.
+  stock conflict, payment transition, ended delivery window and Click refund
+  messages quoted above.
   Some older messages of this app, such as the duplicate-email and
   password-mismatch errors of registration and the API's delivery date
   checks, are still English only.

@@ -9,6 +9,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import DatabaseError, IntegrityError, transaction
 
+from .delivery_schedule import delivery_window_ended
 from .models import Order, PaymentAttempt, PaymentEvent
 from .payments import (
     ACTIVE_PAYMENT_STATUSES,
@@ -243,6 +244,8 @@ def _payme_check_perform(params: dict) -> dict:
         }
     ):
         raise PaymeProtocolError(-31008, 'Payment cannot be performed.', 'payment_id')
+    if delivery_window_ended(payment.order):
+        raise PaymeProtocolError(-31008, 'The delivery window has ended.', 'payment_id')
     return {'allow': True}
 
 
@@ -282,6 +285,10 @@ def _payme_create(params: dict) -> dict:
         raise PaymeProtocolError(-31008, 'Payment cannot be created for this order.', 'id')
     if payment.external_payment_id and payment.external_payment_id != transaction_id:
         raise PaymeProtocolError(-31008, 'Another transaction is already attached.', 'id')
+    # A repeated call can wait here until the first one attached this transaction;
+    # only a transaction that is not attached yet starts a payment.
+    if not payment.external_payment_id and delivery_window_ended(payment.order):
+        raise PaymeProtocolError(-31008, 'The delivery window has ended.', 'id')
     if payment.status in {
         PaymentAttempt.Status.PAID,
         PaymentAttempt.Status.FAILED,
@@ -526,6 +533,10 @@ def handle_click_prepare(data: dict) -> dict:
     click_id = str(data.get('click_trans_id') or '')
     if payment.external_payment_id and payment.external_payment_id != click_id:
         return click_response(-4, **base)
+    # Click repeats Prepare when our answer was lost; a transaction attached in
+    # time keeps its answer and settles in Complete.
+    if not payment.external_payment_id and delivery_window_ended(payment.order):
+        return click_response(-9, **base)
     payment.external_payment_id = click_id
     payment.provider_reference = str(data.get('click_paydoc_id') or '')
     payment.provider_create_time = int(time.time() * 1000)

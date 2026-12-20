@@ -8,6 +8,7 @@ import {
   OfflineError,
   type ApiCity,
   type ApiOrder,
+  type ApiPaymentAttempt,
   type ApiProductDetail,
   type AuthUser,
 } from "@/lib/api";
@@ -1279,6 +1280,22 @@ describe("connected accounts", () => {
 });
 
 describe("order history", () => {
+  const openPayment: ApiPaymentAttempt = {
+    id: "p-1",
+    order_id: 51,
+    provider: "payme",
+    amount: "520000",
+    currency: "UZS",
+    status: "pending",
+    checkout_url: "https://checkout.example.test/pay",
+    provider_reference: "",
+    failure_code: "",
+    failure_message: "",
+    paid_at: null,
+    created_at: "2026-12-05T10:00:00Z",
+    updated_at: "2026-12-05T10:00:00Z",
+  };
+
   it("keeps the latest language when an earlier order request finishes last", async () => {
     let resolveEnglish!: (orders: ApiOrder[]) => void;
     mocks.fetchOrders
@@ -1298,21 +1315,7 @@ describe("order history", () => {
 
   it("starts a payment for an unpaid online order that never reached checkout", async () => {
     mocks.fetchOrders.mockResolvedValue([order({ latest_payment: null })]);
-    mocks.initializePayment.mockResolvedValue({
-      id: "p-1",
-      order_id: 51,
-      provider: "payme",
-      amount: "520000",
-      currency: "UZS",
-      status: "pending",
-      checkout_url: "https://checkout.example.test/pay",
-      provider_reference: "",
-      failure_code: "",
-      failure_message: "",
-      paid_at: null,
-      created_at: "2026-12-05T10:00:00Z",
-      updated_at: "2026-12-05T10:00:00Z",
-    });
+    mocks.initializePayment.mockResolvedValue(openPayment);
     mocks.store = customerStore();
     render(<ProfileSettings />);
 
@@ -1321,6 +1324,41 @@ describe("order history", () => {
       expect(mocks.initializePayment).toHaveBeenCalledWith(51, "payme", expect.any(String)),
     );
     expect(mocks.leaveFor).toHaveBeenCalledWith("https://checkout.example.test/pay");
+  });
+
+  it("asks the server before reopening a checkout link it already knows", async () => {
+    mocks.fetchOrders.mockResolvedValue([order({ latest_payment: openPayment })]);
+    mocks.initializePayment.mockResolvedValue(openPayment);
+    mocks.store = customerStore();
+    render(<ProfileSettings />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Continue payment" }));
+    await waitFor(() =>
+      expect(mocks.leaveFor).toHaveBeenCalledWith("https://checkout.example.test/pay"),
+    );
+    expect(mocks.initializePayment).toHaveBeenCalledWith(51, "payme", expect.any(String));
+  });
+
+  it.each([
+    ["EN", "Continue payment", "The delivery window for this order has ended."],
+    ["RU", "Продолжить оплату", "Время доставки этого заказа уже прошло."],
+    ["UZ", "To‘lovni davom ettirish", "Bu buyurtmaning yetkazish vaqti o‘tib ketgan."],
+  ] as const)("explains in %s why a payment is refused", async (language, button, reason) => {
+    // The open checkout link is still known, but the delivery window has ended.
+    mocks.fetchOrders.mockResolvedValue([
+      order({ id: 52 }),
+      order({ id: 51, latest_payment: openPayment }),
+    ]);
+    mocks.initializePayment.mockRejectedValue(new ApiError(400, { order: reason }));
+    mocks.store = customerStore({}, { language });
+    render(<ProfileSettings />);
+
+    const article = (await screen.findByRole("heading", { name: /51/ })).closest("article")!;
+    fireEvent.click(within(article).getByRole("button", { name: button }));
+    // Next to the order's own buttons, where the customer is looking.
+    expect(await within(article).findByRole("alert")).toHaveTextContent(reason);
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(mocks.leaveFor).not.toHaveBeenCalled();
   });
 
   it("does not offer to pay again for a refunded online order", async () => {

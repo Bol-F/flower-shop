@@ -5,7 +5,8 @@ from apps.orders.tasks import release_expired_reservations
 
 class Command(BaseCommand):
     help = (
-        'Cancel online orders whose payment reservation expired and return their stock. '
+        'Cancel unpaid online orders whose payment reservation expired or whose delivery '
+        'window ended, and return their stock. '
         'Runs the same idempotent logic as the expire_unpaid_orders Celery beat task, '
         'in this process, so it works without a Celery worker (for example from cron).'
     )

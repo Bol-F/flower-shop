@@ -1580,6 +1580,13 @@ msgstr "Отменённый заказ нельзя оплатить."
 msgid "This order reservation has expired."
 msgstr "Срок резерва для этого заказа истёк."
 
+msgid ""
+"The delivery window for this order has ended, so it can no longer be paid. "
+"Please place a new order."
+msgstr ""
+"Время доставки этого заказа уже прошло, поэтому оплатить его нельзя. "
+"Оформите новый заказ."
+
 msgid "This order is already paid."
 msgstr "Этот заказ уже оплачен."
 

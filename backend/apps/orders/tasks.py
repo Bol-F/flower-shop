@@ -3,9 +3,11 @@ from datetime import timedelta
 from celery import shared_task
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from .delivery_schedule import delivery_window_ended_q
 from .fulfillment import cancel_order
 from .models import Order, OrderEvent
 from .notification_services import deliver_order_notification
@@ -22,16 +24,19 @@ EXPIRABLE_PAYMENT_STATUSES = (
 def release_expired_reservations() -> int:
     """Release stock held by abandoned online checkouts; return the count released.
 
-    Idempotent and safe to run concurrently with itself, checkout and payment
-    callbacks: every candidate is re-checked under its order lock.
+    An unpaid online order is released when its payment reservation times out or
+    when its delivery window ends, after which no payment may start. Idempotent
+    and safe to run concurrently with itself, checkout and payment callbacks:
+    every candidate is re-checked under its order lock.
     """
-    cutoff = timezone.now() - timedelta(minutes=settings.PAYMENT_RESERVATION_TTL_MINUTES)
+    now = timezone.now()
+    cutoff = now - timedelta(minutes=settings.PAYMENT_RESERVATION_TTL_MINUTES)
     eligible = Order.objects.filter(
+        Q(updated_at__lt=cutoff) | delivery_window_ended_q(now=now),
         payment_method__in=(Order.PaymentMethod.CARD, Order.PaymentMethod.ONLINE),
         payment_status__in=EXPIRABLE_PAYMENT_STATUSES,
         status__in=(Order.Status.PENDING, Order.Status.CONFIRMED),
         inventory_released_at__isnull=True,
-        updated_at__lt=cutoff,
     )
     expired = 0
     for order_id in eligible.values_list('id', flat=True).iterator(chunk_size=200):
@@ -47,7 +52,11 @@ def release_expired_reservations() -> int:
                 cancel_order(
                     order,
                     source=OrderEvent.Source.SYSTEM,
-                    reason='Payment reservation expired before confirmation.',
+                    reason=(
+                        'Payment reservation expired before confirmation.'
+                        if order.updated_at < cutoff
+                        else 'Delivery window ended before payment was confirmed.'
+                    ),
                     payment_event_type='payment_reservation_expired',
                 )
         except (ValidationError, Order.DoesNotExist):

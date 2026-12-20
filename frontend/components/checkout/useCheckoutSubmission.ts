@@ -11,6 +11,7 @@ import {
   type ApiPaymentOption,
 } from "@/lib/api";
 import type { ToastOptions } from "@/lib/store";
+import { leaveFor } from "../account/navigation";
 import { fill, type CheckoutCopy } from "./checkoutText";
 
 export type CheckoutPayload = Omit<Parameters<typeof createOrder>[0], "checkout_id">;
@@ -124,6 +125,26 @@ export function useCheckoutSubmission({ text, clearCart, showToast }: Options) {
     }
   }
 
+  /** Open the hosted page only after the server confirms the order can still be paid. */
+  async function continuePayment() {
+    if (!createdOrder || orderProvider === "cash") return;
+    setPaymentError("");
+    try {
+      setPaymentPreparing(true);
+      const payment = await initializePayment(
+        createdOrder.id,
+        orderProvider,
+        `retry-${createdOrder.id}-${crypto.randomUUID()}`,
+      );
+      setCreatedPayment(payment);
+      if (payment.checkout_url) leaveFor(payment.checkout_url);
+    } catch (err) {
+      setPaymentError(apiErrorMessage(err, text.errors.paymentFailed));
+    } finally {
+      setPaymentPreparing(false);
+    }
+  }
+
   async function retryPayment() {
     if (createdOrder) await preparePayment(createdOrder, orderProvider);
   }
@@ -138,6 +159,7 @@ export function useCheckoutSubmission({ text, clearCart, showToast }: Options) {
     testPaying,
     paymentError,
     payCreatedTestOrder,
+    continuePayment,
     retryPayment,
   };
 }

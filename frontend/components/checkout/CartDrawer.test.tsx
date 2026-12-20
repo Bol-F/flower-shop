@@ -8,13 +8,16 @@ import {
   fetchCities,
   fetchDeliveryZones,
   fetchPaymentConfiguration,
+  initializePayment,
   validatePromoCode,
   type ApiOrder,
+  type ApiPaymentAttempt,
 } from "@/lib/api";
 import { products } from "@/lib/data";
 import { copy } from "@/lib/i18n";
 import { useStore } from "@/lib/store";
 import type { Language, Product } from "@/lib/types";
+import { leaveFor } from "../account/navigation";
 import CartDrawer from "./CartDrawer";
 
 vi.mock("@/lib/store", () => ({
@@ -30,6 +33,7 @@ vi.mock("@/lib/api", async (original) => ({
   validatePromoCode: vi.fn(),
   initializePayment: vi.fn(),
 }));
+vi.mock("../account/navigation", () => ({ leaveFor: vi.fn() }));
 vi.mock("leaflet", () => {
   const map = {
     setView: vi.fn(() => map),
@@ -429,6 +433,67 @@ describe("order errors", () => {
     fireEvent.click(screen.getByRole("link", { name: longName }));
     window.removeEventListener("click", stopNavigation);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("hosted payment", () => {
+  const openPayment = {
+    id: "p-1",
+    order_id: 77,
+    provider: "payme",
+    status: "pending",
+    checkout_url: "https://checkout.example.test/pay",
+    provider_reference: "",
+  } as ApiPaymentAttempt;
+
+  async function placeCardOrder() {
+    vi.mocked(fetchPaymentConfiguration).mockResolvedValue({
+      uzs_per_price_unit: "12650",
+      methods: [
+        {
+          id: "payme",
+          payment_method: "card",
+          provider: "payme",
+          label: "Pay by card",
+          detail: "Secure checkout with Payme",
+          enabled: true,
+          test_mode: false,
+        },
+      ],
+    });
+    vi.mocked(createOrder).mockResolvedValueOnce({
+      ...createdOrder,
+      payment_method: "card",
+      payment_status: "pending",
+      latest_payment: openPayment,
+    } as ApiOrder);
+    render(<CartDrawer onClose={onClose} />);
+    fireEvent.click(screen.getByRole("button", { name: copy.EN.cart.checkout }));
+    const submit = await screen.findByRole("button", { name: copy.EN.checkout.continueToCard });
+    await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false));
+    await act(async () => fireEvent.submit(submit.closest("form")!));
+    return screen.getByRole("button", { name: "Continue to Payme" });
+  }
+
+  it("opens the hosted page once the server confirms the order can be paid", async () => {
+    vi.mocked(initializePayment).mockResolvedValue(openPayment);
+    const button = await placeCardOrder();
+
+    await act(async () => fireEvent.click(button));
+
+    expect(initializePayment).toHaveBeenCalledWith(77, "payme", expect.any(String));
+    expect(leaveFor).toHaveBeenCalledWith("https://checkout.example.test/pay");
+  });
+
+  it("stays and explains why a payment is refused", async () => {
+    const reason = "The delivery window for this order has ended.";
+    vi.mocked(initializePayment).mockRejectedValue(new ApiError(400, { order: reason }));
+    const button = await placeCardOrder();
+
+    await act(async () => fireEvent.click(button));
+
+    expect(screen.getByRole("alert").textContent).toBe(reason);
+    expect(leaveFor).not.toHaveBeenCalled();
   });
 });
 

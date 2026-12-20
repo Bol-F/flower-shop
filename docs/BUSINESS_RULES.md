@@ -33,6 +33,14 @@
   return page reads status. Staff payment adjustments are restricted to cash and
   require a reason; the acting user is recorded. Payme and Click retain their
   provider-specific contracts. Stripe is disabled.
+- No online payment may start once the order's delivery window has ended in
+  Tashkent time, because staff cannot prepare an unpaid online order. Opening
+  or resuming a payment, the test payment, Payme's check and create calls, and
+  Click's prepare call are all refused from that moment. The two-hour checkout
+  limit does not apply here, since staff may move an order to a shorter window.
+  An order without a delivery date or window stays payable. A transaction the
+  provider created before the window ended still settles: Payme perform and
+  Click complete do not look at the window.
 - New-order, status-change, payment and refund notifications are sent after
   the transaction commits, so a rolled-back checkout is never announced. With
   `NOTIFICATIONS_ASYNC=true` they are queued to a Celery worker instead of
@@ -107,11 +115,13 @@ which runs the same function) cancels online orders that:
 - are pending or confirmed;
 - have payment status pending, failed, or refunded;
 - still hold their reservation; and
-- have not changed for `PAYMENT_RESERVATION_TTL_MINUTES` (default 720).
+- have not changed for `PAYMENT_RESERVATION_TTL_MINUTES` (default 720), or have
+  a delivery window that has ended, after which they can no longer be paid.
 
 Each order is re-checked under its row lock, cancelled with its stock
 returned, and recorded in the order history with the reason "Payment
-reservation expired before confirmation." An order whose provider transaction
+reservation expired before confirmation." or "Delivery window ended before
+payment was confirmed." An order whose provider transaction
 is processing or attached is skipped until the provider settles it. Cash and
 zero-total orders never expire. Separately, when Payme sends a create or
 perform call for a transaction created 12 or more hours earlier and not yet

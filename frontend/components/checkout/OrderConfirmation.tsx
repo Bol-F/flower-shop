@@ -15,6 +15,7 @@ interface Props {
   paymentPreparing: boolean;
   testPayError: string;
   onPayTestOrder: () => Promise<void>;
+  onContinuePayment: () => Promise<void>;
   onRetryPayment: () => Promise<void>;
   onClose: () => void;
 }
@@ -29,6 +30,7 @@ export default function OrderConfirmation({
   paymentPreparing,
   testPayError,
   onPayTestOrder,
+  onContinuePayment,
   onRetryPayment,
   onClose,
 }: Props) {
@@ -108,10 +110,13 @@ export default function OrderConfirmation({
           </p>
           <button
             type="button"
-            onClick={() => window.location.assign(createdPayment.checkout_url)}
+            disabled={paymentPreparing}
+            onClick={() => void onContinuePayment()}
             className={`mt-3 w-full ${primaryButton}`}
           >
-            {fill(text.continueButton, { provider: providerName(createdPayment.provider) })}
+            {paymentPreparing
+              ? text.preparing
+              : fill(text.continueButton, { provider: providerName(createdPayment.provider) })}
           </button>
         </div>
       ) : (

@@ -109,7 +109,8 @@ financial transaction that determines eligibility.
 Checkout reserves stock for every order it creates. A scheduled
 `release_expired_reservations` command (or the `expire_unpaid_orders` Celery
 beat task, which runs the same function) cancels online orders left unpaid past
-`PAYMENT_RESERVATION_TTL_MINUTES` and returns their stock. Production must run
+`PAYMENT_RESERVATION_TTL_MINUTES` or past the end of their delivery window, and
+returns their stock. Production must run
 one of them; the deployment guide schedules the command every 5 minutes. Cash
 orders never expire, so the number of open unpaid cash orders per customer is
 capped instead. See the [business rules](BUSINESS_RULES.md).
