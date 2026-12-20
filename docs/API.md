@@ -429,7 +429,7 @@ sign-in method.
 | `GET` | `/api/marketplace/cities/` | Active cities with `slug`, `default_delivery_fee`, and `free_delivery_threshold` |
 | `GET` | `/api/marketplace/vendors/` | Active vendors |
 | `GET` | `/api/marketplace/couriers/` | Staff-only couriers |
-| `POST` | `/api/marketplace/promo-codes/validate/` | Validate `{code, subtotal}` |
+| `POST` | `/api/marketplace/promo-codes/validate/` | Validate `{code, subtotal}`; with a customer's JWT it also refuses a code they have already used |
 | `GET/POST` | `/api/marketplace/wishlist/` | List/add wishlist items |
 | `DELETE` | `/api/marketplace/wishlist/{product_id}/` | Remove wishlist item |
 
@@ -583,14 +583,19 @@ both cases. Fees and thresholds use the same base price unit as product prices.
 
 Delivery dates and windows follow the shop's business calendar, Asia/Tashkent,
 whatever the server's `TIME_ZONE` (UTC). A `delivery_date` before today's
-Tashkent date returns `400` (`Delivery date cannot be in the past.`), and a
-`delivery_time_slot` (`09:00-12:00`, `12:00-15:00`, `15:00-18:00`,
-`18:00-21:00`) whose end has passed in Tashkent returns `400` on
-`delivery_time_slot`. An omitted date means today, or tomorrow once today's
-last window has ended; an omitted window means `12:00-15:00` when it is still
-open that day, otherwise the first open window. Between 00:00 and 05:00 Tashkent
+Tashkent date (`Delivery date cannot be in the past.`) or more than 60 days
+after it returns `400`, and a `delivery_time_slot` (`09:00-12:00`,
+`12:00-15:00`, `15:00-18:00`, `18:00-21:00`) that ends in two hours or less
+returns `400` on `delivery_time_slot`. An omitted date means today, or tomorrow
+once today's last window has closed; an omitted window means `12:00-15:00` when
+it is still open that day, otherwise the first open window. Between 00:00 and 05:00 Tashkent
 time it is already the next day for these checks, although UTC still shows
 the previous date.
+
+`phone` and `recipient_phone` must be callable numbers: an Uzbek number with or
+without `+998`, or another country's number with its code. Spaces, dashes,
+dots and brackets are ignored, and the order stores `+<country code><digits>`.
+Anything else returns `400` on the field.
 
 Order responses include notification logs only for staff with
 `orders.view_notificationlog` and access to the order. Other callers receive
@@ -862,11 +867,13 @@ and cannot be deleted there.
 
 Review paths use the product slug. Products hidden from the storefront return
 `404` unless the caller has `products.view_product`. The summary returns
-`rating_average` and `rating_count` over all reviews, the caller's
-`my_review`, the 10 newest `reviews`, and `reviews_next_page`: `2` when more
-exist, otherwise `null`. The list endpoint returns `count`, `next`,
-`previous`, and `results` in the same newest-first order, with the review ID
-breaking ties. A review `body` is limited to 2000 characters; a longer body
+`rating_average` and `rating_count` over all reviews, the caller's `my_review`,
+`can_review` (the signed-in customer has received the product or already
+reviewed it), the 10 newest `reviews`, and `reviews_next_page`: `2` when more
+exist, otherwise `null`. The list endpoint returns `count`, `next`, `previous`,
+and `results` in the same newest-first order, with the review ID breaking ties.
+Posting a first review without a delivered order that contains the product
+returns `403`. A review `body` is limited to 2000 characters; a longer body
 returns `400`. The database enforces the same limit, and migration
 `reviews.0003` truncated existing longer bodies before adding it.
 

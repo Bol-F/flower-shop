@@ -1,12 +1,15 @@
 from django.db.models import Avg, Count
 from django.shortcuts import get_object_or_404
+from django.utils.translation import gettext
 from rest_framework import generics, permissions, status
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from apps.common.permissions import staff_has_model_permissions
+from apps.orders.models import Order, OrderItem
 from apps.products.models import Product
 
 from .models import Review
@@ -27,6 +30,12 @@ def product_reviews(product_id):
     )
 
 
+def has_received_product(user, product_id):
+    return OrderItem.objects.filter(
+        order__user=user, order__status=Order.Status.DELIVERED, product__slug=product_id
+    ).exists()
+
+
 def product_summary(product_id, request):
     """Everything the product page needs in one payload: the rating aggregate
     and the caller's own review (both over all reviews) plus the newest page of
@@ -35,17 +44,20 @@ def product_summary(product_id, request):
     agg = reviews.aggregate(average=Avg('rating'), count=Count('id'))
 
     my_review = None
+    can_review = False
     user = getattr(request, 'user', None)
     if user and user.is_authenticated:
         mine = reviews.filter(user=user).first()
         if mine:
             my_review = {'rating': mine.rating, 'body': mine.body}
+        can_review = mine is not None or has_received_product(user, product_id)
 
     return {
         'product': product_id,
         'rating_average': round(agg['average'], 1) if agg['average'] else None,
         'rating_count': agg['count'],
         'my_review': my_review,
+        'can_review': can_review,
         'reviews': ReviewSerializer(
             reviews[:REVIEWS_PAGE_SIZE], many=True, context={'request': request}
         ).data,
@@ -87,7 +99,11 @@ class ProductReviewListView(generics.ListAPIView):
 
 
 class ReviewView(APIView):
-    """Create/update (POST) or remove (DELETE) the caller's own review."""
+    """Create/update (POST) or remove (DELETE) the caller's own review.
+
+    A new review needs a delivered order with the product. Reviews written
+    before that rule can still be edited or removed by their authors.
+    """
 
     permission_classes = [permissions.IsAuthenticated]
     throttle_classes = [ScopedRateThrottle]
@@ -95,6 +111,11 @@ class ReviewView(APIView):
 
     def post(self, request, product_id):
         require_catalog_product(product_id, request)
+        own_review = Review.objects.filter(user=request.user, product=product_id)
+        if not own_review.exists() and not has_received_product(request.user, product_id):
+            raise PermissionDenied(
+                gettext('You can leave a review after your order with this product is delivered.')
+            )
         serializer = ReviewWriteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         Review.objects.update_or_create(

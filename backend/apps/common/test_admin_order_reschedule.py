@@ -107,6 +107,19 @@ class TestAdminReschedule:
         assert set(ended.errors) == {'delivery_time_slot'}
         assert still_open.is_valid(), still_open.errors
 
+    def test_staff_may_book_past_checkouts_preparation_time_and_latest_date(self, manager, freeze):
+        # 20:00 in Tashkent: one hour of the evening window is left.
+        freeze(datetime(2026, 12, 6, 15, 0, tzinfo=dt_timezone.utc))
+        order = make_order(
+            manager,
+            delivery_date=date(2026, 12, 8),
+            delivery_time_slot=Order.DeliveryTimeSlot.EVENING,
+        )
+
+        for delivery_date in ('2026-12-06', '2027-06-01'):
+            form = bound_form(manager, order, delivery_date=delivery_date)
+            assert form.is_valid(), form.errors
+
     def test_changing_only_the_window_of_an_overdue_order_asks_for_a_new_date(
         self, manager, freeze
     ):

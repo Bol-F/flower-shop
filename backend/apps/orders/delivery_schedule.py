@@ -5,8 +5,18 @@ from datetime import datetime, time, timedelta
 from .business_day import BUSINESS_TIME_ZONE, business_now, business_today
 from .models import Order
 
+# The storefront offers the same choices: keep frontend/lib/delivery-slots.ts in step.
+# Time to make and deliver a bouquet, counted back from the end of its window.
+CHECKOUT_LEAD_TIME = timedelta(hours=2)
+CHECKOUT_MAX_DAYS_AHEAD = 60
 
-def available_delivery_slots(delivery_date, *, now=None):
+
+def latest_delivery_date(*, now=None):
+    return business_today(now) + timedelta(days=CHECKOUT_MAX_DAYS_AHEAD)
+
+
+def available_delivery_slots(delivery_date, *, now=None, lead_time=CHECKOUT_LEAD_TIME):
+    """Windows of ``delivery_date`` that end more than ``lead_time`` from now."""
     current = business_now(now)
     if delivery_date < business_today(current):
         return []
@@ -17,7 +27,7 @@ def available_delivery_slots(delivery_date, *, now=None):
             time.fromisoformat(slot.split('-')[1]),
             tzinfo=BUSINESS_TIME_ZONE,
         )
-        if window_end > current:
+        if window_end > current + lead_time:
             slots.append(slot)
     return slots
 

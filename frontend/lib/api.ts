@@ -1658,6 +1658,7 @@ export async function fetchCouriers(): Promise<ApiCourier[]> {
   return Array.isArray(data) ? data : data.results;
 }
 
+/** Public quote; sends the token when signed in so an already used code is refused here. */
 export async function validatePromoCode(payload: { code: string; subtotal: string }): Promise<{
   code: string;
   discount_type: "fixed_amount" | "percent";
@@ -1667,6 +1668,7 @@ export async function validatePromoCode(payload: { code: string; subtotal: strin
   return request("/api/marketplace/promo-codes/validate/", {
     method: "POST",
     body: payload,
+    auth: true,
   });
 }
 
@@ -1940,11 +1942,14 @@ export interface ProductSocial {
   rating_average: number | null;
   rating_count: number;
   my_review: { rating: number; body: string } | null;
+  /** The signed-in customer has received this product, or already reviewed it. */
+  canReview: boolean;
   reviews: ProductReview[];
   reviewsNextPage: number | null;
 }
 
-interface ApiProductSocial extends Omit<ProductSocial, "reviewsNextPage"> {
+interface ApiProductSocial extends Omit<ProductSocial, "canReview" | "reviewsNextPage"> {
+  can_review?: unknown;
   reviews_next_page?: unknown;
 }
 
@@ -1955,6 +1960,9 @@ function productSocialFromApi(data: ApiProductSocial): ProductSocial {
     rating_average: data.rating_average,
     rating_count: data.rating_count,
     my_review: data.my_review,
+    // The storefront can be deployed before the API: an API without this field
+    // still accepts a review from any signed-in customer.
+    canReview: data.can_review !== false,
     reviews: Array.isArray(data.reviews) ? data.reviews : [],
     reviewsNextPage:
       typeof nextPage === "number" && Number.isInteger(nextPage) && nextPage > 1 ? nextPage : null,
@@ -1965,7 +1973,7 @@ function productReviewsPath(productId: string, suffix = "") {
   return `/api/reviews/products/${encodeURIComponent(productId)}/${suffix}`;
 }
 
-/** Public summary; sends the token when signed in so my_review fills in. */
+/** Public summary; sends the token when signed in so my_review and canReview fill in. */
 export async function fetchProductSocial(productId: string): Promise<ProductSocial> {
   const data = await request<ApiProductSocial>(productReviewsPath(productId), { auth: true });
   return productSocialFromApi(data);

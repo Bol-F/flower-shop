@@ -571,11 +571,23 @@ msgstr "Naqd to‘lov qayd etildi"
 msgid "Delivery date cannot be in the past."
 msgstr "Yetkazish sanasi o‘tgan kun bo‘lishi mumkin emas."
 
+#, python-format
+msgid "Choose a delivery date within the next %(days)s days."
+msgstr "Yetkazish sanasini keyingi %(days)s kun ichidan tanlang."
+
 msgid ""
 "This delivery window has ended. Choose another time or date (Tashkent time)."
 msgstr ""
 "Bu yetkazish oralig‘i tugagan. Boshqa vaqt yoki sanani tanlang (Toshkent "
 "vaqti bilan)."
+
+msgid ""
+"This delivery window is too soon for us to make and deliver your flowers. "
+"Choose another time or date (Tashkent time)."
+msgstr "Bu oraliq tugashiga guldastani tayyorlab, yetkazib berish uchun vaqt kam qoldi. Boshqa vaqt yoki sanani tanlang (Toshkent vaqti bilan)."
+
+msgid "Enter a phone number we can call, for example +998 90 123 45 67."
+msgstr "Biz qo‘ng‘iroq qila oladigan telefon raqamini kiriting, masalan, +998 90 123 45 67."
 
 #: order notification events
 msgid "Order created"
@@ -1129,6 +1141,12 @@ msgstr "Promokodning amal qilish muddati tugagan."
 
 msgid "Promo code usage limit reached."
 msgstr "Promokoddan foydalanish soni chegaraga yetgan."
+
+msgid "You have already used this promo code."
+msgstr "Siz bu promokoddan allaqachon foydalangansiz."
+
+msgid "You can leave a review after your order with this product is delivered."
+msgstr "Sharhni shu mahsulot bor buyurtmangiz yetkazilgandan keyin qoldirishingiz mumkin."
 
 msgid "Order subtotal is below promo minimum."
 msgstr "Buyurtma summasi bu promokod uchun belgilangan eng kam summaga yetmaydi."

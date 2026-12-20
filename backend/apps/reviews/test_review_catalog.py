@@ -32,9 +32,10 @@ def test_reviews_require_a_visible_catalog_product(hidden):
 
 
 @pytest.mark.django_db
-def test_rating_aggregates_match_catalog_after_update_and_delete():
+def test_rating_aggregates_match_catalog_after_update_and_delete(order_product):
     user = User.objects.create_user(username='rating-shopper', email='rating-shopper@example.test')
     product = Product.objects.create(name='Rating roses', description='Flowers', price=25)
+    order_product(user, product.slug)
     client = APIClient()
     client.force_authenticate(user)
     review_url = reverse('product-review', args=[product.slug])

@@ -167,6 +167,7 @@ export default function DeliveryDetails({
               required
               type="date"
               min={schedule.minDate}
+              max={schedule.maxDate}
               value={schedule.date}
               onChange={(event) => schedule.changeDate("custom", event.target.value)}
               className={inputClass}

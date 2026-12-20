@@ -6,6 +6,7 @@ import {
   availableDeliverySlots,
   defaultDeliverySelection,
   deliveryDateFromNow,
+  latestDeliveryDate,
   preferredDeliverySlot,
 } from "@/lib/delivery-slots";
 
@@ -63,7 +64,7 @@ export function useDeliverySchedule(active: boolean) {
     }
   }
 
-  /** Re-checks the slot at submit time; refreshes the clock when it has ended. */
+  /** Re-checks the slot at submit time; refreshes the clock when it is too late. */
   function confirmSlot(at: Date): boolean {
     if (availableDeliverySlots(date, at).includes(slot)) return true;
     setNow(at);
@@ -79,6 +80,7 @@ export function useDeliverySchedule(active: boolean) {
     hasSelectedSlot: availableSlots.includes(slot),
     todayAvailable: availableDeliverySlots(relativeDeliveryDate("today", now), now).length > 0,
     minDate: defaultDeliverySelection(now).date,
+    maxDate: latestDeliveryDate(now),
     prepareForOpen,
     changeDate,
     confirmSlot,

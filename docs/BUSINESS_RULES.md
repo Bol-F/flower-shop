@@ -18,6 +18,13 @@
   stock reservation once. It does not restore promotion usage. The storefront
   requires a fresh promotion quote if the subtotal or code changes. Django
   revalidates the promotion when it creates the order.
+- Each customer may use a promotion code once. An order that was cancelled
+  keeps its counted use, and its customer may spend that same use on one new
+  order, even after the code has reached its limit. Ordering and cancelling
+  repeatedly therefore cannot use up a limited code.
+- The contact and recipient phones must be numbers the courier can call.
+  Uzbek numbers may leave out `+998`; other countries need their code. Orders
+  store them as `+<country code><digits>`.
 - A payable total of exactly `0.00` records `not_required` and a
   `no_payment_required` order event. It has no payment attempt, provider
   reference, or paid timestamp. A free order can enter normal fulfillment and
@@ -42,9 +49,15 @@ storage and logs, but every "today", calendar date and day boundary that
 customers or staff see, or that a rule compares with a delivery date, uses the
 Tashkent day (`apps/orders/business_day.py`):
 
-- Checkout refuses a delivery date before today's Tashkent date and a delivery
-  window that has already ended in Tashkent. The Django admin order form
-  applies the same rule when staff change the date or window.
+- Checkout refuses a delivery date before today's Tashkent date or more than 60
+  days after it, and a delivery window that ends in two hours or less, so the
+  florist has time to make and deliver the bouquet. Today's last order is
+  therefore just before 19:00. Both limits are constants in
+  `apps/orders/delivery_schedule.py`, mirrored in the storefront's
+  `lib/delivery-slots.ts`.
+- When staff change the date or window in the Django admin order form, it
+  refuses only past dates and windows that have already ended: they may book
+  later dates or a shorter preparation time.
 - The staff dashboard's today and month figures, the admin's overdue filter,
   and the admin dashboard's date use the Tashkent day.
 - Django admin date filters ("Today", "Past 7 days"), date hierarchies and
@@ -132,6 +145,13 @@ Recording a Click refund needs both `orders.change_order` and
 already returned in the Click merchant cabinet. It applies only to an order
 whose payment is `paid` through a completed Click payment. Nothing is sent to
 Click, so staff must reconcile the cabinet and the recorded refunds.
+
+## Reviews
+
+A customer may review a product once an order of theirs that contains it has
+been delivered, one review per product. Reviews written before this rule stay;
+their authors can still edit or delete them, but not write a new one without a
+delivered order.
 
 ## Accounts
 

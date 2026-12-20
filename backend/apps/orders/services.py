@@ -173,7 +173,7 @@ def create_order_from_cart(
         ),
         None,
     )
-    promo, discount_amount = validate_promo_code(promo_code, subtotal)
+    promo, discount_amount = validate_promo_code(promo_code, subtotal, user)
     delivery_fee = calculate_delivery_fee(subtotal, delivery_zone, city=city)
     delivery_requires_confirmation = (
         delivery_zone.requires_manual_confirmation if delivery_zone else False
@@ -250,7 +250,7 @@ def create_order_from_cart(
         order.refresh_from_db()
     # Every checkout using this promo code waits on its counter row, so take
     # that lock as late as possible.
-    mark_promo_used(promo)
+    mark_promo_used(order)
     notify_order_created_on_commit(order)
 
     return order

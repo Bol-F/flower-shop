@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from django import forms
 from django.conf import settings
 from django.contrib import admin, messages
@@ -117,7 +119,8 @@ class OrderAdminForm(forms.ModelForm):
         """Apply checkout's Asia/Tashkent date and delivery-window rules to a reschedule.
 
         Runs only when staff change the date or window, so unrelated edits to an
-        overdue order still save.
+        overdue order still save. Checkout's preparation time and latest date do
+        not apply: staff know what the florist can still manage.
         """
         now = business_now()
         delivery_date = cleaned.get('delivery_date')
@@ -132,7 +135,8 @@ class OrderAdminForm(forms.ModelForm):
         if (
             delivery_date
             and delivery_time_slot
-            and delivery_time_slot not in available_delivery_slots(delivery_date, now=now)
+            and delivery_time_slot
+            not in available_delivery_slots(delivery_date, now=now, lead_time=timedelta(0))
         ):
             self.add_error(
                 'delivery_time_slot',

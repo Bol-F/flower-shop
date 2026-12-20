@@ -9,6 +9,7 @@ from django.urls import reverse
 from apps.marketplace.admin import PromoCodeAdmin
 from apps.marketplace.models import PromoCode
 from apps.marketplace.services import mark_promo_used
+from apps.orders.models import Order
 from apps.users.models import User
 
 
@@ -36,7 +37,9 @@ def checkout_redeems_meanwhile():
     original = PromoCodeAdmin.save_model
 
     def save_model(self, request, obj, form, change):
-        mark_promo_used(obj)
+        customer = User.objects.create_user('promo-buyer', 'promo-buyer@example.test')
+        order = Order.objects.create(user=customer, total_price='10.00', promo_code=obj)
+        mark_promo_used(order)
         return original(self, request, obj, form, change)
 
     return mock.patch.object(PromoCodeAdmin, 'save_model', save_model)

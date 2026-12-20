@@ -66,7 +66,9 @@ class PromoValidationSerializer(serializers.Serializer):
     subtotal = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal('0.01'))
 
     def validate(self, attrs):
-        promo, discount = validate_promo_code(attrs['code'], attrs['subtotal'])
+        promo, discount = validate_promo_code(
+            attrs['code'], attrs['subtotal'], self.context['request'].user
+        )
         attrs['promo'] = promo
         attrs['discount'] = discount
         return attrs
