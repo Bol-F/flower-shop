@@ -29,7 +29,9 @@ const uzMonths = [
   "dek",
 ];
 
+/** A short date with its year or time; "" for an unreadable date, which Intl would throw on. */
 export function formatShortDate(date: Date, language: Language, include: "year" | "time"): string {
+  if (Number.isNaN(date.getTime())) return "";
   if (language === "UZ") {
     const day = `${date.getDate()}-${uzMonths[date.getMonth()]}`;
     if (include === "year") return `${day}, ${date.getFullYear()}`;

@@ -162,17 +162,23 @@ export function supportChatAvailable(
   );
 }
 
+interface SupportChatProps {
+  /** The mobile menu shares the chat's place under the header, so only one is open. */
+  menuOpen?: boolean;
+  onOpen?: () => void;
+}
+
 /**
  * Support history is private to one account. Keying the widget on the account
  * drops every message, draft and error the moment the account changes, and any
  * response still in flight for the previous account lands on an unmounted tree.
  */
-export default function SupportChat() {
+export default function SupportChat(props: SupportChatProps) {
   const { user } = useStore();
-  return <SupportChatWidget key={user ? `user-${user.id}` : "guest"} />;
+  return <SupportChatWidget key={user ? `user-${user.id}` : "guest"} {...props} />;
 }
 
-function SupportChatWidget() {
+function SupportChatWidget({ menuOpen = false, onOpen }: SupportChatProps) {
   const { user, hydrated, language } = useStore();
   const pathname = usePathname();
   const t = text[language];
@@ -200,6 +206,8 @@ function SupportChatWidget() {
   const panelId = useId();
   const titleId = useId();
 
+  if (menuOpen && open) setOpen(false);
+
   useEffect(() => {
     knownIdsRef.current = new Set(messages.map((message) => message.id));
   }, [messages]);
@@ -212,13 +220,14 @@ function SupportChatWidget() {
       const opener = document.activeElement;
       returnFocusRef.current =
         opener instanceof HTMLElement && opener !== document.body ? opener : null;
+      onOpen?.();
       setOpen(true);
       // Keyboard users land in the chat rather than at the link they used.
       setFocusRequest((count) => count + 1);
     };
     window.addEventListener(OPEN_SUPPORT_CHAT_EVENT, openFromElsewhere);
     return () => window.removeEventListener(OPEN_SUPPORT_CHAT_EVENT, openFromElsewhere);
-  }, [hidden]);
+  }, [hidden, onOpen]);
 
   useEffect(() => {
     if (focusRequest === 0) return;
@@ -365,6 +374,7 @@ function SupportChatWidget() {
         onClick={() => {
           if (open) return closePanel();
           returnFocusRef.current = null;
+          onOpen?.();
           setOpen(true);
           setFocusRequest((count) => count + 1);
         }}

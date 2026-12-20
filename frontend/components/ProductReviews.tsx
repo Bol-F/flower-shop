@@ -21,9 +21,7 @@ const STAR_PATH =
   "M10 1.8 l2.4 5 5.4 0.7 -4 3.8 1 5.4 -4.8 -2.6 -4.8 2.6 1 -5.4 -4 -3.8 5.4 -0.7 Z";
 
 function dateLabel(value: string, language: Language) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  return formatShortDate(date, language, "year");
+  return formatShortDate(new Date(value), language, "year");
 }
 
 /** First message of a DRF field error (["..."] or "..."). */

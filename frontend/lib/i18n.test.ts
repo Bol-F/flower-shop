@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { copy, DATE_LOCALES, languages, plural } from "./i18n";
+import { copy, DATE_LOCALES, formatShortDate, languages, plural } from "./i18n";
 
 /** Every string in the copy tree by its path, e.g. "cart.syncFailed". */
 function leaves(value: unknown, path = ""): Map<string, unknown> {
@@ -76,6 +76,11 @@ describe("translations", () => {
     expect(format("EN")).toBe("6 Dec");
     expect(format("RU")).toBe("6 дек.");
     expect(format("UZ")).toBe("6-dek");
+  });
+
+  it.each(["EN", "RU", "UZ"] as const)("shows nothing for an unreadable date in %s", (lang) => {
+    expect(formatShortDate(new Date("not a date"), lang, "time")).toBe("");
+    expect(formatShortDate(new Date("not a date"), lang, "year")).toBe("");
   });
 
   // Uzbek spelling: oʻ/gʻ take U+2018 (‘), the tutuq belgisi U+2019 (’), never an ASCII apostrophe.
