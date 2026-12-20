@@ -100,6 +100,13 @@ assert.ok(methods.every((option) => ["cash", "test"].includes(option.provider)))
     const widths = [];
     for (const width of [320, 360, 375, 390, 768, 1024, 1440, 1920]) {
       await page.setViewportSize({ width, height: 900 });
+      // Chrome can paint a frame at the new width before the media queries apply.
+      // Give the layout time to settle; a real overflow stays and fails below.
+      await page
+        .waitForFunction(() => document.documentElement.scrollWidth <= window.innerWidth, null, {
+          timeout: 2_000,
+        })
+        .catch(() => {});
       const documentWidth = await page.evaluate(async () => {
         await new Promise(requestAnimationFrame);
         await document.fonts.ready;
