@@ -8,6 +8,8 @@ from decimal import Decimal, InvalidOperation
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import DatabaseError, IntegrityError, transaction
+from django.utils import translation
+from django.utils.translation import gettext_lazy
 
 from .delivery_schedule import delivery_window_ended
 from .models import Order, PaymentAttempt, PaymentEvent
@@ -21,6 +23,11 @@ from .payments import (
 logger = logging.getLogger(__name__)
 
 PAYME_TIMEOUT_MS = 43_200_000
+PAYME_MESSAGE_LANGUAGES = ('en', 'ru', 'uz')
+# CheckPerformTransaction may refuse only with -31001 or an account error from
+# -31050 to -31099; -31008 belongs to create and perform. -31050 is an unknown
+# payment, this one a known payment that cannot be made.
+PAYME_PAYMENT_NOT_POSSIBLE = -31051
 _LOG_VALUE_MAX_LENGTH = 64
 # A paid order takes no second payment; a refunded order is never charged again.
 SETTLED_ORDER_PAYMENT_STATUSES = (Order.PaymentStatus.PAID, Order.PaymentStatus.REFUNDED)
@@ -35,10 +42,15 @@ class PaymeProtocolError(Exception):
 
 
 def payme_error(request_id, code: int, message: str, data: str = '') -> dict:
+    """Build an error; a lazy translation is written out in each Payme language."""
+    messages = {}
+    for language in PAYME_MESSAGE_LANGUAGES:
+        with translation.override(language):
+            messages[language] = str(message)
     return {
         'error': {
             'code': code,
-            'message': {'en': message, 'ru': message, 'uz': message},
+            'message': messages,
             'data': data,
         },
         'id': request_id,
@@ -229,23 +241,42 @@ def _log_unexpected_payme_error(exc: Exception, method: str, request_id, params:
     )
 
 
+def _payme_refusal_reason(payment: PaymentAttempt):
+    """Why the payer cannot make this payment, or None. Payme shows them the text.
+
+    The order's own reasons come first, as in initialize_payment: only an order
+    that can still be paid may send the payer back to start a new payment.
+    """
+    order = payment.order
+    if order.status == Order.Status.CANCELLED:
+        return gettext_lazy('Cancelled orders cannot be paid.')
+    if order.inventory_released_at is not None:
+        return gettext_lazy('This order reservation has expired.')
+    if order.payment_status == Order.PaymentStatus.PAID:
+        return gettext_lazy('This order is already paid.')
+    if order.payment_status == Order.PaymentStatus.REFUNDED:
+        return gettext_lazy('A refunded order cannot be paid again.')
+    if delivery_window_ended(order):
+        # No advice to order again: an earlier transaction may still settle.
+        return gettext_lazy('The delivery window for this order has ended.')
+    if payment.status in {
+        PaymentAttempt.Status.FAILED,
+        PaymentAttempt.Status.CANCELLED,
+        PaymentAttempt.Status.REFUNDED,
+    }:
+        return gettext_lazy(
+            'This payment link is no longer active. Open your order in the shop and start '
+            'the payment again.'
+        )
+    return None
+
+
 def _payme_check_perform(params: dict) -> dict:
     payment = _payment_from_account(params)
     _validate_payme_amount(payment, params.get('amount'))
-    if (
-        payment.order.status == Order.Status.CANCELLED
-        or payment.order.inventory_released_at is not None
-        or payment.order.payment_status in SETTLED_ORDER_PAYMENT_STATUSES
-        or payment.status
-        in {
-            PaymentAttempt.Status.FAILED,
-            PaymentAttempt.Status.CANCELLED,
-            PaymentAttempt.Status.REFUNDED,
-        }
-    ):
-        raise PaymeProtocolError(-31008, 'Payment cannot be performed.', 'payment_id')
-    if delivery_window_ended(payment.order):
-        raise PaymeProtocolError(-31008, 'The delivery window has ended.', 'payment_id')
+    reason = _payme_refusal_reason(payment)
+    if reason is not None:
+        raise PaymeProtocolError(PAYME_PAYMENT_NOT_POSSIBLE, reason, 'payment_id')
     return {'allow': True}
 
 

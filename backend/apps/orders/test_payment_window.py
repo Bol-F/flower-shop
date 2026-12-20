@@ -283,7 +283,7 @@ class TestPayme:
             too_late = self.check(payment)
 
         assert in_time['result'] == {'allow': True}
-        assert too_late['error']['code'] == -31008
+        assert too_late['error']['code'] == -31051
 
     def test_create_refuses_and_attaches_no_transaction(self, order):
         payment = start_payment(order, 'payme')

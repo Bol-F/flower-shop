@@ -1594,6 +1594,16 @@ msgstr "Bu buyurtma allaqachon to‘langan."
 msgid "A refunded order cannot be paid again."
 msgstr "Puli qaytarilgan buyurtmani qayta to‘lab bo‘lmaydi."
 
+msgid "The delivery window for this order has ended."
+msgstr "Bu buyurtmaning yetkazish vaqti o‘tib ketgan."
+
+msgid ""
+"This payment link is no longer active. Open your order in the shop and start "
+"the payment again."
+msgstr ""
+"Bu to‘lov havolasi endi ishlamaydi. Do‘kon saytida buyurtmangizni ochib, "
+"to‘lovni qaytadan boshlang."
+
 msgid "Unsupported payment provider."
 msgstr "Bu to‘lov tizimi qo‘llab-quvvatlanmaydi."
 

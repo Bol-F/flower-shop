@@ -1593,6 +1593,16 @@ msgstr "Этот заказ уже оплачен."
 msgid "A refunded order cannot be paid again."
 msgstr "Заказ, по которому деньги возвращены, нельзя оплатить повторно."
 
+msgid "The delivery window for this order has ended."
+msgstr "Время доставки этого заказа уже прошло."
+
+msgid ""
+"This payment link is no longer active. Open your order in the shop and start "
+"the payment again."
+msgstr ""
+"Эта ссылка на оплату больше не действует. Откройте заказ на сайте магазина "
+"и начните оплату заново."
+
 msgid "Unsupported payment provider."
 msgstr "Эта платёжная система не поддерживается."
 
