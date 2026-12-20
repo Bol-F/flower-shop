@@ -1325,6 +1325,15 @@ msgid "Set both map coordinates, or clear both."
 msgstr ""
 "Xaritadagi ikkala koordinatani ham kiriting yoki ikkalasini ham tozalang."
 
+#, python-format
+msgid ""
+"Nothing was saved. This order is now marked \"%(status)s\", so its delivery "
+"and recipient details can no longer be changed. You can still edit its notes."
+msgstr ""
+"Hech narsa saqlanmadi. Buyurtmaning hozirgi holati — «%(status)s», shuning "
+"uchun yetkazib berish va qabul qiluvchi ma’lumotlarini endi o‘zgartirib "
+"bo‘lmaydi. Izohlarni esa tahrirlash mumkin."
+
 msgid "Needs attention"
 msgstr "E’tibor talab qiladi"
 

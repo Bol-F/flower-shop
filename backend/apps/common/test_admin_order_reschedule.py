@@ -6,11 +6,14 @@ from decimal import Decimal
 
 import pytest
 from django.contrib import admin
+from django.contrib.admin.models import LogEntry
+from django.contrib.messages import get_messages
 from django.test import RequestFactory
 from django.urls import reverse
-from django.utils import timezone
+from django.utils import timezone, translation
 
 from apps.orders.models import Order
+from apps.orders.tasks import release_expired_reservations
 from apps.users.models import User
 
 # 20:30 UTC on 5 Dec is 01:30 on 6 Dec in Tashkent (UTC+5).
@@ -70,6 +73,20 @@ def bound_form(manager, order, **changes):
     }
     form_type = admin.site._registry[Order].get_form(request, obj=order)
     return form_type(data=data, instance=order)
+
+
+def opened_form_data(page, **changes):
+    """What the browser submits from this rendered change page."""
+    form = page.context['adminform'].form
+    data = {
+        field.html_name: field.field.widget.format_value(field.value()) or ''
+        for field in form
+        if field.name != 'call_recipient_before_delivery'
+    }
+    for inline in page.context['inline_admin_formsets']:
+        for field in inline.formset.management_form:
+            data[field.html_name] = field.value()
+    return {**data, '_save': 'Save', **changes}
 
 
 @pytest.mark.django_db
@@ -156,13 +173,11 @@ class TestAdminReschedule:
         )
         client.force_login(manager)
         url = reverse('admin:orders_order_change', args=[order.pk])
-        page = client.get(url)
-        data = bound_form(manager, order).data.copy()
-        for inline in page.context['inline_admin_formsets']:
-            management = inline.formset.management_form
-            for name in management.fields:
-                data[f'{management.prefix}-{name}'] = management[name].value()
-        data.update(delivery_date='2026-12-06', delivery_time_slot=Order.DeliveryTimeSlot.MORNING)
+        data = opened_form_data(
+            client.get(url),
+            delivery_date='2026-12-06',
+            delivery_time_slot=Order.DeliveryTimeSlot.MORNING,
+        )
 
         response = client.post(url, data)
 
@@ -183,3 +198,96 @@ class TestAdminReschedule:
         listed = {order.pk for order in response.context['cl'].result_list}
         assert overdue.pk in listed
         assert today.pk not in listed
+
+
+CLOSED_ORDER_ERROR = {
+    'en': (
+        'Nothing was saved. This order is now marked "Cancelled", so its delivery and recipient '
+        'details can no longer be changed. You can still edit its notes.'
+    ),
+    'ru': (
+        'Ничего не сохранено. Текущий статус заказа — «Отменён», поэтому данные доставки и '
+        'получателя больше нельзя изменить. Примечания по-прежнему можно редактировать.'
+    ),
+    'uz': (
+        'Hech narsa saqlanmadi. Buyurtmaning hozirgi holati — «Bekor qilingan», shuning uchun '
+        'yetkazib berish va qabul qiluvchi ma’lumotlarini endi o‘zgartirib bo‘lmaydi. '
+        'Izohlarni esa tahrirlash mumkin.'
+    ),
+}
+
+
+@pytest.mark.django_db
+class TestOrderClosedWhileItsFormIsOpen:
+    """Delivery details sent for an order that closed meanwhile must not vanish silently."""
+
+    @pytest.fixture
+    def order(self, manager, freeze, client):
+        """An overdue unpaid online order, which the reservation sweep will cancel."""
+        freeze(TASHKENT_EVENING)
+        client.force_login(manager)
+        return make_order(
+            manager,
+            payment_method=Order.PaymentMethod.CARD,
+            payment_status=Order.PaymentStatus.PENDING,
+            delivery_date=date(2026, 12, 5),
+            delivery_time_slot=Order.DeliveryTimeSlot.EVENING,
+            notes='Ring twice',
+        )
+
+    @staticmethod
+    def assert_nothing_saved(order, response, *, status):
+        assert [str(message) for message in get_messages(response.wsgi_request)] == []
+        assert response.status_code == 200
+        assert not LogEntry.objects.exists()
+        order.refresh_from_db()
+        assert order.status == status
+        assert order.delivery_date == date(2026, 12, 5)
+        assert order.delivery_time_slot == Order.DeliveryTimeSlot.EVENING
+        assert order.shipping_address == 'Flower Street'
+        assert order.notes == 'Ring twice'
+
+    @pytest.mark.parametrize('language', ['en', 'ru', 'uz'])
+    def test_reschedule_after_the_sweep_cancelled_the_order_is_refused(
+        self, order, client, language
+    ):
+        with translation.override(language):
+            url = reverse('admin:orders_order_change', args=[order.pk])
+        data = opened_form_data(
+            client.get(url), delivery_date='2026-12-08', notes='Moved to Tuesday'
+        )
+        assert release_expired_reservations() == 1
+
+        response = client.post(url, data)
+
+        self.assert_nothing_saved(order, response, status=Order.Status.CANCELLED)
+        form = response.context['adminform'].form
+        assert form.non_field_errors() == [CLOSED_ORDER_ERROR[language]]
+        # The page now shows the saved schedule, and keeps the note staff typed.
+        assert 'delivery_date' not in form.fields
+        assert form['notes'].value() == 'Moved to Tuesday'
+
+    def test_any_delivery_detail_of_a_delivered_order_is_refused(self, order, client):
+        url = reverse('admin:orders_order_change', args=[order.pk])
+        data = opened_form_data(client.get(url), shipping_address='New Street')
+        Order.objects.filter(pk=order.pk).update(status=Order.Status.DELIVERED)
+
+        response = client.post(url, data)
+
+        self.assert_nothing_saved(order, response, status=Order.Status.DELIVERED)
+        (error,) = response.context['adminform'].form.non_field_errors()
+        assert 'Nothing was saved. This order is now marked "Delivered"' in error
+
+    def test_notes_still_save_from_the_page_that_shows_the_error(self, order, client):
+        url = reverse('admin:orders_order_change', args=[order.pk])
+        data = opened_form_data(client.get(url), delivery_date='2026-12-08', notes='Call back')
+        assert release_expired_reservations() == 1
+        refused = client.post(url, data)
+
+        response = client.post(url, opened_form_data(refused))
+
+        assert response.status_code == 302
+        order.refresh_from_db()
+        assert order.notes == 'Call back'
+        assert order.status == Order.Status.CANCELLED
+        assert order.delivery_date == date(2026, 12, 5)
