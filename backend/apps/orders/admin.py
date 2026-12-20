@@ -21,6 +21,7 @@ from .business_day import BusinessTimeZoneAdminMixin, business_now, business_tod
 from .delivery_schedule import available_delivery_slots
 from .fulfillment import (
     IN_FULFILLMENT_STATUSES,
+    TERMINAL_STATUSES,
     assign_order_courier,
     cancel_order,
     change_order_status,
@@ -36,6 +37,21 @@ from .models import (
     PaymentEvent,
 )
 from .payments import record_click_refund, update_payment_status
+
+# Delivery and recipient details are history once an order is delivered or cancelled.
+CLOSED_ORDER_READONLY_FIELDS = (
+    'delivery_date',
+    'delivery_time_slot',
+    'delivery_address',
+    'delivery_lat',
+    'delivery_lng',
+    'shipping_address',
+    'phone',
+    'recipient_name',
+    'recipient_phone',
+    'gift_note',
+    'call_recipient_before_delivery',
+)
 
 
 def _history_status(order):
@@ -106,6 +122,7 @@ class OrderAdminForm(forms.ModelForm):
 
     def clean(self):
         cleaned = super().clean()
+        self._refuse_details_of_closed_order()
         if {'delivery_date', 'delivery_time_slot'} & set(self.changed_data):
             self._clean_delivery_schedule(cleaned)
         if {'delivery_lat', 'delivery_lng'} & set(self.changed_data):
@@ -114,6 +131,26 @@ class OrderAdminForm(forms.ModelForm):
             if (lat is None) != (lng is None):
                 self.add_error('delivery_lat', _('Set both map coordinates, or clear both.'))
         return cleaned
+
+    def _refuse_details_of_closed_order(self):
+        """Refuse delivery details sent for an order that closed while its page was open.
+
+        The page of a delivered or cancelled order has no inputs for them, so they
+        come from a page opened earlier, for example before the reservation sweep
+        cancelled the order. The form ignores read-only fields, so without this
+        check the admin would report a dropped reschedule as saved.
+        """
+        if self.instance.status in TERMINAL_STATUSES and any(
+            self.add_prefix(name) in self.data for name in CLOSED_ORDER_READONLY_FIELDS
+        ):
+            raise forms.ValidationError(
+                _(
+                    'Nothing was saved. This order is now marked "%(status)s", so its delivery '
+                    'and recipient details can no longer be changed. You can still edit its notes.'
+                ),
+                code='order_closed',
+                params={'status': self.instance.get_status_display()},
+            )
 
     def _clean_delivery_schedule(self, cleaned):
         """Apply checkout's Asia/Tashkent date and delivery-window rules to a reschedule.
@@ -562,21 +599,8 @@ class OrderAdmin(BusinessTimeZoneAdminMixin, admin.ModelAdmin):
 
     def get_readonly_fields(self, request, obj=None):
         fields = super().get_readonly_fields(request, obj)
-        if obj and obj.status in (Order.Status.DELIVERED, Order.Status.CANCELLED):
-            return (
-                *fields,
-                'delivery_date',
-                'delivery_time_slot',
-                'delivery_address',
-                'delivery_lat',
-                'delivery_lng',
-                'shipping_address',
-                'phone',
-                'recipient_name',
-                'recipient_phone',
-                'gift_note',
-                'call_recipient_before_delivery',
-            )
+        if obj and obj.status in TERMINAL_STATUSES:
+            return (*fields, *CLOSED_ORDER_READONLY_FIELDS)
         return fields
 
     def get_urls(self):

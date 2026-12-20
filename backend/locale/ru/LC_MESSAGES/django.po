@@ -1317,6 +1317,15 @@ msgstr "Администратор"
 msgid "Set both map coordinates, or clear both."
 msgstr "Укажите обе координаты на карте или очистите обе."
 
+#, python-format
+msgid ""
+"Nothing was saved. This order is now marked \"%(status)s\", so its delivery "
+"and recipient details can no longer be changed. You can still edit its notes."
+msgstr ""
+"Ничего не сохранено. Текущий статус заказа — «%(status)s», поэтому данные "
+"доставки и получателя больше нельзя изменить. Примечания по-прежнему можно "
+"редактировать."
+
 msgid "Needs attention"
 msgstr "Требуют внимания"
 

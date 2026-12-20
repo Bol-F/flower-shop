@@ -66,6 +66,10 @@ Tashkent day (`apps/orders/business_day.py`):
 - When staff change the date or window in the Django admin order form, it
   refuses only past dates and windows that have already ended: they may book
   later dates or a shorter preparation time.
+- Delivery and recipient details of a delivered or cancelled order are
+  read-only there; its notes stay editable. If the order closes while staff
+  have its form open (for example the reservation sweep cancels it), saving is
+  refused with a message that nothing was saved.
 - The staff dashboard's today and month figures, the admin's overdue filter,
   and the admin dashboard's date use the Tashkent day.
 - Django admin date filters ("Today", "Past 7 days"), date hierarchies and
