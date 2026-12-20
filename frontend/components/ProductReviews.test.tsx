@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
+  deleteMyReview,
   fetchProductReviewsPage,
   fetchProductSocial,
   submitReview,
@@ -45,6 +46,7 @@ function summary(overrides: Partial<ProductSocial> = {}): ProductSocial {
     rating_average: 4.2,
     rating_count: 1,
     my_review: null,
+    canReview: true,
     reviews: [review(1, 2, "meh")],
     reviewsNextPage: null,
     ...overrides,
@@ -57,6 +59,7 @@ describe("product reviews", () => {
     vi.mocked(fetchProductSocial).mockReset();
     vi.mocked(fetchProductReviewsPage).mockReset();
     vi.mocked(submitReview).mockReset();
+    vi.mocked(deleteMyReview).mockReset();
     store.user = { id: 1 };
   });
 
@@ -68,6 +71,34 @@ describe("product reviews", () => {
     expect(within(item).getByRole("img", { name: "Rated 2 out of 5" })).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "Rated 4.2 out of 5" })).toBeInTheDocument();
     expect(screen.getByText("1 review")).toBeInTheDocument();
+  });
+
+  it("explains to customers without a delivered order why they cannot review", async () => {
+    vi.mocked(fetchProductSocial).mockResolvedValue(summary({ canReview: false }));
+    render(<ProductReviews productId="rose" />);
+
+    expect(screen.queryByRole("button", { name: "Post review" })).not.toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        "You can leave a review after your order with these flowers is delivered.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Post review" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Sign in to leave a review.")).not.toBeInTheDocument();
+  });
+
+  it("keeps focus in the section when deleting a review removes the form", async () => {
+    const mine = { rating: 3, body: "Written before the rule" };
+    vi.mocked(fetchProductSocial).mockResolvedValue(summary({ my_review: mine }));
+    vi.mocked(deleteMyReview).mockResolvedValue(summary({ canReview: false }));
+    render(<ProductReviews productId="rose" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole("heading", { name: "Reviews & ratings" })).toHaveFocus();
   });
 
   it("offers a labelled star radio group and a labelled, limited review field", async () => {
@@ -196,9 +227,7 @@ describe("product reviews", () => {
     );
     render(<ProductReviews productId="rose" />);
 
-    expect(
-      await screen.findByText("No reviews yet — be the first to share yours."),
-    ).toHaveAttribute("role", "status");
+    expect(await screen.findByText("No reviews yet.")).toHaveAttribute("role", "status");
     expect(screen.queryByText("Ratings are unavailable right now.")).not.toBeInTheDocument();
   });
 

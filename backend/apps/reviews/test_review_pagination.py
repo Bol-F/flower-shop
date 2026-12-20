@@ -49,16 +49,15 @@ class TestReviewBodyLimit:
     def url(self):
         return reverse('product-review', args=[PRODUCT])
 
-    def client_for(self, username):
+    @pytest.fixture
+    def client(self, order_product):
+        user = User.objects.create_user(username='writer', email='writer@example.test')
+        order_product(user, PRODUCT)
         client = APIClient()
-        client.force_authenticate(
-            User.objects.create_user(username=username, email=f'{username}@example.test')
-        )
+        client.force_authenticate(user)
         return client
 
-    def test_body_over_the_limit_is_rejected(self):
-        client = self.client_for('long-writer')
-
+    def test_body_over_the_limit_is_rejected(self, client):
         response = client.post(
             self.url(), {'rating': 5, 'body': 'a' * (REVIEW_BODY_MAX_LENGTH + 1)}, format='json'
         )
@@ -68,9 +67,7 @@ class TestReviewBodyLimit:
         assert 'body' in response.data
         assert not Review.objects.exists()
 
-    def test_body_at_the_limit_is_accepted(self):
-        client = self.client_for('exact-writer')
-
+    def test_body_at_the_limit_is_accepted(self, client):
         response = client.post(
             self.url(), {'rating': 5, 'body': 'a' * REVIEW_BODY_MAX_LENGTH}, format='json'
         )
@@ -124,12 +121,12 @@ class TestCappedSummary:
         assert response.data['my_review'] == {'rating': oldest.rating, 'body': oldest.body}
         assert oldest.body not in [item['body'] for item in response.data['reviews']]
 
-    def test_review_writes_return_the_same_capped_summary(self):
+    def test_review_writes_return_the_same_capped_summary(self, order_product):
         add_reviews(11)
+        writer = User.objects.create_user(username='late-writer', email='late-writer@example.test')
+        order_product(writer, PRODUCT)
         client = APIClient()
-        client.force_authenticate(
-            User.objects.create_user(username='late-writer', email='late-writer@example.test')
-        )
+        client.force_authenticate(writer)
         url = reverse('product-review', args=[PRODUCT])
 
         created = client.post(url, {'rating': 4, 'body': 'Newest'}, format='json')

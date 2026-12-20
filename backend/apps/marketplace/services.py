@@ -51,7 +51,14 @@ def calculate_promo_discount(promo: PromoCode, subtotal: Decimal) -> Decimal:
     return discount.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
 
 
-def validate_promo_code(code: str | None, subtotal: Decimal) -> tuple[PromoCode | None, Decimal]:
+def validate_promo_code(
+    code: str | None, subtotal: Decimal, user=None
+) -> tuple[PromoCode | None, Decimal]:
+    """Return the promotion and its discount; each customer may use a code once.
+
+    A cancelled order keeps its counted use, so its customer may spend that same
+    use on one new order, even after the code has reached its limit.
+    """
     if not code:
         return None, Decimal('0.00')
 
@@ -82,7 +89,18 @@ def validate_promo_code(code: str | None, subtotal: Decimal) -> tuple[PromoCode 
         raise ValidationError({'promo_code': gettext('Promo code is not active yet.')})
     if promo.valid_until and promo.valid_until < now:
         raise ValidationError({'promo_code': gettext('Promo code has expired.')})
-    if promo.usage_limit is not None and promo.used_count >= promo.usage_limit:
+    own_orders = (
+        Order.objects.filter(promo_code=promo, user=user)
+        if user is not None and user.is_authenticated
+        else Order.objects.none()
+    )
+    if own_orders.exclude(status=Order.Status.CANCELLED).exists():
+        raise ValidationError({'promo_code': gettext('You have already used this promo code.')})
+    if (
+        promo.usage_limit is not None
+        and promo.used_count >= promo.usage_limit
+        and not own_orders.exists()
+    ):
         raise ValidationError({'promo_code': gettext('Promo code usage limit reached.')})
     if subtotal < promo.min_order_amount:
         raise ValidationError({'promo_code': gettext('Order subtotal is below promo minimum.')})
@@ -90,11 +108,15 @@ def validate_promo_code(code: str | None, subtotal: Decimal) -> tuple[PromoCode 
     return promo, calculate_promo_discount(promo, subtotal)
 
 
-def mark_promo_used(promo: PromoCode | None) -> None:
-    if not promo:
+def mark_promo_used(order: Order) -> None:
+    """Count a new order's promotion, unless its customer's cancelled order already did."""
+    if order.promo_code_id is None:
+        return
+    earlier_orders = Order.objects.filter(promo_code=order.promo_code_id, user=order.user_id)
+    if earlier_orders.exclude(pk=order.pk).exists():
         return
     updated = (
-        PromoCode.objects.filter(pk=promo.pk)
+        PromoCode.objects.filter(pk=order.promo_code_id)
         .filter(Q(usage_limit__isnull=True) | Q(used_count__lt=F('usage_limit')))
         .update(used_count=F('used_count') + 1)
     )

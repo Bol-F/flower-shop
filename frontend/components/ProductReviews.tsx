@@ -210,6 +210,8 @@ export default function ProductReviews({ productId }: { productId: string }) {
       setBody("");
       setRatingError("");
       setBodyError("");
+      // Without a delivered order the form does not come back, so keep focus here.
+      if (!summary.canReview) headingRef.current?.focus();
       showToast(t.deleted, { tone: "success" });
     } catch (error) {
       setFormError(apiErrorMessage(error, t.failed));
@@ -260,7 +262,13 @@ export default function ProductReviews({ productId }: { productId: string }) {
             </div>
           )}
 
-          {user ? (
+          {user && data && !data.canReview && (
+            <p className="min-w-0 rounded-lg border border-line bg-card p-4 text-sm text-stone lg:p-6">
+              {t.buyersOnly}
+            </p>
+          )}
+
+          {user && data?.canReview && (
             <form
               onSubmit={onSubmit}
               noValidate
@@ -366,7 +374,9 @@ export default function ProductReviews({ productId }: { productId: string }) {
                 )}
               </div>
             </form>
-          ) : (
+          )}
+
+          {!user && (
             <div className="min-w-0 rounded-lg border border-line bg-card p-4 lg:p-6">
               <p className="text-sm text-stone">{t.signIn}</p>
               <Link

@@ -574,11 +574,23 @@ msgstr "Оплата наличными записана"
 msgid "Delivery date cannot be in the past."
 msgstr "Дата доставки не может быть в прошлом."
 
+#, python-format
+msgid "Choose a delivery date within the next %(days)s days."
+msgstr "Выберите дату доставки в ближайшие %(days)s дней."
+
 msgid ""
 "This delivery window has ended. Choose another time or date (Tashkent time)."
 msgstr ""
 "Это окно доставки уже прошло. Выберите другое время или дату (по "
 "ташкентскому времени)."
+
+msgid ""
+"This delivery window is too soon for us to make and deliver your flowers. "
+"Choose another time or date (Tashkent time)."
+msgstr "До конца этого интервала слишком мало времени, чтобы собрать и доставить букет. Выберите другое время или дату (по ташкентскому времени)."
+
+msgid "Enter a phone number we can call, for example +998 90 123 45 67."
+msgstr "Укажите номер телефона, по которому можно позвонить, например +998 90 123 45 67."
 
 #: order notification events
 msgid "Order created"
@@ -1122,6 +1134,12 @@ msgstr "Срок действия промокода истёк."
 
 msgid "Promo code usage limit reached."
 msgstr "Лимит использования промокода исчерпан."
+
+msgid "You have already used this promo code."
+msgstr "Вы уже использовали этот промокод."
+
+msgid "You can leave a review after your order with this product is delivered."
+msgstr "Отзыв можно оставить после доставки вашего заказа с этим товаром."
 
 msgid "Order subtotal is below promo minimum."
 msgstr "Сумма заказа меньше минимальной для этого промокода."

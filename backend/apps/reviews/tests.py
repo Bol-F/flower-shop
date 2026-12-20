@@ -68,7 +68,8 @@ class TestReviewWrite:
         response = api_client.post(url, {'rating': 5, 'body': 'Hi'}, format='json')
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
 
-    def test_user_can_create_review(self, api_client, user):
+    def test_user_can_create_review(self, api_client, user, order_product):
+        order_product(user, PRODUCT)
         api_client.force_authenticate(user=user)
         url = reverse('product-review', kwargs={'product_id': PRODUCT})
         response = api_client.post(url, {'rating': 5, 'body': 'Gorgeous'}, format='json')
@@ -77,7 +78,8 @@ class TestReviewWrite:
         assert response.data['rating_average'] == 5.0
         assert response.data['my_review']['body'] == 'Gorgeous'
 
-    def test_second_post_updates_not_duplicates(self, api_client, user):
+    def test_second_post_updates_not_duplicates(self, api_client, user, order_product):
+        order_product(user, PRODUCT)
         api_client.force_authenticate(user=user)
         url = reverse('product-review', kwargs={'product_id': PRODUCT})
         api_client.post(url, {'rating': 5, 'body': 'First'}, format='json')
@@ -85,7 +87,8 @@ class TestReviewWrite:
         assert Review.objects.filter(product=PRODUCT, user=user).count() == 1
         assert response.data['my_review'] == {'rating': 2, 'body': 'Changed my mind'}
 
-    def test_rating_out_of_range_rejected(self, api_client, user):
+    def test_rating_out_of_range_rejected(self, api_client, user, order_product):
+        order_product(user, PRODUCT)
         api_client.force_authenticate(user=user)
         url = reverse('product-review', kwargs={'product_id': PRODUCT})
         response = api_client.post(url, {'rating': 9}, format='json')

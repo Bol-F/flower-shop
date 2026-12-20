@@ -744,8 +744,20 @@ describe("product reviews", () => {
 
     await expect(fetchProductSocial("5")).resolves.toEqual({
       ...summary,
+      canReview: true,
       reviewsNextPage: expected,
     });
+  });
+
+  it.each([
+    [true, true],
+    [false, false],
+    // An API deployed before the buyers-only rule does not send the field.
+    [undefined, true],
+  ])("maps can_review %j to canReview %j", async (canReview, expected) => {
+    stubFetch(() => jsonResponse(200, { ...summary, can_review: canReview }));
+
+    await expect(fetchProductSocial("5")).resolves.toMatchObject({ canReview: expected });
   });
 
   it("maps the summaries returned after posting and deleting a review", async () => {

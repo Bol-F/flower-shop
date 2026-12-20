@@ -46,7 +46,7 @@ class PromoValidateView(APIView):
     throttle_scope = 'promo_validate'
 
     def post(self, request):
-        serializer = PromoValidationSerializer(data=request.data)
+        serializer = PromoValidationSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
         promo = serializer.validated_data['promo']
         return Response(

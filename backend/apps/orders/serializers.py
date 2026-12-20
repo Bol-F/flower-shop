@@ -4,9 +4,15 @@ from django.utils.translation import gettext
 from rest_framework import serializers
 
 from apps.common.permissions import staff_has_model_permissions
+from apps.common.phone import normalize_phone
 
 from .business_day import business_now, business_today
-from .delivery_schedule import available_delivery_slots, default_delivery_selection
+from .delivery_schedule import (
+    CHECKOUT_MAX_DAYS_AHEAD,
+    available_delivery_slots,
+    default_delivery_selection,
+    latest_delivery_date,
+)
 from .models import DeliveryZone, NotificationLog, Order, OrderItem, PaymentAttempt
 
 
@@ -248,6 +254,17 @@ class CheckoutQuoteSerializer(serializers.Serializer):
     total = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=Decimal('0'))
 
 
+def _callable_phone(value: str) -> str:
+    if not value:
+        return value
+    number = normalize_phone(value)
+    if number is None:
+        raise serializers.ValidationError(
+            gettext('Enter a phone number we can call, for example +998 90 123 45 67.')
+        )
+    return number
+
+
 class CreateOrderSerializer(serializers.Serializer):
     checkout_quote = CheckoutQuoteSerializer(required=False)
     shipping_address = serializers.CharField(max_length=500, required=False, allow_blank=True)
@@ -292,6 +309,12 @@ class CreateOrderSerializer(serializers.Serializer):
     call_recipient_before_delivery = serializers.BooleanField(required=False, default=False)
     notes = serializers.CharField(max_length=1000, required=False, allow_blank=True)
 
+    def validate_phone(self, value):
+        return _callable_phone(value)
+
+    def validate_recipient_phone(self, value):
+        return _callable_phone(value)
+
     def validate(self, attrs):
         request = self.context.get('request')
         user = getattr(request, 'user', None)
@@ -312,6 +335,15 @@ class CreateOrderSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {'delivery_date': gettext('Delivery date cannot be in the past.')}
             )
+        if delivery_date > latest_delivery_date(now=now):
+            raise serializers.ValidationError(
+                {
+                    'delivery_date': gettext(
+                        'Choose a delivery date within the next %(days)s days.'
+                    )
+                    % {'days': CHECKOUT_MAX_DAYS_AHEAD}
+                }
+            )
         available_slots = available_delivery_slots(delivery_date, now=now)
         delivery_time_slot = attrs.get('delivery_time_slot')
         if not delivery_time_slot:
@@ -324,8 +356,8 @@ class CreateOrderSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {
                     'delivery_time_slot': gettext(
-                        'This delivery window has ended. Choose another time or date '
-                        '(Tashkent time).'
+                        'This delivery window is too soon for us to make and deliver your '
+                        'flowers. Choose another time or date (Tashkent time).'
                     )
                 }
             )

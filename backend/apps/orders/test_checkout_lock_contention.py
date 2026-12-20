@@ -3,7 +3,7 @@
 Real PostgreSQL contention checks; SQLite cannot verify row locks.
 """
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from datetime import timedelta
 from decimal import Decimal
 from threading import Event
@@ -12,6 +12,7 @@ from unittest.mock import patch
 import pytest
 from django.db import DatabaseError, close_old_connections, connection, transaction
 from django.utils import timezone
+from rest_framework.exceptions import ValidationError
 
 from apps.cart.models import Cart, CartItem
 from apps.cart.services import add_item_to_cart
@@ -155,12 +156,12 @@ def test_in_flight_checkout_does_not_block_its_zone_or_other_carts(scene):
     alice_inside = Event()
     release = Event()
 
-    def hold_transaction_open(promo):
+    def hold_transaction_open(order):
         # The first caller is Alice; she still holds every checkout lock here.
         if not alice_inside.is_set():
             alice_inside.set()
             release.wait(timeout=WAIT_SECONDS * 2)
-        return mark_promo_used(promo)
+        return mark_promo_used(order)
 
     checkout = checkout_in_zone(zone)
     with (
@@ -188,3 +189,39 @@ def test_in_flight_checkout_does_not_block_its_zone_or_other_carts(scene):
     rose.refresh_from_db()
     tulip.refresh_from_db()
     assert (rose.stock, tulip.stock) == (9, 9)
+
+
+def test_simultaneous_checkouts_of_one_customer_use_a_code_once(scene):
+    users, zone, promo, _, tulip = scene
+    alice = users['alice']
+    first_inside = Event()
+    release = Event()
+
+    def refill_cart_and_hold(order):
+        # Without another item the second checkout would stop at the empty cart
+        # and never reach the promo code.
+        CartItem.objects.create(cart=alice.cart, product=tulip, quantity=1)
+        first_inside.set()
+        release.wait(timeout=WAIT_SECONDS * 2)
+        return mark_promo_used(order)
+
+    checkout = checkout_in_zone(zone, promo.code)
+    with (
+        patch('apps.orders.services.mark_promo_used', side_effect=refill_cart_and_hold),
+        ThreadPoolExecutor(max_workers=2) as pool,
+    ):
+        first = pool.submit(checkout, alice)
+        try:
+            assert first_inside.wait(timeout=WAIT_SECONDS), first.exception(timeout=1)
+            second = pool.submit(checkout, alice)
+            with pytest.raises(TimeoutError):
+                second.result(timeout=1)
+        finally:
+            release.set()
+        first_id = first.result(timeout=WAIT_SECONDS * 2)
+        with pytest.raises(ValidationError, match='already used'):
+            second.result(timeout=WAIT_SECONDS * 2)
+
+    assert Order.objects.get(user=alice).pk == first_id
+    promo.refresh_from_db()
+    assert promo.used_count == 1

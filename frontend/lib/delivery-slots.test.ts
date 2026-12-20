@@ -4,29 +4,34 @@ import {
   availableDeliverySlots,
   defaultDeliverySelection,
   deliveryDateFromNow,
+  latestDeliveryDate,
 } from "./delivery-slots";
 
 afterEach(() => vi.unstubAllEnvs());
 
 describe("Tashkent delivery windows", () => {
   it.each([
-    ["09:00-12:00", "12:00"],
-    ["12:00-15:00", "15:00"],
-    ["15:00-18:00", "18:00"],
-    ["18:00-21:00", "21:00"],
-  ] as const)("keeps %s available until its end and removes it exactly at %s", (slot, end) => {
-    const cutoff = new Date(`2026-11-16T${end}:00+05:00`);
+    ["09:00-12:00", "10:00"],
+    ["12:00-15:00", "13:00"],
+    ["15:00-18:00", "16:00"],
+    ["18:00-21:00", "19:00"],
+  ] as const)("offers %s until two hours before its end, %s", (slot, lastOrder) => {
+    const cutoff = new Date(`2026-11-16T${lastOrder}:00+05:00`);
     expect(availableDeliverySlots("2026-11-16", new Date(cutoff.getTime() - 1))).toContain(slot);
     expect(availableDeliverySlots("2026-11-16", cutoff)).not.toContain(slot);
   });
 
-  it("defaults to an available window and then tomorrow after the final end", () => {
-    expect(defaultDeliverySelection(new Date("2026-11-16T15:00:00+05:00"))).toEqual({
+  it("accepts delivery dates up to sixty days ahead", () => {
+    expect(latestDeliveryDate(new Date("2026-11-16T10:00:00+05:00"))).toBe("2027-01-15");
+  });
+
+  it("defaults to an available window and then tomorrow after the last order time", () => {
+    expect(defaultDeliverySelection(new Date("2026-11-16T13:00:00+05:00"))).toEqual({
       day: "today",
       date: "2026-11-16",
       slot: "15:00-18:00",
     });
-    expect(defaultDeliverySelection(new Date("2026-11-16T21:00:00+05:00"))).toEqual({
+    expect(defaultDeliverySelection(new Date("2026-11-16T19:00:00+05:00"))).toEqual({
       day: "tomorrow",
       date: "2026-11-17",
       slot: "12:00-15:00",
