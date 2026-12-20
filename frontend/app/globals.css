@@ -48,6 +48,8 @@
   --color-field: #f0ede6;
 
   --font-display: var(--studio-display), "Cormorant Cyrillic", Georgia, serif;
+  /* Cormorant's default figures are old-style: 0 reads as "o" in totals and order numbers. */
+  --font-display--font-feature-settings: "lnum";
   --font-sans: var(--studio-sans), "Segoe UI", system-ui, sans-serif;
   --radius-sm: 0.375rem;
 

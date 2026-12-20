@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useEffect, useId, useRef, useState } from "react";
+import { type FocusEvent, useEffect, useId, useRef, useState } from "react";
 import { fetchAdminUnreadCount, fetchCities, type ApiCity } from "@/lib/api";
 import { activeCities, findServedCity } from "@/lib/cities";
 import { copy, fill, languages } from "@/lib/i18n";
@@ -91,6 +91,15 @@ function CitySwitch({ className = "" }: { className?: string }) {
   );
 }
 
+/**
+ * True when focus went to an element outside the menu. Pressing something that
+ * takes no focus (blank space, or a button in Safari) reports no new target:
+ * closing then would remove the menu before the click lands.
+ */
+function focusMovedOutside(event: FocusEvent<HTMLElement>): boolean {
+  return event.relatedTarget !== null && !event.currentTarget.contains(event.relatedTarget);
+}
+
 interface AccountMenuProps {
   displayName: string;
   isStaff: boolean;
@@ -125,7 +134,7 @@ function AccountMenu({ displayName, isStaff, unreadCount, onSignOut }: AccountMe
       ref={menuRef}
       className="relative"
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+        if (focusMovedOutside(event)) setOpen(false);
       }}
       onKeyDown={(event) => {
         if (open && event.key === "Escape") {
@@ -278,7 +287,7 @@ export default function Header() {
         }
       }}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setMenuOpen(false);
+        if (focusMovedOutside(event)) setMenuOpen(false);
       }}
       className={`sticky top-0 border-b border-line bg-paper text-pine ${cartOpen ? "z-[70]" : "z-40"}`}
     >
@@ -316,7 +325,7 @@ export default function Header() {
           </span>
         </Link>
         <div className="-mr-2 flex items-center justify-self-end gap-0 sm:gap-2 lg:gap-3">
-          <SupportChat />
+          <SupportChat menuOpen={menuOpen} onOpen={() => setMenuOpen(false)} />
           <div className="hidden items-center gap-2 lg:flex">
             <LanguageSwitch />
             <span aria-hidden="true" className="h-5 border-l border-line" />

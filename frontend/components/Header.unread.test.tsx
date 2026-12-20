@@ -83,6 +83,50 @@ it("lets shoppers open Help from the header and returns focus there on Escape", 
   expect(document.activeElement).toBe(trigger);
 });
 
+describe("mobile menu", () => {
+  const openMenu = () => screen.getByRole("button", { name: "Open menu" });
+  const menu = () => document.getElementById("mobile-navigation");
+  const chat = () => screen.queryByRole("region", { name: /Support service/ });
+
+  beforeEach(() => {
+    mocks.store = { ...mocks.store, user: null, name: "" };
+    render(<Header />);
+  });
+
+  it("closes when Help opens, and closes Help when it opens", () => {
+    fireEvent.click(openMenu());
+    expect(menu()).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Help: open support chat" }));
+    expect(chat()).not.toBeNull();
+    expect(menu()).toBeNull();
+
+    fireEvent.click(openMenu());
+    expect(menu()).not.toBeNull();
+    expect(chat()).toBeNull();
+  });
+
+  it("stays open when a press inside it leaves nothing focused", () => {
+    fireEvent.click(openMenu());
+    const select = within(menu()!).getByRole("combobox", { name: "Interface language" });
+    select.focus();
+    fireEvent.blur(select, { relatedTarget: null });
+    expect(menu()).not.toBeNull();
+  });
+
+  it("closes when focus moves on to the page or the page is pressed", () => {
+    const outside = document.body.appendChild(document.createElement("button"));
+    fireEvent.click(openMenu());
+    fireEvent.blur(openMenu(), { relatedTarget: outside });
+    expect(menu()).toBeNull();
+
+    fireEvent.click(openMenu());
+    fireEvent.pointerDown(outside);
+    expect(menu()).toBeNull();
+    outside.remove();
+  });
+});
+
 it("keeps account links keyboard-accessible and restores focus when Escape dismisses them", async () => {
   mocks.fetchAdminUnreadCount.mockResolvedValue(0);
   render(<Header />);
