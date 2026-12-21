@@ -106,6 +106,20 @@ describe("mobile menu", () => {
     expect(chat()).toBeNull();
   });
 
+  it("offers native language names and labels the open menu's close action", () => {
+    fireEvent.click(openMenu());
+    const picker = within(menu()!).getByRole("combobox", { name: "Interface language" });
+    expect(
+      within(picker)
+        .getAllByRole("option")
+        .map((item) => item.textContent),
+    ).toEqual(["English", "Русский", "O‘zbekcha"]);
+    fireEvent.change(picker, { target: { value: "UZ" } });
+    expect(mocks.store.setLanguage).toHaveBeenCalledWith("UZ");
+    fireEvent.click(screen.getByRole("button", { name: "Close menu" }));
+    expect(menu()).toBeNull();
+  });
+
   it("stays open when a press inside it leaves nothing focused", () => {
     fireEvent.click(openMenu());
     const select = within(menu()!).getByRole("combobox", { name: "Interface language" });
@@ -117,7 +131,7 @@ describe("mobile menu", () => {
   it("closes when focus moves on to the page or the page is pressed", () => {
     const outside = document.body.appendChild(document.createElement("button"));
     fireEvent.click(openMenu());
-    fireEvent.blur(openMenu(), { relatedTarget: outside });
+    fireEvent.blur(screen.getByRole("button", { name: "Close menu" }), { relatedTarget: outside });
     expect(menu()).toBeNull();
 
     fireEvent.click(openMenu());

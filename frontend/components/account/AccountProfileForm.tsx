@@ -272,7 +272,7 @@ export default function AccountProfileForm({
             {...fieldProps("language")}
           >
             {languages.map((option) => (
-              <option key={option.id} value={option.id}>
+              <option key={option.id} value={option.id} lang={option.id.toLowerCase()}>
                 {option.label}
               </option>
             ))}

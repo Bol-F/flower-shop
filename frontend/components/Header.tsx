@@ -8,35 +8,41 @@ import { activeCities, findServedCity } from "@/lib/cities";
 import { copy, fill, languages } from "@/lib/i18n";
 import { subscribeAccountPoll } from "@/lib/polling";
 import { useStore } from "@/lib/store";
-import { CartIcon, ChevronIcon, CloseIcon, MenuIcon, PinIcon, UserIcon } from "./icons";
+import { CartIcon, ChevronIcon, CloseIcon, GlobeIcon, MenuIcon, PinIcon, UserIcon } from "./icons";
 import BotanicalIcon from "./BotanicalIcon";
 import SupportChat from "./SupportChat";
 
 const CartDrawer = dynamic(() => import("./checkout/CartDrawer"), { ssr: false });
 
+const pickerFrame =
+  "relative inline-flex items-center rounded-sm text-pine focus-within:ring-2 focus-within:ring-pine hover:bg-mint max-lg:w-full max-lg:border max-lg:border-line max-lg:bg-card";
+const pickerControl =
+  "h-11 cursor-pointer appearance-none bg-transparent py-2 pl-9 pr-8 text-base font-medium outline-none max-lg:w-full lg:text-sm";
+
 function LanguageSwitch() {
   const { language, setLanguage } = useStore();
 
   return (
-    <div className="relative inline-flex items-center rounded-sm text-sm font-medium text-pine focus-within:ring-2 focus-within:ring-pine hover:bg-mint">
+    <div className={pickerFrame}>
+      <GlobeIcon className="pointer-events-none absolute left-3 size-4" />
       <select
         value={language}
         onChange={(event) => setLanguage(event.target.value as typeof language)}
         aria-label={copy[language].nav.language}
-        className="h-11 cursor-pointer appearance-none bg-transparent py-2 pl-3.5 pr-8 outline-none"
+        className={pickerControl}
       >
         {languages.map((item) => (
-          <option key={item.id} value={item.id}>
+          <option key={item.id} value={item.id} lang={item.id.toLowerCase()}>
             {item.label}
           </option>
         ))}
       </select>
-      <ChevronIcon className="pointer-events-none absolute right-2.5 size-3.5" />
+      <ChevronIcon className="pointer-events-none absolute right-2.5 size-4" />
     </div>
   );
 }
 
-function CitySwitch({ className = "" }: { className?: string }) {
+function CitySwitch() {
   const { city, setCity, language } = useStore();
   const [cities, setCities] = useState<ApiCity[]>([]);
 
@@ -65,15 +71,13 @@ function CitySwitch({ className = "" }: { className?: string }) {
   const unserved = cities.length > 0 && !served;
 
   return (
-    <div
-      className={`relative inline-flex items-center rounded-sm text-sm font-medium text-pine focus-within:ring-2 focus-within:ring-pine hover:bg-mint ${className}`}
-    >
+    <div className={pickerFrame}>
       <PinIcon className="pointer-events-none absolute left-3 size-4 text-blossomdeep" />
       <select
         value={served?.name ?? city}
         onChange={(event) => setCity(event.target.value)}
         aria-label={copy[language].nav.deliveryCity}
-        className="h-11 w-full max-w-48 cursor-pointer appearance-none bg-transparent py-2 pl-9 pr-8 outline-none"
+        className={`${pickerControl} truncate lg:max-w-48`}
       >
         {unserved && (
           <option value={city} disabled>
@@ -86,7 +90,7 @@ function CitySwitch({ className = "" }: { className?: string }) {
           </option>
         ))}
       </select>
-      <ChevronIcon className="pointer-events-none absolute right-2.5 size-3.5 text-stone" />
+      <ChevronIcon className="pointer-events-none absolute right-2.5 size-4 text-stone" />
     </div>
   );
 }
@@ -151,14 +155,14 @@ function AccountMenu({ displayName, isStaff, unreadCount, onSignOut }: AccountMe
         aria-controls={open ? panelId : undefined}
         aria-expanded={open}
         onClick={() => setOpen((current) => !current)}
-        className={`flex h-10 items-center gap-2 rounded-full px-2 pr-3 text-sm font-bold transition ${
+        className={`flex h-11 items-center gap-2 rounded-sm px-2 pr-3 text-sm font-bold transition ${
           open ? "bg-blushdeep text-ink" : "bg-blush text-ink hover:bg-blushdeep"
         }`}
       >
         <span className="grid size-7 place-items-center rounded-full bg-blossomdeep text-xs font-extrabold text-white shadow-glow">
           {initial || <UserIcon className="size-4" />}
         </span>
-        <span className="max-w-24 truncate">{displayName}</span>
+        <span className="max-w-14 truncate xl:max-w-24">{displayName}</span>
         <ChevronIcon className={`size-3.5 transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
 
@@ -295,7 +299,7 @@ export default function Header() {
         <button
           ref={menuButton}
           type="button"
-          aria-label={t.openMenu}
+          aria-label={menuOpen ? t.closeMenu : t.openMenu}
           aria-expanded={menuOpen}
           aria-controls={menuOpen ? "mobile-navigation" : undefined}
           onClick={() => setMenuOpen(!menuOpen)}
@@ -388,7 +392,7 @@ export default function Header() {
               <Link
                 href="/#catalog"
                 onClick={() => setMenuOpen(false)}
-                className="rounded-2xl px-3 py-2 transition hover:bg-blush"
+                className="min-h-11 rounded-sm px-3 py-2.5 transition hover:bg-mint"
               >
                 {t.shop}
               </Link>
@@ -396,20 +400,20 @@ export default function Header() {
             <Link
               href={isSignedIn ? "/profile" : "/profile?mode=login"}
               onClick={() => setMenuOpen(false)}
-              className="flex items-center gap-2 rounded-2xl px-3 py-2 transition hover:bg-blush"
+              className="flex items-center gap-2 min-h-11 rounded-sm px-3 py-2.5 transition hover:bg-mint"
             >
               {isSignedIn && (
-                <span className="grid size-8 place-items-center rounded-full bg-blossomdeep text-xs font-extrabold text-white">
+                <span className="grid size-8 shrink-0 place-items-center rounded-full bg-blossomdeep text-xs font-extrabold text-white">
                   {displayName.trim().charAt(0).toUpperCase()}
                 </span>
               )}
-              {isSignedIn ? displayName : t.login}
+              <span className="truncate">{isSignedIn ? displayName : t.login}</span>
             </Link>
             {isSignedIn && isStaff && (
               <Link
                 href="/admin"
                 onClick={() => setMenuOpen(false)}
-                className="flex items-center justify-between rounded-2xl px-3 py-2 transition hover:bg-blush"
+                className="flex items-center justify-between min-h-11 rounded-sm px-3 py-2.5 transition hover:bg-mint"
               >
                 <span>{t.messages}</span>
                 {visibleAdminUnreadCount > 0 && (
@@ -426,27 +430,35 @@ export default function Header() {
                   signOut();
                   setMenuOpen(false);
                 }}
-                className="rounded-full border border-line px-5 py-3 text-left font-extrabold text-stone transition hover:border-blossomdeep hover:text-blossomdeep"
+                className="rounded-sm border border-line px-3 py-3 text-left font-medium text-stone transition hover:border-blossomdeep hover:text-blossomdeep"
               >
                 {t.signOut}
               </button>
             )}
-            <div className="pt-1">
-              <CitySwitch className="w-full" />
-            </div>
-            <div className="pt-1">
-              <LanguageSwitch />
-            </div>
             {isSignedIn && !isStaff && (
               <Link
                 href="/profile#favorites"
                 onClick={() => setMenuOpen(false)}
-                className="flex items-center gap-2 rounded-2xl px-3 py-2 transition hover:bg-blush "
+                className="flex items-center gap-2 min-h-11 rounded-sm px-3 py-2.5 transition hover:bg-mint"
               >
                 <UserIcon className="size-5" />
                 {t.favorites}
               </Link>
             )}
+            <div className="grid gap-3 border-t border-line pt-4 sm:grid-cols-2">
+              <div className="grid min-w-0 gap-1.5">
+                <span aria-hidden="true" className="text-sm text-stone">
+                  {t.deliveryCity}
+                </span>
+                <CitySwitch />
+              </div>
+              <div className="grid min-w-0 gap-1.5">
+                <span aria-hidden="true" className="text-sm text-stone">
+                  {t.language}
+                </span>
+                <LanguageSwitch />
+              </div>
+            </div>
           </nav>
         </div>
       )}

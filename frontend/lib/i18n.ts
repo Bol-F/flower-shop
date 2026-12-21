@@ -1,9 +1,9 @@
 import type { CategoryId, Language } from "./types";
 
 export const languages: Array<{ id: Language; label: string }> = [
-  { id: "EN", label: "EN" },
-  { id: "RU", label: "РУ" },
-  { id: "UZ", label: "O‘Z" },
+  { id: "EN", label: "English" },
+  { id: "RU", label: "Русский" },
+  { id: "UZ", label: "O‘zbekcha" },
 ];
 
 /** The locale dates and times are written in for each interface language. */
@@ -92,6 +92,7 @@ export const copy = {
       signOut: "Sign out",
       cart: "Cart ({count} items)",
       openMenu: "Open menu",
+      closeMenu: "Close menu",
     },
     supportChat: {
       /** Starts with the toggle's visible "help" text (WCAG 2.5.3, label in name). */
@@ -773,6 +774,7 @@ export const copy = {
       signOut: "Выйти",
       cart: "Корзина, товаров: {count}",
       openMenu: "Открыть меню",
+      closeMenu: "Закрыть меню",
     },
     supportChat: {
       open: "Помощь: открыть чат поддержки",
@@ -1460,6 +1462,7 @@ export const copy = {
       signOut: "Chiqish",
       cart: "Savat ({count} ta mahsulot)",
       openMenu: "Menyuni ochish",
+      closeMenu: "Menyuni yopish",
     },
     supportChat: {
       open: "Yordam chatini ochish",

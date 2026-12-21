@@ -95,6 +95,6 @@ describe("translations", () => {
   );
 
   it("labels Uzbek in the language picker with oʻ", () => {
-    expect(languages.find(({ id }) => id === "UZ")?.label).toBe("O‘Z");
+    expect(languages.find(({ id }) => id === "UZ")?.label).toBe("O‘zbekcha");
   });
 });
