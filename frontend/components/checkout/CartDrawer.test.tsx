@@ -570,6 +570,17 @@ describe("cart view", () => {
     );
   });
 
+  it("distinguishes checkout from cart and never promises free payment during loading", async () => {
+    vi.mocked(fetchPaymentConfiguration).mockReturnValueOnce(new Promise(() => {}));
+    render(<CartDrawer onClose={onClose} />);
+    fireEvent.click(screen.getByRole("button", { name: copy.EN.cart.checkout }));
+    expect(screen.getByRole("dialog", { name: "Checkout" })).toBeTruthy();
+    expect(await screen.findByText(copy.EN.checkout.paymentChecking)).toBeTruthy();
+    expect(screen.queryByText(copy.EN.checkout.noPaymentDue)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: copy.EN.checkout.back }));
+    expect(screen.getByRole("dialog", { name: "Cart" })).toBeTruthy();
+  });
+
   it("labels the pre-delivery amount as a subtotal and lets names wrap", () => {
     render(<CartDrawer onClose={onClose} />);
 

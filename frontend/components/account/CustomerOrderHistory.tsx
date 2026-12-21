@@ -173,7 +173,12 @@ export default function CustomerOrderHistory({ currency }: { currency: Currency 
   }
 
   return (
-    <section aria-labelledby={`${ids}-title`} className={panelClass}>
+    <section
+      id="orders"
+      tabIndex={-1}
+      aria-labelledby={`${ids}-title`}
+      className={`${panelClass} scroll-mt-24`}
+    >
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <h2 id={`${ids}-title`} className={headingClass}>
           {t.title}
@@ -226,8 +231,8 @@ export default function CustomerOrderHistory({ currency }: { currency: Currency 
                         {fill(t.placed, { date: formatDateTime(order.created_at, language) })}
                       </p>
                     </div>
-                    <div className="text-right">
-                      <div className="flex flex-wrap justify-end gap-1.5">
+                    <div className="sm:text-right">
+                      <div className="flex flex-wrap gap-1.5 sm:justify-end">
                         <span className={orderStatusTagClass(order.status)}>
                           {order.status_display}
                         </span>
@@ -256,7 +261,7 @@ export default function CustomerOrderHistory({ currency }: { currency: Currency 
                     ))}
                   </ul>
 
-                  <dl className="mt-4 grid gap-4 rounded-sm bg-paper p-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
+                  <dl className="mt-4 grid grid-cols-1 gap-4 rounded-sm bg-paper p-4 text-sm [overflow-wrap:anywhere] sm:grid-cols-2 lg:grid-cols-4">
                     <div>
                       <dt className={detailLabelClass}>{t.delivery}</dt>
                       <dd className="mt-1 text-ink">

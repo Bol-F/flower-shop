@@ -376,7 +376,7 @@ function ToastRegion({
       <div
         className={
           toast
-            ? `pointer-events-auto flex max-w-xl animate-fade-up items-center rounded-2xl py-2.5 pr-2 pl-4 text-sm font-semibold shadow-lift ${TOAST_STYLES[toast.tone].card}`
+            ? `pointer-events-auto flex min-w-0 max-w-xl animate-fade-up items-center rounded-md py-1 pr-1 pl-4 text-sm font-semibold shadow-lift [overflow-wrap:anywhere] ${TOAST_STYLES[toast.tone].card}`
             : undefined
         }
         onMouseEnter={() => onHold("pointer")}
@@ -403,7 +403,7 @@ function ToastRegion({
             type="button"
             onClick={onDismiss}
             aria-label={text.cart.dismissNotification}
-            className="ml-2 grid size-7 shrink-0 place-items-center rounded-full text-base leading-none opacity-80 transition hover:opacity-100 focus-visible:opacity-100"
+            className="ml-1 grid size-11 shrink-0 place-items-center rounded-md text-xl leading-none transition-colors hover:bg-white/10 focus-visible:outline-white"
           >
             <span aria-hidden="true">×</span>
           </button>

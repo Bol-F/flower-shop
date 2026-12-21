@@ -98,6 +98,19 @@ select:enabled {
   cursor: pointer;
 }
 
+/* Keep the native picker and let high-contrast modes draw their own arrow. */
+@media (forced-colors: none) {
+  select.form-picker {
+    appearance: none;
+    padding-inline-end: 2.25rem;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23264638' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 8l4 4 4-4'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.625rem center;
+    background-size: 1.125rem;
+    text-overflow: ellipsis;
+  }
+}
+
 .studio-width {
   width: min(100% - 2.25rem, 84rem);
   margin-inline: auto;

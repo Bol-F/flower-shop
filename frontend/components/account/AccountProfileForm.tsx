@@ -168,7 +168,7 @@ export default function AccountProfileForm({
       </h2>
       <p className="mt-1 text-sm text-stone">{isCustomer ? t.detailsIntro : t.teamIntro}</p>
 
-      <form onSubmit={onSubmit} className="mt-5 grid gap-4 sm:grid-cols-2">
+      <form onSubmit={onSubmit} className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
           <label htmlFor={`${ids}-username`} className={labelClass}>
             {isCustomer ? t.yourName : t.displayName}
@@ -217,7 +217,7 @@ export default function AccountProfileForm({
         )}
 
         {isCustomer && (
-          <div>
+          <div className="sm:col-span-2">
             <label htmlFor={`${ids}-city`} className={labelClass}>
               {t.city}
             </label>
@@ -226,7 +226,7 @@ export default function AccountProfileForm({
               name="city"
               value={cityValue}
               onChange={(event) => setCityDraft({ value: event.target.value, base: city })}
-              className={selectClass}
+              className={`form-picker ${selectClass}`}
               aria-invalid={cityUnavailable || error?.fields.includes("city") || undefined}
               aria-describedby={describedBy(
                 error?.fields.includes("city") && errorId,
@@ -268,7 +268,7 @@ export default function AccountProfileForm({
             onChange={(event) =>
               setLanguageDraft({ value: event.target.value as Language, base: language })
             }
-            className={selectClass}
+            className={`form-picker ${selectClass}`}
             {...fieldProps("language")}
           >
             {languages.map((option) => (
@@ -291,7 +291,7 @@ export default function AccountProfileForm({
               onChange={(event) =>
                 setCurrencyDraft({ value: event.target.value as Currency, base: currency })
               }
-              className={selectClass}
+              className={`form-picker ${selectClass}`}
               {...fieldProps("currency")}
             >
               {currencyOptions.map((option) => (
@@ -341,7 +341,11 @@ export default function AccountProfileForm({
         <FormError id={errorId} message={error?.message ?? ""} className="sm:col-span-2" />
 
         <div className="sm:col-span-2">
-          <button type="submit" disabled={saving} className={primaryButtonClass}>
+          <button
+            type="submit"
+            disabled={saving}
+            className={`${primaryButtonClass} w-full sm:w-auto`}
+          >
             {saving ? t.saving : t.save}
           </button>
         </div>

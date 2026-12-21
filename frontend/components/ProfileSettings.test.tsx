@@ -360,6 +360,22 @@ describe("profile routing", () => {
     expect(mocks.fetchOrders).not.toHaveBeenCalled();
   });
 
+  it("links customers directly to focusable account sections", async () => {
+    mocks.store = customerStore();
+    render(<ProfileSettings />);
+    await settleProfile();
+
+    const shortcuts = within(screen.getByRole("navigation", { name: "Your account" }));
+    for (const [name, id] of [
+      ["Your orders", "orders"],
+      ["Favorites", "favorites"],
+      ["Password and sign-in", "security"],
+    ]) {
+      expect(shortcuts.getByRole("link", { name })).toHaveAttribute("href", `#${id}`);
+      expect(document.getElementById(id)).toHaveAttribute("tabindex", "-1");
+    }
+  });
+
   it("does not download the staff workspace for shoppers", async () => {
     mocks.store = customerStore();
     render(<ProfileSettings />);

@@ -46,7 +46,7 @@ export default function CartLines({
   return (
     <ul className="shrink-0 divide-y divide-line border-b border-line">
       {lines.map(({ product, qty }) => {
-        const href = `/product/${product.slug ?? product.id}`;
+        const href = `/product/${product.slug ?? product.id}#top`;
         // Snapshots refresh from the server cart, so this reflects current stock.
         const limit = stockLimit(product);
         const shortBy = qty > limit;
@@ -69,7 +69,7 @@ export default function CartLines({
                 <BouquetArt palette={product.palette} className="mx-auto w-full" />
               )}
             </Link>
-            <div className="min-w-0 flex-1">
+            <div className="@container min-w-0 flex-1">
               <Link
                 href={href}
                 onClick={followLink}
@@ -115,10 +115,10 @@ export default function CartLines({
                   aria-label={fill(text.remove, { name: product.name })}
                   disabled={disabled}
                   onClick={() => onRemove(product.id)}
-                  className="inline-flex min-h-11 items-center gap-1.5 px-1 text-sm text-stone transition-colors hover:text-berrydeep disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-stone"
+                  className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-md px-1 hover:bg-berrysoft text-sm text-stone transition-colors hover:text-berrydeep disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-stone"
                 >
-                  <TrashIcon className="size-4" />
-                  {text.removeShort}
+                  <TrashIcon className="size-5" />
+                  <span className="hidden @min-[15rem]:inline">{text.removeShort}</span>
                 </button>
               </div>
               {shortBy && (

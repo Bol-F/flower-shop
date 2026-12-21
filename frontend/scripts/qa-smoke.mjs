@@ -145,7 +145,7 @@ assert.ok(methods.every((option) => ["cash", "test"].includes(option.provider)))
     const cart = () => page.getByRole("button", { name: /^Cart \(/ });
     await cart().focus();
     await page.keyboard.press("Enter");
-    const dialog = page.getByRole("dialog", { name: "Cart" });
+    const dialog = page.getByRole("dialog", { name: /^(Cart|Checkout)$/ });
     await dialog.waitFor();
     assert.equal(
       await page.evaluate(() => document.activeElement.getAttribute("aria-label")),
@@ -219,6 +219,7 @@ assert.ok(methods.every((option) => ["cash", "test"].includes(option.provider)))
       .getByRole("button", { name: "Cart (2 items)", includeHidden: true })
       .waitFor({ state: "attached" });
     await dialog.getByRole("button", { name: "Checkout", exact: true }).click();
+    await page.getByRole("dialog", { name: "Checkout", exact: true }).waitFor();
     await dialog.getByRole("combobox", { name: "Delivery zone" }).waitFor();
     await dialog.getByText("2 items", { exact: true }).waitFor();
     await dialog.locator("#checkout-address").fill("Synthetic flower studio");

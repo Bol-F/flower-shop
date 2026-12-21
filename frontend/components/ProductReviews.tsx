@@ -230,8 +230,9 @@ export default function ProductReviews({ productId }: { productId: string }) {
   return (
     <section
       id="reviews"
+      tabIndex={-1}
       aria-labelledby={headingId}
-      className="mt-12 scroll-mt-24 border-t border-line pt-8 lg:mt-16 lg:pt-12"
+      className="mt-10 scroll-mt-24 border-t border-line pt-6 focus:outline-none lg:mt-16 lg:pt-12"
     >
       <h2
         ref={headingRef}
@@ -304,6 +305,7 @@ export default function ProductReviews({ productId }: { productId: string }) {
                           setRating(n);
                           setRatingError("");
                         }}
+                        onKeyDown={() => setHover(0)}
                         className="peer sr-only"
                       />
                       <span className="grid size-9 place-items-center rounded-sm peer-focus-visible:outline-[3px] peer-focus-visible:outline-offset-1 peer-focus-visible:outline-pine peer-focus-visible:outline-solid">
@@ -352,11 +354,11 @@ export default function ProductReviews({ productId }: { productId: string }) {
                 </p>
               )}
 
-              <div className="mt-4 flex flex-wrap items-center gap-3">
+              <div className="mt-4 grid gap-3 sm:flex sm:flex-wrap sm:items-center">
                 <button
                   type="submit"
                   disabled={sending}
-                  className="min-h-11 flex-1 rounded-md bg-pine px-6 text-sm font-semibold text-white transition-colors hover:bg-pinedeep disabled:cursor-not-allowed disabled:opacity-60"
+                  className="min-h-11 flex-auto rounded-md bg-pine px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-pinedeep disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {editing ? t.update : t.submit}
                 </button>
@@ -365,7 +367,7 @@ export default function ProductReviews({ productId }: { productId: string }) {
                     type="button"
                     onClick={onDelete}
                     disabled={sending}
-                    className="min-h-11 rounded-sm border border-line px-4 text-sm font-semibold text-stone transition-colors hover:border-berry hover:text-berry disabled:opacity-60"
+                    className="min-h-11 rounded-md border border-line px-4 py-2 text-sm font-semibold text-berrydeep transition-colors hover:border-berry hover:bg-berrysoft disabled:opacity-60"
                   >
                     {t.delete}
                   </button>

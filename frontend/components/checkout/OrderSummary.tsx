@@ -14,7 +14,7 @@ interface Props {
   deliveryFailed: boolean;
   zoneName: string | null;
   promoDiscount: number;
-  paymentLabel: string | null;
+  paymentLabel: string;
   formattedTotal: string;
 }
 
@@ -38,7 +38,7 @@ export default function OrderSummary({
       <h3 id="checkout-summary-title" className={sectionTitle}>
         {text.summary}
       </h3>
-      <dl className="mt-2 text-sm [&_dd]:text-right [&_dd]:tabular-nums">
+      <dl className="mt-2 text-sm [overflow-wrap:anywhere] [&_dd]:text-right [&_dd]:tabular-nums">
         <div className={row}>
           <dt className="text-stone">{cartText.subtotal}</dt>
           <dd className="font-medium">{formatPrice(subtotal, currency)}</dd>
@@ -65,7 +65,7 @@ export default function OrderSummary({
         )}
         <div className={row}>
           <dt className="text-stone">{text.summaryPayment}</dt>
-          <dd className="text-right">{paymentLabel ?? text.noPaymentDue}</dd>
+          <dd className="text-right">{paymentLabel}</dd>
         </div>
         <div className={`${row} mt-2 border-t border-line pt-3`}>
           <dt className="font-semibold text-ink">{cartText.total}</dt>

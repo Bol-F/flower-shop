@@ -75,7 +75,7 @@ export default function ProductDetail({ product }: { product: Product }) {
     <main className="mx-auto max-w-[1360px] px-4 pb-16 pt-2 sm:px-8 lg:px-12 lg:pt-4">
       <nav aria-label={t.breadcrumb} className="text-sm text-stone">
         <ol className="flex items-center gap-2 sm:gap-3">
-          <li>
+          <li className="shrink-0">
             <Link
               href="/"
               className="inline-flex min-h-11 items-center gap-2 underline-offset-4 hover:text-pine hover:underline"
@@ -85,7 +85,7 @@ export default function ProductDetail({ product }: { product: Product }) {
             </Link>
           </li>
           <li aria-hidden="true">/</li>
-          <li>
+          <li className="min-w-0 [overflow-wrap:anywhere]">
             <Link
               href="/#catalog"
               onClick={() => setCategory(product.category)}
@@ -158,7 +158,7 @@ export default function ProductDetail({ product }: { product: Product }) {
               {product.rating !== null ? (
                 <a
                   href="#reviews"
-                  className="inline-flex min-h-11 items-center gap-1.5 underline-offset-4 hover:text-pine hover:underline"
+                  className="inline-flex min-h-11 items-center gap-1.5 underline decoration-stone/50 underline-offset-4 hover:text-pine"
                 >
                   <StarIcon className="size-4 text-blossom" />
                   <span aria-hidden="true">
@@ -176,7 +176,12 @@ export default function ProductDetail({ product }: { product: Product }) {
                   </span>
                 </a>
               ) : (
-                <span className="inline-flex min-h-11 items-center">{productCopy.noReviews}</span>
+                <a
+                  href="#reviews"
+                  className="inline-flex min-h-11 items-center underline decoration-stone/50 underline-offset-4 hover:text-pine"
+                >
+                  {productCopy.noReviews}
+                </a>
               )}
             </p>
           </div>
@@ -205,8 +210,8 @@ export default function ProductDetail({ product }: { product: Product }) {
             </div>
           </dl>
 
-          <div className="mt-5 flex flex-wrap items-end gap-3">
-            <div>
+          <div className="@container mt-5 flex flex-wrap items-end gap-3">
+            <div className="flex w-full items-center justify-between gap-2 @sm:block @sm:w-auto">
               <p id={quantityLabelId} className="text-sm text-stone">
                 {t.quantity}
               </p>
@@ -214,7 +219,7 @@ export default function ProductDetail({ product }: { product: Product }) {
                 role="group"
                 aria-labelledby={quantityLabelId}
                 aria-describedby={quantityHint ? quantityHintId : undefined}
-                className="mt-1.5 flex min-h-12 items-center rounded-md border border-control bg-card"
+                className="flex min-h-12 items-center rounded-md border border-control bg-card @sm:mt-1.5"
               >
                 <button
                   type="button"
@@ -247,7 +252,8 @@ export default function ProductDetail({ product }: { product: Product }) {
                 addToCart(product, quantity);
                 setQty(1);
               }}
-              className="min-h-12 flex-auto basis-48 rounded-md bg-pine px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-pinedeep disabled:cursor-not-allowed disabled:bg-blush disabled:text-stone"
+              aria-describedby={quantityHint ? quantityHintId : undefined}
+              className="min-h-12 min-w-0 flex-auto basis-48 text-balance rounded-md bg-pine px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-pinedeep disabled:cursor-not-allowed disabled:bg-blush disabled:text-stone"
             >
               {purchasable
                 ? `${t.addToCart} · ${formatPrice(product.price * quantity, currency)}`

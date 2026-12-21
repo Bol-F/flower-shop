@@ -117,7 +117,7 @@ export default function DeliveryDetails({
             id="checkout-day"
             value={schedule.dayMode}
             onChange={(event) => schedule.changeDate(event.target.value as DeliveryDayMode)}
-            className={inputClass}
+            className={`form-picker ${inputClass}`}
             {...errorFor("date")}
           >
             <option value="today" disabled={!schedule.todayAvailable}>
@@ -137,7 +137,7 @@ export default function DeliveryDetails({
             value={selectedZone?.id ?? ""}
             disabled={zones.length === 0}
             onChange={(event) => onZoneChange(Number(event.target.value))}
-            className={inputClass}
+            className={`form-picker ${inputClass}`}
             {...errorFor("zone")}
           >
             {zones.length === 0 && (
@@ -188,7 +188,7 @@ export default function DeliveryDetails({
             aria-describedby={
               invalid("time") ? `checkout-time-hint ${CHECKOUT_ERROR_ID}` : "checkout-time-hint"
             }
-            className={inputClass}
+            className={`form-picker ${inputClass}`}
           >
             {!schedule.hasSelectedSlot && (
               <option value="" disabled>

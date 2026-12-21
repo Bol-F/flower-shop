@@ -77,8 +77,13 @@ export default function FavoritesSection() {
   }
 
   return (
-    <section id="favorites" aria-labelledby="favorites-title" className="scroll-mt-24">
-      <div className="flex items-baseline gap-3">
+    <section
+      id="favorites"
+      tabIndex={-1}
+      aria-labelledby="favorites-title"
+      className="scroll-mt-24"
+    >
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h2 id="favorites-title" className="font-display text-2xl leading-tight text-ink">
           {t.title}
         </h2>

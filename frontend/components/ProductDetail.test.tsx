@@ -94,6 +94,14 @@ describe("product detail", () => {
     );
   });
 
+  it("links the empty rating to the review section", () => {
+    render(<ProductDetail product={{ ...samarkandRose, rating: null, reviews: 0 }} />);
+    expect(screen.getByRole("link", { name: "No reviews yet" })).toHaveAttribute(
+      "href",
+      "#reviews",
+    );
+  });
+
   it("uses a pine primary action and limits quantity to the stock on hand", () => {
     render(<ProductDetail product={samarkandRose} />);
 

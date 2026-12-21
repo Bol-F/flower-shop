@@ -275,6 +275,7 @@ function CartDrawerPanel({ onClose }: Props) {
 
   // The store portals its fixed toast into the dialog. Reserve a row below
   // the scrolling body so it cannot cover a field or the order button.
+  const editingCheckout = checkoutOpen && !submission.createdOrder && cartLines.length > 0;
   return (
     <dialog
       ref={dialogRef}
@@ -307,14 +308,31 @@ function CartDrawerPanel({ onClose }: Props) {
       }`}
     >
       <div className="flex shrink-0 items-center gap-3 border-b border-line bg-paper px-4 py-3 sm:px-7 sm:py-4">
-        <h2 id="cart-title" className="font-display text-3xl tracking-tight text-pinedeep">
-          {cartText.title}
-        </h2>
-        {cartCount > 0 && !submission.createdOrder && (
-          <span className="text-sm text-stone" aria-live="polite">
-            {itemCount(language, cartCount, cartText.items)}
-          </span>
+        {editingCheckout && (
+          <button
+            type="button"
+            onClick={closeCheckout}
+            disabled={submission.submitting}
+            aria-label={t.back}
+            title={t.back}
+            className="-ml-2 grid size-11 shrink-0 place-items-center rounded-full text-pine hover:bg-field disabled:opacity-50"
+          >
+            <ArrowRightIcon className="size-5 rotate-180" />
+          </button>
         )}
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3">
+          <h2
+            id="cart-title"
+            className="min-w-0 font-display text-2xl leading-tight tracking-tight text-pinedeep [overflow-wrap:anywhere] sm:text-3xl"
+          >
+            {editingCheckout ? cartText.checkout : cartText.title}
+          </h2>
+          {cartCount > 0 && !submission.createdOrder && (
+            <span className="shrink-0 text-sm text-stone" aria-live="polite">
+              {itemCount(language, cartCount, cartText.items)}
+            </span>
+          )}
+        </div>
         <button
           ref={closeButtonRef}
           type="button"
@@ -470,24 +488,20 @@ function CartDrawerPanel({ onClose }: Props) {
                     zoneName={selectedZone?.name ?? null}
                     promoDiscount={promo.discount}
                     paymentLabel={
-                      noPaymentExpected || !selectedPayment
-                        ? null
-                        : paymentOptionText(selectedPayment, t).label
+                      noPaymentExpected
+                        ? t.noPaymentDue
+                        : payment.loading
+                          ? t.loading
+                          : selectedPayment?.enabled
+                            ? paymentOptionText(selectedPayment, t).label
+                            : t.unavailable
                     }
                     formattedTotal={formattedTotal}
                   />
 
                   <div>
                     {messageBlock}
-                    <div className="flex flex-col-reverse gap-2 sm:flex-row lg:flex-col-reverse">
-                      <button
-                        type="button"
-                        onClick={closeCheckout}
-                        disabled={submission.submitting}
-                        className={secondaryButton}
-                      >
-                        {t.back}
-                      </button>
+                    <div className="flex">
                       <button
                         type="submit"
                         disabled={
