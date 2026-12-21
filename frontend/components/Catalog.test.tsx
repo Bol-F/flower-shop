@@ -98,6 +98,22 @@ describe("catalog", () => {
     expect(screen.getAllByRole("article")).toHaveLength(3);
   });
 
+  it("shows the filtered count and returns focus to the heading on reset", async () => {
+    vi.mocked(loadCatalogProducts).mockResolvedValue([
+      liveRose,
+      { ...liveRose, id: "sold", isInStock: false },
+    ]);
+    vi.mocked(loadCatalogCategories).mockResolvedValue([]);
+    render(<Catalog />);
+    await screen.findAllByRole("article");
+    fireEvent.click(screen.getByRole("checkbox", { name: "In stock" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Results: 1");
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Results: 2");
+    expect(screen.getByRole("heading")).toHaveFocus();
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+  });
+
   it("titles the catalog with the chosen city rather than a fixed one", async () => {
     vi.mocked(loadCatalogProducts).mockResolvedValue([liveRose]);
     vi.mocked(loadCatalogCategories).mockResolvedValue([]);

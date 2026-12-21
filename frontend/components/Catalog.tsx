@@ -135,14 +135,9 @@ export default function Catalog() {
             >
               {categoryLabel ?? fill(t.title, { city })}
             </h2>
-            {!loading && !loadFailed && (
-              <p className="sr-only" role="status">
-                {visible.length} {t.count}
-              </p>
-            )}
           </div>
 
-          <label className="flex min-h-11 shrink-0 cursor-pointer items-center gap-2 text-sm font-medium text-pine ">
+          <label className="flex min-h-11 shrink-0 cursor-pointer items-center gap-2 text-sm font-medium text-pine">
             <input
               type="checkbox"
               checked={inStockOnly}
@@ -172,7 +167,7 @@ export default function Catalog() {
               <select
                 value={sort}
                 onChange={(e) => setSort(e.target.value as SortKey)}
-                className="min-h-11 w-[min(39vw,10rem)] cursor-pointer appearance-none truncate rounded-sm border border-line bg-card pl-3 pr-8 font-medium text-pine transition focus:border-pine sm:w-auto sm:max-w-60"
+                className="min-h-11 w-[min(44vw,10rem)] cursor-pointer appearance-none truncate rounded-sm border border-line bg-card pl-3 pr-8 font-medium text-pine transition focus:border-pine sm:w-auto sm:max-w-60"
               >
                 {sortOptions.map((opt) => (
                   <option key={opt} value={opt}>
@@ -185,8 +180,29 @@ export default function Catalog() {
           </div>
         </div>
 
+        {!loading && !loadFailed && (
+          <div className="mt-2 flex min-h-11 items-center justify-between gap-3 border-b border-line text-sm">
+            <p role="status" className="text-stone">
+              {fill(t.count, { count: visible.length })}
+            </p>
+            {(categoryLabel || searchText || inStockOnly) && (
+              <button
+                type="button"
+                className="min-h-11 font-medium text-pine underline underline-offset-4 hover:no-underline"
+                onClick={() => {
+                  headingRef.current?.focus();
+                  setInStockOnly(false);
+                  setQuery("");
+                  setCategory(null);
+                }}
+              >
+                {t.clear}
+              </button>
+            )}
+          </div>
+        )}
         {(categoryLabel || searchText) && (
-          <div className="mt-5 flex flex-wrap gap-2">
+          <div className="mt-3 flex flex-wrap gap-2">
             {categoryLabel && (
               <button
                 type="button"
@@ -270,19 +286,6 @@ export default function Catalog() {
           <div className="mt-8 border-y border-line py-12 text-center">
             <p className="font-display text-xl text-pinedeep">{t.emptyTitle}</p>
             <p className="mt-1 text-sm text-stone">{t.emptyText}</p>
-            {(categoryLabel || searchText || inStockOnly) && (
-              <button
-                type="button"
-                onClick={() => {
-                  setInStockOnly(false);
-                  setQuery("");
-                  setCategory(null);
-                }}
-                className="mt-5 min-h-11 rounded-sm bg-pine px-6 text-sm font-semibold text-white transition-colors hover:bg-pinedeep"
-              >
-                {t.clear}
-              </button>
-            )}
           </div>
         )}
       </section>
