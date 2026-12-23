@@ -11,6 +11,9 @@ import {
   type AdminSupportMessage,
   type Paged,
 } from "@/lib/api";
+import { ArrowRightIcon } from "./icons";
+import PasswordInput from "./account/PasswordInput";
+import { inputClass, primaryButtonClass } from "./account/ui";
 import { fill } from "@/lib/i18n";
 import { useStore } from "@/lib/store";
 import {
@@ -193,7 +196,7 @@ function AdminLogin() {
 
   return (
     <main className="min-h-[calc(100vh-66px)] bg-paper px-5 py-10">
-      <section className="mx-auto max-w-md rounded-[2rem] bg-card p-8 shadow-lift">
+      <section className="mx-auto max-w-md rounded-md border border-line bg-card p-5 shadow-soft sm:p-8">
         <p className="text-sm font-extrabold uppercase tracking-[0.18em] text-blossomdeep">
           {t.eyebrow}
         </p>
@@ -206,31 +209,34 @@ function AdminLogin() {
             <input
               required
               type="email"
+              autoComplete="username"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
-              className="mt-2 w-full rounded-2xl border border-line bg-card px-4 py-3 outline-none transition focus:border-blossomdeep"
+              className={inputClass}
             />
           </label>
-          <label className="block">
-            <span className="text-sm font-bold text-ink">{t.password}</span>
-            <input
+          <div>
+            <label htmlFor="admin-password" className="block text-sm font-bold text-ink">
+              {t.password}
+            </label>
+            <PasswordInput
+              id="admin-password"
               required
-              type="password"
+              autoComplete="current-password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              className="mt-2 w-full rounded-2xl border border-line bg-card px-4 py-3 outline-none transition focus:border-blossomdeep"
+              className={inputClass}
             />
-          </label>
+          </div>
           {errorText && (
-            <p className="rounded-2xl bg-berrysoft px-4 py-3 text-sm font-bold text-berry">
+            <p
+              role="alert"
+              className="rounded-md bg-berrysoft px-4 py-3 text-sm font-medium text-berrydeep"
+            >
               {errorText}
             </p>
           )}
-          <button
-            type="submit"
-            disabled={submitting}
-            className="w-full rounded-full bg-blossomdeep px-6 py-3.5 text-sm font-extrabold text-white shadow-glow transition hover:bg-raspberry disabled:cursor-wait disabled:opacity-70"
-          >
+          <button type="submit" disabled={submitting} className={`w-full ${primaryButtonClass}`}>
             {submitting ? t.signingIn : t.signIn}
           </button>
         </form>
@@ -256,7 +262,7 @@ export default function AdminSupportInbox() {
   if (!user.is_staff) {
     return (
       <main className="grid min-h-[calc(100vh-66px)] place-items-center bg-paper px-5 text-center">
-        <section className="max-w-md rounded-[2rem] bg-card p-8 shadow-lift">
+        <section className="max-w-md rounded-md border border-line bg-card p-5 shadow-soft sm:p-8">
           <div className="mx-auto grid size-14 place-items-center rounded-2xl bg-blush text-2xl font-extrabold text-blossomdeep">
             !
           </div>
@@ -286,6 +292,10 @@ function SupportInbox() {
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<StaffMessage | null>(null);
+  const [threadOpen, setThreadOpen] = useState(false);
+  const threadHeading = useRef<HTMLHeadingElement>(null);
+  const listButton = useRef<HTMLButtonElement | null>(null);
+  const thread = useRef<HTMLDivElement>(null);
   const replyInputRef = useRef<HTMLTextAreaElement>(null);
   const loadInFlightRef = useRef(false);
   // Messages this tab marked read, kept read until a fetch shows the server agrees.
@@ -384,10 +394,25 @@ function SupportInbox() {
     if (!input) return;
     input.style.height = "0px";
     input.style.height = `${Math.min(input.scrollHeight, 132)}px`;
-  }, [reply]);
+  }, [reply, threadOpen]);
+
+  const latestId = selectedConversation?.lastMessage.id;
+  useEffect(() => {
+    const panel = thread.current;
+    if (panel) panel.scrollTop = panel.scrollHeight;
+  }, [selectedKey, threadOpen, latestId]);
+
+  function showList() {
+    setThreadOpen(false);
+    requestAnimationFrame(() => listButton.current?.focus());
+  }
 
   async function selectConversation(conversation: Conversation) {
     setSelectedKey(conversation.key);
+    setThreadOpen(true);
+    if (window.matchMedia?.("(max-width: 1023px)").matches) {
+      requestAnimationFrame(() => threadHeading.current?.focus());
+    }
     const unread = conversation.messages.filter(
       (message) => !message.is_from_admin && !message.is_read,
     );
@@ -484,18 +509,21 @@ function SupportInbox() {
   }
 
   function onReplyKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key !== "Enter" || event.shiftKey) return;
+    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
     if (!reply.trim() || sending) return;
     event.currentTarget.form?.requestSubmit();
   }
 
+  const showThread = threadOpen && !!selectedConversation;
   return (
-    <main className="min-h-[calc(100vh-66px)] bg-paper px-4 py-5">
-      <section className="mx-auto grid h-[calc(100vh-7.5rem)] max-w-7xl overflow-hidden rounded-[2rem] bg-card shadow-lift lg:grid-cols-[23rem_1fr]">
-        <aside className="border-b border-line bg-paper lg:border-b-0 lg:border-r">
+    <main className="bg-paper sm:px-4 sm:py-4">
+      <section className="mx-auto grid h-[calc(100dvh-4.1rem)] min-h-80 max-w-7xl grid-cols-1 grid-rows-1 overflow-hidden bg-card sm:h-[calc(100dvh-6.1rem)] sm:rounded-md sm:border sm:border-line lg:h-[calc(100dvh-7rem)] lg:grid-cols-[23rem_minmax(0,1fr)]">
+        <aside
+          className={`min-h-0 flex-col border-line bg-paper lg:flex lg:border-r ${showThread ? "hidden" : "flex"}`}
+        >
           <div className="border-b border-line px-5 py-4">
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p className="text-xs font-extrabold uppercase tracking-[0.18em] text-blossomdeep">
                   {t.eyebrow}
@@ -509,19 +537,22 @@ function SupportInbox() {
               <button
                 type="button"
                 onClick={() => loadMessages(true)}
-                className="rounded-full bg-blush px-4 py-2 text-xs font-extrabold text-blossomdeep transition hover:bg-blushdeep"
+                className="min-h-11 rounded-md border border-line bg-card px-4 py-2 text-sm font-semibold text-pine transition hover:bg-mint"
               >
                 {t.refresh}
               </button>
             </div>
-            {errorText && (
-              <p className="mt-3 rounded-2xl bg-berrysoft px-3 py-2 text-xs font-bold text-berry">
+            {errorText && !showThread && (
+              <p
+                role="alert"
+                className="mt-3 rounded-md bg-berrysoft px-3 py-2 text-sm text-berrydeep"
+              >
                 {errorText}
               </p>
             )}
           </div>
 
-          <div className="h-[18rem] overflow-y-auto lg:h-[calc(100%-5.65rem)]">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
             {loading && conversations.length === 0 && (
               <div className="grid gap-3 p-5">
                 {[0, 1, 2].map((item) => (
@@ -549,16 +580,19 @@ function SupportInbox() {
                   key={conversation.key}
                   type="button"
                   aria-current={active ? "true" : undefined}
-                  onClick={() => selectConversation(conversation)}
+                  onClick={(event) => {
+                    listButton.current = event.currentTarget;
+                    void selectConversation(conversation);
+                  }}
                   className={`flex w-full items-center gap-3 border-b border-line px-4 py-3 text-left transition ${
-                    active ? "bg-card" : "hover:bg-card/70"
+                    active ? "bg-mint shadow-[inset_3px_0_var(--color-pine)]" : "hover:bg-card/70"
                   }`}
                 >
                   <span className="grid size-12 shrink-0 place-items-center rounded-full bg-blossomdeep text-sm font-extrabold text-white">
                     {initials(conversation.name, conversation.email)}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="flex items-center justify-between gap-2">
+                    <span className="flex flex-wrap items-center justify-between gap-x-2">
                       <span className="truncate text-sm font-extrabold text-ink">
                         {conversation.name}
                       </span>
@@ -585,7 +619,7 @@ function SupportInbox() {
                       {conversation.messages.length}
                     </span>
                     {conversation.unread > 0 && (
-                      <span className="grid size-5 place-items-center rounded-full bg-blossomdeep text-[11px] font-bold text-white">
+                      <span className="grid min-h-5 min-w-5 place-items-center rounded-full bg-blossomdeep text-[11px] font-bold text-white">
                         {conversation.unread}
                         <span className="sr-only">
                           {plural(language, conversation.unread, t.unreadCount)}
@@ -602,7 +636,7 @@ function SupportInbox() {
                   type="button"
                   onClick={() => void loadOlderChats()}
                   disabled={loadingOlder}
-                  className="rounded-full bg-blush px-4 py-2 text-xs font-extrabold text-blossomdeep transition hover:bg-blushdeep disabled:cursor-wait disabled:opacity-60"
+                  className="min-h-11 rounded-md border border-line bg-card px-4 py-2 text-sm font-semibold text-pine transition hover:bg-mint disabled:cursor-wait disabled:opacity-60"
                 >
                   {loadingOlder ? t.loadingMore : t.olderChats}
                 </button>
@@ -611,15 +645,27 @@ function SupportInbox() {
           </div>
         </aside>
 
-        <section className="flex min-h-0 flex-col">
+        <section className={`min-h-0 min-w-0 flex-col lg:flex ${showThread ? "flex" : "hidden"}`}>
           {selectedConversation ? (
             <>
-              <header className="flex items-center gap-3 border-b border-line bg-card px-5 py-4">
-                <span className="grid size-11 place-items-center rounded-full bg-blossomdeep text-sm font-extrabold text-white">
+              <header className="flex items-center gap-3 border-b border-line bg-card px-3 py-2 lg:px-5 lg:py-4">
+                <button
+                  type="button"
+                  aria-label={t.title}
+                  className="grid size-11 shrink-0 place-items-center rounded-md text-pine hover:bg-mint lg:hidden"
+                  onClick={showList}
+                >
+                  <ArrowRightIcon className="size-5 rotate-180" />
+                </button>
+                <span className="hidden size-11 shrink-0 place-items-center rounded-full bg-blossomdeep lg:grid text-sm font-extrabold text-white">
                   {initials(selectedConversation.name, selectedConversation.email)}
                 </span>
                 <div className="min-w-0">
-                  <h2 className="truncate text-base font-extrabold text-ink">
+                  <h2
+                    tabIndex={-1}
+                    ref={threadHeading}
+                    className="truncate text-base font-extrabold text-ink"
+                  >
                     {selectedConversation.name}
                   </h2>
                   <p className="truncate text-xs font-semibold text-stone">
@@ -628,13 +674,16 @@ function SupportInbox() {
                 </div>
               </header>
 
-              <div className="flex-1 space-y-4 overflow-y-auto bg-blush px-5 py-5">
+              <div
+                ref={thread}
+                className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain bg-paper px-3 py-4 [overflow-wrap:anywhere] sm:px-5"
+              >
                 {hasOlderInThread && (
                   <button
                     type="button"
                     onClick={() => void loadOlderInThread()}
                     disabled={loadingOlder}
-                    className="mx-auto block rounded-full bg-card px-4 py-1.5 text-xs font-extrabold text-blossomdeep shadow-soft transition hover:bg-paper disabled:cursor-wait disabled:opacity-60"
+                    className="mx-auto block min-h-11 rounded-md bg-card px-4 py-1.5 text-xs font-extrabold text-blossomdeep shadow-soft transition hover:bg-paper disabled:cursor-wait disabled:opacity-60"
                   >
                     {loadingOlder ? t.loadingMore : t.earlierMessages}
                   </button>
@@ -642,7 +691,7 @@ function SupportInbox() {
                 {selectedConversation.messages.map((message) => (
                   <div key={message.id} className="space-y-2">
                     {message.is_from_admin ? (
-                      <div className="ml-auto max-w-[78%] rounded-[1.15rem] rounded-br-md bg-blossomdeep px-4 py-3 text-white shadow-soft">
+                      <div className="ml-auto max-w-[90%] rounded-xl sm:max-w-[78%] rounded-br-md bg-pine px-4 py-3 text-white shadow-soft">
                         <p className="whitespace-pre-wrap text-sm leading-relaxed">
                           {message.body}
                         </p>
@@ -652,7 +701,7 @@ function SupportInbox() {
                       </div>
                     ) : (
                       <>
-                        <div className="max-w-[78%] rounded-[1.15rem] rounded-bl-md bg-card px-4 py-3 shadow-soft">
+                        <div className="max-w-[90%] rounded-xl sm:max-w-[78%] rounded-bl-md bg-card px-4 py-3 shadow-soft">
                           <p className="whitespace-pre-wrap text-sm leading-relaxed text-ink">
                             {message.body}
                           </p>
@@ -661,7 +710,7 @@ function SupportInbox() {
                           </p>
                         </div>
                         {message.admin_reply && (
-                          <div className="ml-auto max-w-[78%] rounded-[1.15rem] rounded-br-md bg-blossomdeep px-4 py-3 text-white shadow-soft">
+                          <div className="ml-auto max-w-[90%] rounded-xl sm:max-w-[78%] rounded-br-md bg-pine px-4 py-3 text-white shadow-soft">
                             <p className="whitespace-pre-wrap text-sm leading-relaxed">
                               {message.admin_reply}
                             </p>
@@ -678,7 +727,12 @@ function SupportInbox() {
                 ))}
               </div>
 
-              <form onSubmit={onReply} className="border-t border-line bg-card p-4">
+              <form onSubmit={onReply} className="border-t border-line bg-card p-3 sm:p-4">
+                {errorText && showThread && (
+                  <p role="alert" className="mb-2 text-sm text-berrydeep">
+                    {errorText}
+                  </p>
+                )}
                 <p
                   id="support-reply-recipient"
                   className="mb-2 truncate text-xs font-bold text-stone"
@@ -689,7 +743,7 @@ function SupportInbox() {
                     ? ` · ${selectedConversation.email}`
                     : ""}
                 </p>
-                <div className="flex items-end gap-3">
+                <div className="flex items-end gap-2">
                   <textarea
                     ref={replyInputRef}
                     value={reply}
@@ -699,12 +753,12 @@ function SupportInbox() {
                     aria-label={fill(t.replyLabel, { name: selectedConversation.name })}
                     aria-describedby="support-reply-recipient"
                     placeholder={fill(t.replyPlaceholder, { name: selectedConversation.name })}
-                    className="max-h-32 min-h-12 flex-1 resize-none overflow-y-auto rounded-[1.35rem] border border-line bg-blush px-4 py-3 text-sm leading-6 outline-none transition placeholder:text-stone focus:border-blossomdeep focus:bg-card"
+                    className="max-h-32 min-h-12 min-w-0 flex-1 resize-none overflow-y-auto rounded-md border border-control bg-card px-3 py-3 text-base leading-6 outline-none transition placeholder:text-stone focus:border-blossomdeep focus:bg-card"
                   />
                   <button
                     type="submit"
                     disabled={!reply.trim() || sending}
-                    className="h-12 shrink-0 rounded-full bg-blossomdeep px-7 text-sm font-extrabold text-white shadow-glow transition hover:bg-raspberry disabled:cursor-not-allowed disabled:opacity-55"
+                    className={`min-h-12 max-w-[45%] [overflow-wrap:anywhere] ${primaryButtonClass}`}
                   >
                     {sending ? t.sending : t.send}
                   </button>

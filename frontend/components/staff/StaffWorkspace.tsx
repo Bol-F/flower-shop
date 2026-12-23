@@ -82,13 +82,13 @@ export default function StaffWorkspace() {
   return (
     <StaffLanguageContext value={language}>
       <main className="min-h-[calc(100vh-66px)] bg-paper px-4 py-8 sm:px-8">
-        <div className="mx-auto grid max-w-7xl gap-6">
+        <div className="mx-auto grid max-w-7xl grid-cols-1 gap-4 [overflow-wrap:anywhere] sm:gap-6">
           <header className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-6">
             <div className="min-w-0">
               <h1 className="font-display text-3xl leading-tight text-pinedeep sm:text-4xl">
                 {t.workspace.title}
               </h1>
-              <p className="mt-2 break-all text-sm text-stone">
+              <p className="mt-2 text-sm text-stone">
                 {displayName} · {user.email}
               </p>
             </div>
@@ -104,8 +104,14 @@ export default function StaffWorkspace() {
 
           <nav
             aria-label={t.workspace.toolsLabel}
-            className="flex flex-wrap gap-x-6 gap-y-1 text-sm"
+            className="flex flex-wrap gap-x-5 gap-y-1 border-b border-line pb-2 text-sm"
           >
+            <a href="#staff-orders" className={textButtonClass}>
+              {t.orders.title}
+            </a>
+            <a href="#staff-queue" className={textButtonClass}>
+              {t.support.title}
+            </a>
             <a
               href={`${API_BASE}/admin/`}
               target="_blank"
@@ -159,7 +165,7 @@ export default function StaffWorkspace() {
 
           <StaffSupportQueue />
 
-          <div className="grid items-start gap-5 lg:grid-cols-2">
+          <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
             <AccountProfileForm user={user} variant="staff" />
             <SecurityPanel user={user} />
           </div>

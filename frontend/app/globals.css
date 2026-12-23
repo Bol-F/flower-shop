@@ -127,6 +127,78 @@ select:enabled {
   outline-offset: 3px;
 }
 
+:is(input:not([type="checkbox"], [type="radio"]), textarea, select):focus-visible {
+  outline: 2px solid var(--color-pine);
+  outline-offset: -2px;
+}
+
+/* Retain native selection, keyboard behavior and platform fallback. */
+@supports (appearance: base-select) {
+  @media (forced-colors: none) {
+    .header-picker,
+    .header-picker::picker(select) {
+      appearance: base-select;
+    }
+
+    .header-picker {
+      align-items: center;
+    }
+
+    .header-picker::picker-icon {
+      display: none;
+    }
+
+    .header-picker:open + svg {
+      transform: rotate(180deg);
+    }
+
+    .header-picker::picker(select) {
+      min-inline-size: max(anchor-size(width), 10rem);
+      max-inline-size: calc(100vw - 2rem);
+      margin-block: 0.375rem;
+      padding: 0.25rem;
+      border: 1px solid var(--color-line);
+      border-radius: 0.625rem;
+      background: var(--color-card);
+      box-shadow: 0 8px 24px rgb(23 44 34 / 12%);
+    }
+
+    .header-picker option {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      min-height: 2.75rem;
+      padding: 0.5rem 0.75rem;
+      border-radius: 0.375rem;
+      background: var(--color-card);
+      color: var(--color-ink);
+      cursor: pointer;
+    }
+
+    .header-picker option::checkmark {
+      order: 1;
+      margin-inline-start: auto;
+    }
+
+    .header-picker option:checked {
+      background: var(--color-mint);
+      color: var(--color-pinedeep);
+      font-weight: 600;
+    }
+
+    .header-picker option:enabled:is(:hover, :focus-visible) {
+      background: var(--color-pine);
+      color: white;
+      outline-offset: -3px;
+    }
+
+    .header-picker option:disabled {
+      color: var(--color-stone);
+      cursor: default;
+    }
+  }
+}
+
 ::selection {
   background: var(--color-petal);
   color: var(--color-pinedeep);

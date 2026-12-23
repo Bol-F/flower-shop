@@ -220,7 +220,12 @@ export default function StaffOrdersPanel({
   );
 
   return (
-    <section aria-labelledby={`${ids}-title`} className={panelClass}>
+    <section
+      id="staff-orders"
+      tabIndex={-1}
+      aria-labelledby={`${ids}-title`}
+      className={`${panelClass} scroll-mt-24`}
+    >
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <div>
           <h2
@@ -248,7 +253,7 @@ export default function StaffOrdersPanel({
         </div>
       </div>
 
-      <fieldset className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <fieldset className="mt-5 grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <legend className="sr-only">{text.filterLegend}</legend>
         <div className="sm:col-span-2 lg:col-span-4">
           <label className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-ink">
@@ -257,7 +262,7 @@ export default function StaffOrdersPanel({
               type="checkbox"
               checked={filters.needsDecision}
               onChange={(event) => updateFilter("needsDecision", event.target.checked)}
-              className="size-4 accent-pine"
+              className="size-5 shrink-0 accent-pine"
             />
             {text.needsDecisionOnly}
           </label>
@@ -271,7 +276,7 @@ export default function StaffOrdersPanel({
             onChange={(event) =>
               updateFilter("status", event.target.value as StaffOrderFilters["status"])
             }
-            className={selectClass}
+            className={`form-picker ${selectClass}`}
           >
             <option value="all">{text.allStatuses}</option>
             {staffOrderStatuses.map((status) => (
@@ -294,7 +299,7 @@ export default function StaffOrdersPanel({
                 event.target.value as StaffOrderFilters["paymentMethod"],
               )
             }
-            className={selectClass}
+            className={`form-picker ${selectClass}`}
           >
             <option value="all">{text.allMethods}</option>
             {paymentMethodOptions.map((method) => (
@@ -316,7 +321,7 @@ export default function StaffOrdersPanel({
                 event.target.value as StaffOrderFilters["paymentStatus"],
               )
             }
-            className={selectClass}
+            className={`form-picker ${selectClass}`}
           >
             <option value="all">{text.allPaymentStatuses}</option>
             {paymentStatusOptions.map((status) => (
@@ -344,7 +349,7 @@ export default function StaffOrdersPanel({
             id={`${ids}-zone`}
             value={filters.zone}
             onChange={(event) => updateFilter("zone", event.target.value)}
-            className={selectClass}
+            className={`form-picker ${selectClass}`}
           >
             <option value="all">{text.allZones}</option>
             <option value="none">{t.common.noZone}</option>
@@ -362,7 +367,7 @@ export default function StaffOrdersPanel({
             id={`${ids}-city`}
             value={filters.city}
             onChange={(event) => updateFilter("city", event.target.value)}
-            className={selectClass}
+            className={`form-picker ${selectClass}`}
           >
             <option value="all">{text.allCities}</option>
             <option value="none">{t.common.noCity}</option>
@@ -380,7 +385,7 @@ export default function StaffOrdersPanel({
             id={`${ids}-courier`}
             value={filters.courier}
             onChange={(event) => updateFilter("courier", event.target.value)}
-            className={selectClass}
+            className={`form-picker ${selectClass}`}
           >
             <option value="all">{text.allCouriers}</option>
             <option value="none">{t.common.noCourier}</option>
@@ -520,7 +525,7 @@ export default function StaffOrdersPanel({
                 focusNewPage.current = null;
                 onPageSizeChange(size);
               }}
-              className={selectClass}
+              className={`form-picker ${selectClass}`}
             >
               {STAFF_ORDER_PAGE_SIZES.map((size) => (
                 <option key={size} value={size}>

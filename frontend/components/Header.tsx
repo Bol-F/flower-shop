@@ -15,9 +15,9 @@ import SupportChat from "./SupportChat";
 const CartDrawer = dynamic(() => import("./checkout/CartDrawer"), { ssr: false });
 
 const pickerFrame =
-  "relative inline-flex items-center rounded-sm text-pine focus-within:ring-2 focus-within:ring-pine hover:bg-mint max-lg:w-full max-lg:border max-lg:border-line max-lg:bg-card";
+  "relative inline-flex items-center rounded-sm text-pine hover:bg-mint max-lg:w-full max-lg:border max-lg:border-line max-lg:bg-card";
 const pickerControl =
-  "h-11 cursor-pointer appearance-none bg-transparent py-2 pl-9 pr-8 text-base font-medium outline-none max-lg:w-full lg:text-sm";
+  "header-picker h-11 cursor-pointer appearance-none rounded-sm bg-transparent py-2 pl-9 pr-8 text-base font-medium max-lg:w-full lg:text-sm";
 
 function LanguageSwitch() {
   const { language, setLanguage } = useStore();

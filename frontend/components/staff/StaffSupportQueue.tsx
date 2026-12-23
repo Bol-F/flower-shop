@@ -86,7 +86,12 @@ export default function StaffSupportQueue() {
   const errorText = staffMessageText(error, language);
 
   return (
-    <section aria-labelledby="staff-support-queue" className={panelClass}>
+    <section
+      id="staff-queue"
+      tabIndex={-1}
+      aria-labelledby="staff-support-queue"
+      className={`${panelClass} scroll-mt-24`}
+    >
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <div className="flex flex-wrap items-baseline gap-x-3">
           <h2 id="staff-support-queue" className={headingClass}>
@@ -121,7 +126,7 @@ export default function StaffSupportQueue() {
             <li key={conversation.key}>
               <Link
                 href="/admin"
-                className="flex min-h-11 items-start gap-3 py-3 transition-colors hover:bg-paper"
+                className="flex min-h-11 flex-col gap-1 py-3 sm:flex-row sm:items-start sm:gap-3 transition-colors hover:bg-paper"
               >
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-baseline gap-x-2">
@@ -137,7 +142,7 @@ export default function StaffSupportQueue() {
                     {conversation.lastMessage.body}
                   </span>
                 </span>
-                <span className="shrink-0 text-right text-xs text-stone">
+                <span className="flex flex-wrap items-baseline gap-x-3 text-xs text-stone sm:block sm:text-right">
                   {formatStaffDateTime(conversation.lastMessage.created_at, language)}
                   {/* Only the newest messages are loaded, so this marks unread ones
                       rather than counting a total that may be incomplete. */}

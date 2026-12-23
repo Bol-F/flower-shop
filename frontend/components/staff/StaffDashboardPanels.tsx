@@ -64,7 +64,7 @@ export function StaffStatCards({
           {dashboardError}
         </p>
       )}
-      <dl className="grid gap-px overflow-hidden rounded-md border border-line bg-line sm:grid-cols-2 xl:grid-cols-4">
+      <dl className="grid grid-cols-1 gap-px overflow-hidden rounded-md border border-line bg-line sm:grid-cols-2 xl:grid-cols-4">
         {cards.map((card) => (
           <div key={card.id} className="bg-card p-5">
             <dt className="text-sm text-stone">{card.label}</dt>
@@ -101,10 +101,10 @@ export function StaffDeliveryQueue({ dashboard }: { dashboard: ApiAdminDashboard
       {shown.length === 0 ? (
         <p className="mt-4 text-sm text-stone">{t.dashboard.queueEmpty}</p>
       ) : (
-        <ul className="mt-4 grid gap-3 lg:grid-cols-2">
+        <ul className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
           {shown.map((order) => (
             <li key={order.id} className="rounded-sm border border-line bg-paper p-4">
-              <div className="flex items-start justify-between gap-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="font-display text-lg text-ink">
                     {fill(t.common.order, { id: order.id })}
@@ -182,7 +182,7 @@ export function StaffInsightPanels({
 
   return (
     <>
-      <div className="grid gap-5 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <ListPanel
           title={t.dashboard.lowStock}
           empty={t.dashboard.lowStockEmpty}
@@ -194,7 +194,7 @@ export function StaffInsightPanels({
                 href={`/product/${product.slug}`}
                 className={`${rowClass} min-h-11 hover:text-pine`}
               >
-                <span className="min-w-0 truncate text-ink">{product.name}</span>
+                <span className="min-w-0 text-ink">{product.name}</span>
                 <span className="shrink-0 text-stone">
                   {fill(t.dashboard.stockLeft, { count: product.stock })}
                 </span>
@@ -213,7 +213,7 @@ export function StaffInsightPanels({
                 href={`/product/${product.slug}`}
                 className={`${rowClass} min-h-11 hover:text-pine`}
               >
-                <span className="min-w-0 truncate text-ink">{product.name}</span>
+                <span className="min-w-0 text-ink">{product.name}</span>
                 <span className="shrink-0 text-stone">{t.dashboard.restock}</span>
               </Link>
             </li>
@@ -226,7 +226,7 @@ export function StaffInsightPanels({
         >
           {bestSellers.map((product) => (
             <li key={product.product_name} className={rowClass}>
-              <span className="min-w-0 truncate text-ink">{product.product_name}</span>
+              <span className="min-w-0 text-ink">{product.product_name}</span>
               <span className="shrink-0 text-stone">
                 {fill(t.dashboard.sold, { count: product.quantity_sold })}
               </span>
@@ -235,7 +235,7 @@ export function StaffInsightPanels({
         </ListPanel>
       </div>
 
-      <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
         <ListPanel
           title={t.dashboard.paymentsByDay}
           empty={t.dashboard.paymentsByDayEmpty}

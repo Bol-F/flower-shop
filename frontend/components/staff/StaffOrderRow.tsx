@@ -244,7 +244,7 @@ export default function StaffOrderRow({
               {order.user_email ? ` (${order.user_email})` : ""}
             </p>
           </div>
-          <div className="flex flex-wrap items-center justify-end gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
             <span className={orderStatusTagClass(order.status)}>{t.orderStatus[order.status]}</span>
             <span className={neutralTagClass}>{t.paymentMethod[order.payment_method]}</span>
             <span className={paymentStatusTagClass(order.payment_status)}>
@@ -264,7 +264,7 @@ export default function StaffOrderRow({
 
         <OrderStatusTimeline steps={order.status_timeline} language={language} />
 
-        <dl className="mt-4 grid gap-4 text-sm md:grid-cols-3">
+        <dl className="mt-4 grid grid-cols-1 gap-4 text-sm md:grid-cols-3">
           <div>
             <dt className={detailLabelClass}>{text.recipient}</dt>
             <dd className="mt-1 text-ink">{order.recipient_name || text.notProvided}</dd>
@@ -361,7 +361,7 @@ export default function StaffOrderRow({
                   const next = event.target.value;
                   void changeCourier(next === "none" ? null : Number(next));
                 }}
-                className={`${controlClass} cursor-pointer`}
+                className={`form-picker ${controlClass} cursor-pointer`}
               >
                 <option value="none">{t.common.noCourier}</option>
                 {order.assigned_courier_id != null &&
@@ -506,7 +506,7 @@ export default function StaffOrderRow({
                       name={`${ids}-restock`}
                       checked={restock === true}
                       onChange={() => setRestock(true)}
-                      className="size-4 accent-pine"
+                      className="size-5 shrink-0 accent-pine"
                     />
                     {text.restock}
                   </label>
@@ -516,7 +516,7 @@ export default function StaffOrderRow({
                       name={`${ids}-restock`}
                       checked={restock === false}
                       onChange={() => setRestock(false)}
-                      className="size-4 accent-pine"
+                      className="size-5 shrink-0 accent-pine"
                     />
                     {text.writeOff}
                   </label>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import {
   ApiError,
   OfflineError,
@@ -12,6 +12,7 @@ import {
 import { copy } from "@/lib/i18n";
 import { useStore } from "@/lib/store";
 import SocialLoginButtons from "../SocialLoginButtons";
+import PasswordInput from "./PasswordInput";
 import {
   FormError,
   describedBy,
@@ -62,10 +63,18 @@ export default function AuthCard({ initialMode }: { initialMode: AuthMode }) {
   const [error, setError] = useState<{ message: string; fields: Field[] } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  const formRef = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (error?.fields.length) {
+      formRef.current?.querySelector<HTMLInputElement>('input[aria-invalid="true"]')?.focus();
+    }
+  }, [error]);
+
   const isRegister = mode === "register";
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submitting) return;
     setError(null);
 
     if (isRegister && password !== passwordConfirm) {
@@ -115,30 +124,37 @@ export default function AuthCard({ initialMode }: { initialMode: AuthMode }) {
     }
   }
 
+  const fieldClass = `${inputClass} scroll-mt-28 border-control`;
   const fieldError = (field: Field) => {
     const invalid = Boolean(error?.fields.includes(field));
     return {
       "aria-invalid": invalid || undefined,
-      "aria-describedby": describedBy(invalid && errorId),
+      "aria-describedby": describedBy(
+        invalid && errorId,
+        isRegister && field === "password" && `${ids}-hint`,
+      ),
     };
   };
 
   return (
-    <main className="min-h-[calc(100vh-66px)] bg-paper px-4 py-10 sm:py-14">
+    <main className="min-h-[calc(100svh-65px)] bg-paper px-3 py-5 sm:px-6 sm:py-12 lg:min-h-[calc(100svh-79px)]">
       <section
         aria-labelledby={`${ids}-title`}
-        className="mx-auto w-full max-w-[30rem] rounded-md border border-line bg-card px-5 py-7 sm:px-9 sm:py-9"
+        className="mx-auto w-full max-w-[31rem] rounded-md border border-line bg-card px-4 py-6 [overflow-wrap:anywhere] sm:px-9 sm:py-9"
       >
-        <h1 id={`${ids}-title`} className="font-display text-3xl leading-tight text-pinedeep">
+        <h1
+          id={`${ids}-title`}
+          className="text-balance font-display text-[2.125rem] leading-tight tracking-tight text-pinedeep sm:text-4xl"
+        >
           {isRegister ? t.createTitle : t.loginTitle}
         </h1>
-        <p className="mt-2 text-base text-stone">
+        <p className="mt-2 text-pretty text-sm leading-relaxed text-stone sm:text-base">
           {isRegister ? t.createSubtitle : t.loginSubtitle}
         </p>
 
         <SocialLoginButtons />
 
-        <form onSubmit={onSubmit} className="mt-6 grid gap-4 min-[520px]:grid-cols-2">
+        <form ref={formRef} onSubmit={onSubmit} className="mt-5 grid grid-cols-1 gap-4">
           {isRegister && (
             <div>
               <label htmlFor={`${ids}-username`} className={labelClass}>
@@ -148,16 +164,18 @@ export default function AuthCard({ initialMode }: { initialMode: AuthMode }) {
                 id={`${ids}-username`}
                 required
                 autoComplete="nickname"
+                autoCapitalize="none"
+                spellCheck={false}
                 value={username}
                 onChange={(event) => setUsername(event.target.value)}
                 placeholder={t.usernamePlaceholder}
-                className={inputClass}
+                className={fieldClass}
                 {...fieldError("username")}
               />
             </div>
           )}
 
-          <div className={isRegister ? undefined : "min-[520px]:col-span-2"}>
+          <div>
             <label htmlFor={`${ids}-email`} className={labelClass}>
               {t.email}
             </label>
@@ -166,55 +184,61 @@ export default function AuthCard({ initialMode }: { initialMode: AuthMode }) {
               required
               type="email"
               autoComplete="email"
+              autoCapitalize="none"
               inputMode="email"
               spellCheck={false}
               value={email}
               onChange={(event) => setEmail(event.target.value)}
               placeholder={t.emailPlaceholder}
-              className={inputClass}
+              className={fieldClass}
               {...fieldError("email")}
             />
           </div>
 
-          <div className="min-[520px]:col-span-2">
+          <div>
             <label htmlFor={`${ids}-password`} className={labelClass}>
               {t.password}
             </label>
-            <input
+            <PasswordInput
+              key={mode}
               id={`${ids}-password`}
               required
-              type="password"
               minLength={8}
               autoComplete={isRegister ? "new-password" : "current-password"}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              placeholder={t.passwordPlaceholder}
-              className={inputClass}
+              placeholder={isRegister ? undefined : t.password}
+              className={fieldClass}
               {...fieldError("password")}
             />
+            {isRegister && (
+              <p id={`${ids}-hint`} className="mt-1.5 text-sm text-stone">
+                {accountText.passwordHint}
+              </p>
+            )}
           </div>
 
           {isRegister && (
             <>
-              <div className="min-[520px]:col-span-2">
+              <div>
                 <label htmlFor={`${ids}-confirm`} className={labelClass}>
                   {t.confirmPassword}
                 </label>
-                <input
+                <PasswordInput
+                  confirmation
                   id={`${ids}-confirm`}
                   required
-                  type="password"
                   minLength={8}
                   autoComplete="new-password"
                   value={passwordConfirm}
                   onChange={(event) => setPasswordConfirm(event.target.value)}
                   placeholder={t.confirmPlaceholder}
-                  className={inputClass}
+                  className={fieldClass}
                   {...fieldError("confirm")}
                 />
               </div>
 
-              <div className="min-[520px]:col-span-2">
+              <div>
                 <label htmlFor={`${ids}-phone`} className={labelClass}>
                   {t.phone} <span className="font-normal text-stone">({t.optional})</span>
                 </label>
@@ -226,24 +250,20 @@ export default function AuthCard({ initialMode }: { initialMode: AuthMode }) {
                   value={phone}
                   onChange={(event) => setPhone(event.target.value)}
                   placeholder={t.phonePlaceholder}
-                  className={inputClass}
+                  className={fieldClass}
                   {...fieldError("phone")}
                 />
               </div>
             </>
           )}
 
-          <FormError
-            id={errorId}
-            message={error?.message ?? ""}
-            className="min-[520px]:col-span-2"
-          />
+          <FormError id={errorId} message={error?.message ?? ""} />
 
           <button
             type="submit"
             disabled={submitting}
             aria-busy={submitting || undefined}
-            className={`${primaryButtonClass} mt-1 w-full min-[520px]:col-span-2`}
+            className={`${primaryButtonClass} mt-1 w-full min-h-12`}
           >
             {submitting
               ? isRegister
@@ -255,16 +275,19 @@ export default function AuthCard({ initialMode }: { initialMode: AuthMode }) {
           </button>
         </form>
 
-        <p className="mt-6 border-t border-line pt-5 text-center text-sm text-stone">
+        <p className="mt-5 flex flex-wrap items-center justify-center gap-x-1.5 border-t border-line pt-3 text-center text-sm text-stone">
           {isRegister ? t.haveAccount : t.needAccount}{" "}
           <button
             type="button"
+            disabled={submitting}
             onClick={() => {
+              setPassword("");
+              setPasswordConfirm("");
               setError(null);
               setMode(isRegister ? "login" : "register");
               router.replace(isRegister ? "/profile?mode=login" : "/profile");
             }}
-            className={textButtonClass}
+            className={`${textButtonClass} underline disabled:opacity-60`}
           >
             {isRegister ? t.signIn : t.signUp}
           </button>

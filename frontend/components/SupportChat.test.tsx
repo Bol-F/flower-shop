@@ -137,6 +137,26 @@ afterEach(() => {
   visibility = "visible";
 });
 
+it("keeps the next draft when the previous send finishes and respects input composition", async () => {
+  signIn(account(1, "alice"));
+  mocks.threads[1] = thread([]);
+  const sent = deferred<SupportMessage>();
+  mocks.sendSupportMessage.mockReturnValue(sent.promise);
+  render(<SupportChat />);
+  await openChat();
+  const input = screen.getByRole("textbox") as HTMLTextAreaElement;
+  fireEvent.change(input, { target: { value: "First" } });
+  fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+  fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+  expect(mocks.sendSupportMessage).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(mocks.sendSupportMessage).toHaveBeenCalledWith("First");
+  fireEvent.change(input, { target: { value: "Second" } });
+  await act(async () => sent.resolve(message(1, "First", 1)));
+  expect(input.value).toBe("Second");
+  expect(screen.getByRole("textbox", { name: "Write your message..." })).toBe(input);
+});
+
 it("never shows one account's support messages or draft to the next account", async () => {
   signIn(account(1, "alice"));
   mocks.threads[1] = thread([message(1, "Alice: my door code is 4471, deliver to 12 Rose St", 0)]);

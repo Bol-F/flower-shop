@@ -144,6 +144,20 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
+it("keeps the draft when leaving a conversation and ignores Enter during composition", async () => {
+  mocks.rows = [message(11, "alice@example.test", "Hello", 0)];
+  render(<AdminSupportInbox />);
+  await settle();
+  fireEvent.click(chatButton("alice"));
+  fireEvent.change(replyBox(), { target: { value: "Still composing" } });
+  fireEvent.keyDown(replyBox(), { key: "Enter", isComposing: true });
+  expect(mocks.sendAdminSupportMessage).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Support chats" }));
+  fireEvent.click(chatButton("alice"));
+  await settle();
+  expect(replyBox().value).toBe("Still composing");
+});
+
 it("keeps a draft on the auto-selected customer when a poll brings a newer chat", async () => {
   mocks.rows = [message(11, "alice@example.test", "Where is order 55?", 0)];
   render(<AdminSupportInbox />);

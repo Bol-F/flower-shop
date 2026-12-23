@@ -353,7 +353,7 @@ assert.ok(methods.every((option) => ["cash", "test"].includes(option.provider)))
       const staffPage = await staffContext.newPage();
       await staffPage.goto(base + "/admin");
       await staffPage.getByLabel("Email").fill("qa-staff@example.test");
-      await staffPage.getByLabel("Password").fill(password);
+      await staffPage.getByLabel("Password", { exact: true }).fill(password);
       await staffPage.getByRole("button", { name: "Open admin chat" }).click();
       await staffPage.getByRole("heading", { name: "Support chats" }).waitFor();
       trace.push("staff support inbox and customer-facing access boundary");

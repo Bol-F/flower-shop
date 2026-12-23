@@ -435,6 +435,17 @@ describe("public authentication", () => {
     },
   );
 
+  it("reveals the password only on request without submitting the login form", () => {
+    render(<ProfileSettings initialMode="login" />);
+    const field = screen.getByLabelText(/^Password/);
+    expect(field).toHaveAttribute("type", "password");
+    fireEvent.click(screen.getByRole("button", { name: "Show password" }));
+    expect(field).toHaveAttribute("type", "text");
+    fireEvent.click(screen.getByRole("button", { name: "Hide password" }));
+    expect(field).toHaveAttribute("type", "password");
+    expect(mocks.login).not.toHaveBeenCalled();
+  });
+
   it("submits the customer's own email and password through normal sign-in", async () => {
     const user = { id: 91, username: "Customer", email: "buyer@example.test" };
     mocks.login.mockResolvedValue(user);
@@ -499,6 +510,8 @@ describe("public authentication", () => {
     expect(screen.getByLabelText(/^Password/)).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByLabelText(/^Confirm password/)).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByLabelText(/^Email/)).not.toHaveAttribute("aria-invalid");
+    expect(screen.getByLabelText(/^Password/)).toHaveFocus();
+    expect(screen.getByLabelText(/^Password/)).toHaveAccessibleDescription(/At least 8 characters/);
     expect(mocks.register).not.toHaveBeenCalled();
   });
 
@@ -561,13 +574,17 @@ describe("public authentication", () => {
     expect(screen.getByLabelText(/^Phone/)).toHaveAttribute("autocomplete", "tel");
   });
 
-  it("gives the sign-in email the same full width as the password", () => {
-    render(<ProfileSettings initialMode="login" />);
-    const emailField = screen.getByLabelText(/^Email/).parentElement;
-    const passwordField = screen.getByLabelText(/^Password/).parentElement;
-    expect(emailField?.className).toContain("col-span-2");
-    expect(passwordField?.className).toContain("col-span-2");
-  });
+  it.each(["login", "register"] as const)(
+    "keeps email and password full width in %s",
+    (initialMode) => {
+      render(<ProfileSettings initialMode={initialMode} />);
+      const email = screen.getByLabelText(/^Email/);
+      const password = screen.getByLabelText(/^Password/);
+      expect(email.closest("form")).toHaveClass("grid-cols-1");
+      expect(email).toHaveClass("w-full");
+      expect(password).toHaveClass("w-full");
+    },
+  );
 });
 
 describe("profile details", () => {

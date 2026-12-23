@@ -1,5 +1,7 @@
 "use client";
 
+import BotanicalIcon from "./BotanicalIcon";
+import { ArrowRightIcon, CloseIcon } from "./icons";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -292,16 +294,30 @@ function SupportChatWidget({ menuOpen = false, onOpen }: SupportChatProps) {
     // Follow new messages; loading older history must not jump to the bottom.
     scrollRef.current?.scrollTo({
       top: scrollRef.current.scrollHeight,
-      behavior: "smooth",
+      behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+        ? "instant"
+        : "smooth",
     });
   }, [newestId, open]);
 
   useEffect(() => {
     const input = bodyInputRef.current;
     if (!input) return;
-    input.style.height = "0px";
-    input.style.height = `${Math.min(input.scrollHeight, 112)}px`;
-  }, [body]);
+    function fit(field: HTMLTextAreaElement) {
+      field.style.height = "0px";
+      field.style.height = `${Math.min(field.scrollHeight + 2, 112)}px`;
+    }
+    fit(input);
+    if (typeof ResizeObserver === "undefined") return;
+    let width = input.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (input.clientWidth === width) return;
+      width = input.clientWidth;
+      fit(input);
+    });
+    observer.observe(input);
+    return () => observer.disconnect();
+  }, [body, open]);
 
   async function loadOlder() {
     if (loadingOlder || !hasOlder) return;
@@ -329,7 +345,7 @@ function SupportChatWidget({ menuOpen = false, onOpen }: SupportChatProps) {
       // A poll can land between the POST resolving and this update, already
       // carrying the sent message; merging by id keeps React keys unique.
       setMessages((current) => mergeById(current, [sent]));
-      setBody("");
+      setBody((current) => (current === body ? "" : current));
       setError("");
       setSuccess(t.sent);
     } catch (err) {
@@ -355,7 +371,7 @@ function SupportChatWidget({ menuOpen = false, onOpen }: SupportChatProps) {
   }
 
   function onBodyKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key !== "Enter" || event.shiftKey) return;
+    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
     if (!body.trim() || sending) return;
     event.currentTarget.form?.requestSubmit();
@@ -401,23 +417,23 @@ function SupportChatWidget({ menuOpen = false, onOpen }: SupportChatProps) {
           tabIndex={-1}
           aria-labelledby={titleId}
           onKeyDown={onPanelKeyDown}
-          className="absolute right-4 top-full z-50 mt-1 flex h-[min(34rem,calc(100dvh-5.5rem))] w-[min(26.5rem,calc(100vw-2rem))] animate-fade-up flex-col overflow-y-auto rounded-2xl border border-line bg-paper shadow-lift focus:outline-none sm:right-8 lg:right-[max(3rem,calc((100%-84rem)/2))]"
+          className="absolute right-4 top-full z-50 mt-1 flex h-[min(34rem,calc(100dvh-5.5rem))] w-[min(26.5rem,calc(100vw-2rem))] animate-fade-up flex-col overflow-y-auto overscroll-contain rounded-md border border-line bg-paper shadow-lift focus:outline-none sm:right-8 lg:right-[max(3rem,calc((100%-84rem)/2))]"
         >
-          <div className="flex items-start justify-between bg-blossomdeep px-5 py-4 text-white">
+          <div className="flex shrink-0 items-start justify-between gap-2 bg-pine px-4 py-3 text-white">
             <div>
-              <h2 id={titleId} className="text-xl font-extrabold leading-tight">
-                <span className="mr-2 rounded-full bg-card/15 px-2 py-0.5 text-xs">{t.help}</span>
+              <h2 id={titleId} className="font-display text-2xl leading-tight">
+                <span className="sr-only">{t.help}</span>
                 {t.title}
               </h2>
-              <p className="mt-1 text-sm font-semibold text-white/85">{t.subtitle}</p>
+              <p className="mt-1 text-sm text-white/90">{t.subtitle}</p>
             </div>
             <button
               type="button"
               aria-label={labels.close}
               onClick={closePanel}
-              className="grid size-9 shrink-0 place-items-center rounded-full text-3xl leading-none transition hover:bg-card/15"
+              className="grid size-11 shrink-0 place-items-center rounded-md transition-colors hover:bg-card/15 focus-visible:outline-white"
             >
-              ×
+              <CloseIcon className="size-5" />
             </button>
           </div>
 
@@ -437,16 +453,16 @@ function SupportChatWidget({ menuOpen = false, onOpen }: SupportChatProps) {
           )}
 
           {!hydrated || !user ? (
-            <div className="grid flex-1 place-items-center px-8 text-center">
+            <div className="grid flex-1 place-items-center px-5 py-6 text-center">
               <div>
-                <div className="mx-auto grid size-14 place-items-center rounded-2xl bg-blush text-2xl font-extrabold text-blossomdeep">
-                  B
-                </div>
-                <p className="mt-6 text-xl leading-relaxed text-ink">{t.loginText}</p>
+                <BotanicalIcon id="brand" className="mx-auto size-12 text-pine" />
+                <p className="mt-4 text-balance font-display text-2xl leading-tight text-pinedeep">
+                  {t.loginText}
+                </p>
                 <Link
                   href="/profile?mode=login"
                   onClick={() => setOpen(false)}
-                  className="mt-5 inline-flex rounded-full bg-blossomdeep px-8 py-3 text-base font-extrabold text-white shadow-glow transition hover:bg-raspberry"
+                  className="mt-5 inline-flex min-h-11 w-full items-center justify-center rounded-md bg-pine px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-pinedeep"
                 >
                   {t.login}
                 </Link>
@@ -455,14 +471,14 @@ function SupportChatWidget({ menuOpen = false, onOpen }: SupportChatProps) {
                   href={SUPPORT_TELEGRAM_URL}
                   target="_blank"
                   rel="noreferrer"
-                  className="mt-5 block text-base font-extrabold text-[#0b6aa8] underline-offset-4 hover:underline"
+                  className="mt-2 inline-flex min-h-11 items-center justify-center text-sm font-semibold text-[#0b6aa8] underline-offset-4 hover:underline"
                 >
                   {t.telegram}
                 </a>
               </div>
             </div>
           ) : user.is_staff ? (
-            <div className="grid flex-1 place-items-center px-8 text-center">
+            <div className="grid flex-1 place-items-center px-5 py-6 text-center">
               <div>
                 <div className="mx-auto grid size-14 place-items-center rounded-2xl bg-blush text-sm font-extrabold text-blossomdeep">
                   {labels.staffBadge}
@@ -471,7 +487,7 @@ function SupportChatWidget({ menuOpen = false, onOpen }: SupportChatProps) {
                 <Link
                   href="/admin"
                   onClick={() => setOpen(false)}
-                  className="mt-5 inline-flex rounded-full bg-blossomdeep px-8 py-3 text-base font-extrabold text-white shadow-glow transition hover:bg-raspberry"
+                  className="mt-5 inline-flex min-h-11 w-full items-center justify-center rounded-md bg-pine px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-pinedeep"
                 >
                   {t.admin}
                 </Link>
@@ -479,13 +495,18 @@ function SupportChatWidget({ menuOpen = false, onOpen }: SupportChatProps) {
             </div>
           ) : (
             <>
-              <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
+              <div
+                ref={scrollRef}
+                role="log"
+                aria-label={t.title}
+                className="min-h-24 flex-1 space-y-3 overflow-y-auto overscroll-contain p-4 [overflow-wrap:anywhere]"
+              >
                 {hasOlder && (
                   <button
                     type="button"
                     onClick={() => void loadOlder()}
                     disabled={loadingOlder}
-                    className="mx-auto block rounded-full bg-blush px-4 py-1.5 text-xs font-extrabold text-blossomdeep transition hover:bg-blushdeep disabled:cursor-wait disabled:opacity-60"
+                    className="mx-auto block min-h-11 rounded-md bg-mint px-4 py-2 text-sm font-semibold text-blossomdeep transition hover:bg-blushdeep disabled:cursor-wait disabled:opacity-60"
                   >
                     {loadingOlder ? "..." : t.earlier}
                   </button>
@@ -534,12 +555,18 @@ function SupportChatWidget({ menuOpen = false, onOpen }: SupportChatProps) {
               </div>
 
               {error && (
-                <p className="mx-4 mb-2 rounded-2xl bg-berrysoft px-4 py-2 text-sm font-semibold text-berry">
+                <p
+                  role="alert"
+                  className="mx-4 mb-2 rounded-md bg-berrysoft px-4 py-2 text-sm font-semibold text-berry"
+                >
                   {error}
                 </p>
               )}
               {success && !error && (
-                <p className="mx-4 mb-2 rounded-2xl bg-mint px-4 py-2 text-sm font-semibold text-leaf">
+                <p
+                  role="status"
+                  className="mx-4 mb-2 rounded-md bg-mint px-4 py-2 text-sm font-semibold text-leaf"
+                >
                   {success}
                 </p>
               )}
@@ -552,15 +579,25 @@ function SupportChatWidget({ menuOpen = false, onOpen }: SupportChatProps) {
                     onChange={(event) => setBody(event.target.value)}
                     onKeyDown={onBodyKeyDown}
                     rows={1}
+                    aria-label={t.placeholder}
                     placeholder={t.placeholder}
-                    className="max-h-28 min-h-11 flex-1 resize-none overflow-y-auto rounded-[1.35rem] border border-line bg-blush px-4 py-3 text-sm leading-5 outline-none transition placeholder:text-stone focus:border-blossomdeep focus:bg-card"
+                    className="max-h-28 min-h-11 min-w-0 flex-1 resize-none overflow-y-auto rounded-md border border-control bg-card px-3 py-2.5 text-base leading-5 transition-colors placeholder:text-stone focus:border-pine"
                   />
                   <button
                     type="submit"
                     disabled={!body.trim() || sending}
-                    className="h-11 shrink-0 rounded-full bg-blossomdeep px-5 text-sm font-extrabold text-white shadow-glow transition hover:bg-raspberry disabled:cursor-not-allowed disabled:opacity-55"
+                    aria-label={t.send}
+                    aria-busy={sending}
+                    className="grid h-11 min-w-11 shrink-0 place-items-center rounded-md bg-pine text-sm font-semibold text-white transition-colors hover:bg-pinedeep disabled:cursor-not-allowed disabled:opacity-55 sm:px-4"
                   >
-                    {sending ? "..." : t.send}
+                    {sending ? (
+                      "..."
+                    ) : (
+                      <>
+                        <span className="hidden sm:inline">{t.send}</span>
+                        <ArrowRightIcon className="size-5 sm:hidden" />
+                      </>
+                    )}
                   </button>
                 </div>
               </form>
