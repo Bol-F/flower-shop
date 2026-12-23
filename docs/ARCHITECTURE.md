@@ -267,4 +267,5 @@ Frontend copy:
   text.
 - What stays English on purpose: staff Telegram notifications, logs, stored
   history text (order and payment events, admin log entries) and the Payme and
-  Click protocol responses.
+  Click protocol responses. The exception is Payme's `-31051` refusal, which
+  Payme shows to the payer, so it always carries all three languages.

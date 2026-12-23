@@ -280,7 +280,7 @@ def test_refunded_order_cannot_be_paid_again(stage):
         format='json',
     )
     assert response.status_code == 400
-    assert payme('CheckPerformTransaction', params)['error']['code'] == -31008
+    assert payme('CheckPerformTransaction', params)['error']['code'] == -31051
     assert payme('PerformTransaction', {'id': params['id']})['error']['code'] == -31008
     assert list(PaymentAttempt.objects.filter(order=order).values_list('pk', flat=True)) == [
         payment.pk
@@ -401,7 +401,7 @@ def test_in_flight_attempt_cannot_charge_a_refunded_order():
         'account': {'payment_id': str(leftover.public_id)},
     }
 
-    assert payme('CheckPerformTransaction', params)['error']['code'] == -31008
+    assert payme('CheckPerformTransaction', params)['error']['code'] == -31051
     assert payme('PerformTransaction', {'id': 'b' * 24})['error']['code'] == -31008
 
     leftover.refresh_from_db()

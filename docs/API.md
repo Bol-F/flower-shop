@@ -732,6 +732,37 @@ Any other exception rolls the whole call back, is logged with the request,
 transaction, payment, and order identifiers (not the raw payload), and returns
 `-32400` so Payme retries against unchanged state.
 
+`CheckPerformTransaction` refuses a payment that cannot be made with one of the
+codes Payme documents for it. `-31008` is not among them; Payme documents it
+for `CreateTransaction` and `PerformTransaction`.
+
+| Code | Refusal | `data` |
+| --- | --- | --- |
+| `-31001` | The amount or currency is wrong | `amount` |
+| `-31050` | The payment is unknown | `payment_id` |
+| `-31051` | The order is cancelled, released, paid or refunded, its delivery window has ended, or this payment attempt is already closed | `payment_id` |
+
+The amount is checked before the order. Payme shows the text of an account error
+to the payer, so `-31051` states the reason in English, Russian and Uzbek:
+
+```json
+{
+  "error": {
+    "code": -31051,
+    "message": {
+      "en": "This order is already paid.",
+      "ru": "Этот заказ уже оплачен.",
+      "uz": "Bu buyurtma allaqachon to‘langan."
+    },
+    "data": "payment_id"
+  },
+  "id": 123
+}
+```
+
+All other Payme errors, `-31050` included, repeat one English text in the three
+languages.
+
 `CreateTransaction` details:
 
 - A replay of a known transaction ID is answered with the original result only
@@ -744,9 +775,9 @@ transaction, payment, and order identifiers (not the raw payload), and returns
 - Orders that are cancelled, released, paid, or refunded cannot take a new
   transaction (`-31008`). `PerformTransaction` on a refunded order also
   returns `-31008`.
-- Once the order's delivery window has ended, `CheckPerformTransaction` and a
-  new `CreateTransaction` return `-31008`. A transaction created before that is
-  still replayed, and `PerformTransaction` settles it.
+- Once the order's delivery window has ended, a new `CreateTransaction` returns
+  `-31008`. A transaction created before that is still replayed, and
+  `PerformTransaction` settles it.
 
 When `DEBUG` is off and `PAYME_ALLOWED_IPS` is not empty, the caller must also
 come from an allowed address or CIDR network. The address is the

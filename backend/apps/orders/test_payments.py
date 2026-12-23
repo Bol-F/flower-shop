@@ -253,7 +253,7 @@ class TestPaymePayments:
         client = APIClient()
         check = _payme_post(client, 'CheckPerformTransaction', params)
         create = _payme_post(client, 'CreateTransaction', params)
-        assert check.data['error']['code'] == -31008
+        assert check.data['error']['code'] == -31051
         assert create.data['error']['code'] == -31008
         payment.refresh_from_db()
         assert payment.external_payment_id == ''
